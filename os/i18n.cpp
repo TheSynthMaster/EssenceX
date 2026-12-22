@@ -1,0 +1,392 @@
+//
+// i18n.cpp - EssenceX Rails-style I18n translation tables (EN / FR / ITA / DE / ES)
+//            100% ASCII-safe for Circle 8x16 bitmap font.
+//
+#include "i18n.h"
+
+static const char *const s_LangCodes[LangCount] = { "EN", "FR", "ITA", "DE", "ES" };
+
+// Indexed by [TUILang][TI18nKey]
+static const char *const s_Dict[LangCount][K_COUNT] = {
+	// =========================================================================
+	// EN - English
+	// =========================================================================
+	{
+		// tab.*
+		"MULTI", "PATCH", "BRWS", "OSC", "FILT", "ENV", "LFO", "MOD", "FX", "ARP", "SEQ", "GLO", "CRED",
+		// common.*
+		"ON", "OFF", "YES", "NO", "INIT", "OK", "ERR", "Empty",
+		"PART", "CORE", "FACT",
+		// home.*
+		"OSCILLATORS", "FILTER", "ENVELOPES", "LFO / FX / ENGINE",
+		"VOICES", "MIDI OK", "WAIT",
+		// multi.*
+		"CH", "OUT", "TR", "PAN", "VOL", "M",
+		// brws.*
+		"BANK", "BNK", "< PG UP", "PG DN >",
+		"PREVIEW", "SAVE / COPY / RESTORE",
+		"< PREV", "NEXT >", "SAVE", "RESTR",
+		"SAVE ACTIVE PATCH TO:", "SAVE PATCH",
+		"COPY BANK", "CLR PTCH", "CLR BANK", "RESTR A/B",
+		"COPY RANGE", "SRC", "DST", "ST", "EN",
+		"LOAD USB .SYX", "NO USB DRIVE", "A-B Factory | C-Z User (SD)",
+		// osc.*
+		"MIX / SUB / FM", "SHAPE", "PW", "WAVE", "SEMI",
+		"DETUNE", "FM AMT", "OSC BAL", "SUB LVL", "NOISE", "DRIVE",
+		// filt.*
+		"DUAL FILTER", "ROUTING", "FILTER 1", "FILTER 2 / SATURATION",
+		"CUTOFF", "CUTOFF OFS", "RESO", "ENV AMT",
+		"KEY TRK", "F BAL", "DRIVE/SAT",
+		// env.*
+		"AMPLIFIER ENVELOPE (ADSR)", "FILTER ENVELOPE (ADSR)",
+		// lfo.*
+		"RATE", "SHAPE", "DEST", "SYM ", "AMT",
+		// mod.*
+		"MODULATION MATRIX (6 SLOTS / 9 ASSIGNMENTS)", "SELECTED", "SRC", "DST",
+		// fx.*
+		"DELAY / REVERB / SHIM", "CHORUS", "PHASER / DRIVE",
+		"MODE", "SEND", "TIME", "FDBK",
+		"MIX", "RATE", "DEPTH", "DRIVE",
+		// arp.*
+		"ARPEGGIATOR & GROOVE", "MODE", "PTRN", "OCTAVE", "HOLD",
+		"SWING", "LENGTH", "TEMPO", "UNISON",
+		// seq.*
+		"PLAY", "STOP", "REC", "REC ON", "CLR",
+		"DIV", "PLAY OVER", "KEY LATCH", "REC QUANT", "PATCH ARP",
+		// glo.*
+		"AUDIO", "MIDI IN", "USB MIDI", "DEVICES", "SYSTEM",
+		"Connected (umidi1)", "Not attached", "(waiting)", "(none)",
+		"LANG", "SAVER", "REBOOT", "Last", "Wheel",
+		// cred.*
+		"ESSENCEX v8.2  -  CREDITS",
+		"Open-source bare-metal firmware for Kodamo EssenceFM MK1  |  GPL v3",
+		"LEAD DEVELOPER & PORT", "EssenceFM HAL, 4-Core Performance & UI", "26 Banks, SD Save, .SYX & Dual-Boot",
+		"INFEKT-FM1 SYNTH ENGINE", "Virtual Analog / Virus-compat DSP", "Circle bare-metal lib by R. Stange",
+		"SOUND DESIGNERS - SPECIAL THANKS",
+		"Special thanks go to three sound designers. With their sound designs a synth",
+		"like this is particularly great fun:",
+		"- legendary soundsets, producer packs & VST plug-ins",
+		"- sound designer and trance producer",
+		"- sound designer",
+		// modal.*
+		"CANCEL", "CONFIRM",
+		"CONFIRM REBOOT", "Reboot synthesizer back to bootloader?",
+		"OVERWRITE PATCH?", "CONFIRM COPY BANK", "CONFIRM COPY RANGE",
+		"RESTORE FACTORY?", "CLEAR PATCH?", "CLEAR BANK?", "IMPORT VIRUS .SYX",
+		// save.*
+		"SAVING - DON'T POWER OFF", "Writing banks to microSD...", "Please wait...",
+		// toast.*
+		"Saved in RAM (SD not ready)", "SD Error: partition failed", "SD Error: device not found", "SD Error: mount failed",
+		"SD Error: cannot create file", "SD Error: write failed!", "Loaded banks from SD:/ESSOSBNK.BIN",
+		"No USB drive found (umsd1)", "USB mount failed", "No .SYX file on USB:/",
+		"Cannot open .SYX file", "Out of memory", "No Virus patches in .SYX"
+	},
+	// =========================================================================
+	// FR - Francais
+	// =========================================================================
+	{
+		// tab.*
+		"MULTI", "PATCH", "BANC", "OSC", "FILT", "ENV", "LFO", "MOD", "FX", "ARP", "SEQ", "GLO", "CRED",
+		// common.*
+		"ON", "OFF", "OUI", "NON", "INIT", "OK", "ERR", "Vide",
+		"PART", "CORE", "USIN",
+		// home.*
+		"OSCILLATEURS", "FILTRE", "ENVELOPPES", "LFO / FX / MOTEUR",
+		"VOIX", "MIDI OK", "ATT.",
+		// multi.*
+		"CH", "SOR", "TR", "PAN", "VOL", "M",
+		// brws.*
+		"BANC", "BNC", "< PREC", "SUIV >",
+		"APERCU", "SAUV / COPIER / REST.",
+		"< PREC", "SUIV >", "SAUV", "RESTR",
+		"SAUVEGARDER PATCH VERS:", "SAUV PATCH",
+		"COPIE BANC", "EFF PTCH", "EFF BANC", "RESTR A/B",
+		"COPIE PLG", "SRC", "DST", "DB", "FN",
+		"CHARGER .SYX", "AUCUNE CLE USB", "A-B Usine | C-Z Util. (SD)",
+		// osc.*
+		"MIX / SUB / FM", "FORME", "PW", "ONDE", "SEMI",
+		"DETUNE", "FM AMT", "BAL OSC", "NIV SUB", "BRUIT", "DRIVE",
+		// filt.*
+		"DOUBLE FILTRE", "ROUTAGE", "FILTRE 1", "FILTRE 2 / SATURATION",
+		"COUPURE", "DEC. COUP.", "RESO", "ENV AMT",
+		"SUIVI", "BAL F", "DRIVE/SAT",
+		// env.*
+		"ENVELOPPE AMPLITUDE (ADSR)", "ENVELOPPE FILTRE (ADSR)",
+		// lfo.*
+		"VITES.", "FORME", "DEST", "SYM ", "AMT",
+		// mod.*
+		"MATRICE DE MOD. (6 SLOTS / 9 AFFECT.)", "SELECT.", "SRC", "DST",
+		// fx.*
+		"DELAY / REVERB / SHIM", "CHORUS", "PHASER / DRIVE",
+		"MODE", "ENVOI", "TEMPS", "FDBK",
+		"MIX", "VITES.", "PROF.", "DRIVE",
+		// arp.*
+		"ARPEGIATEUR & GROOVE", "MODE", "MOTIF", "OCTAVE", "TENIR",
+		"SWING", "LONG.", "TEMPO", "UNISSON",
+		// seq.*
+		"LECT", "STOP", "ENR", "ENR ON", "EFF",
+		"DIV", "JOUER SUR", "VERR CLAV", "QUANT ENR", "ARP PATCH",
+		// glo.*
+		"AUDIO", "MIDI IN", "USB MIDI", "PERIPH.", "SYSTEME",
+		"Connecte (umidi1)", "Non connecte", "(attente)", "(aucun)",
+		"LANG", "VEILLE", "REDEM.", "Dern", "Molet",
+		// cred.*
+		"ESSENCEX v8.2  -  CREDITS",
+		"Firmware bare-metal open-source pour Kodamo EssenceFM MK1  |  GPL v3",
+		"DEVELOPPEUR PRINCIPAL & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Bancs, SD, .SYX & Dual-Boot",
+		"MOTEUR SYNTH INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle par R. Stange",
+		"DESIGNERS SONORES - MERCI",
+		"Merci tout particulierement a trois designers sonores grace auxquels ce",
+		"synthetiseur est un vrai plaisir:",
+		"- banques legendaires, packs & plug-ins VST",
+		"- designer sonore et producteur trance",
+		"- designer sonore",
+		// modal.*
+		"ANNULER", "VALIDER",
+		"REDEMARRER ?", "Redemarrer vers le bootloader ?",
+		"ECRASER PATCH ?", "COPIER BANC ?", "COPIER PLAGE ?",
+		"RESTAURER USINE ?", "EFFACER PATCH ?", "EFFACER BANC ?", "IMPORTER .SYX",
+		// save.*
+		"SAUVEGARDE - NE PAS ETEINDRE", "Ecriture des bancs sur microSD...", "Veuillez patienter...",
+		// toast.*
+		"Sauve en RAM (SD non prete)", "Err SD: partition echouee", "Err SD: periph. introuvable", "Err SD: montage echoue",
+		"Err SD: creation impossible", "Err SD: ecriture echouee!", "Bancs charges depuis SD:/ESSOSBNK.BIN",
+		"Aucune cle USB (umsd1)", "Montage USB echoue", "Aucun .SYX sur USB:/",
+		"Ouverture .SYX impossible", "Memoire insuffisante", "Aucun patch Virus dans .SYX"
+	},
+	// =========================================================================
+	// ITA - Italiano
+	// =========================================================================
+	{
+		// tab.*
+		"MULTI", "PATCH", "BRWS", "OSC", "FILT", "INV", "LFO", "MOD", "FX", "ARP", "SEQ", "GLO", "CRED",
+		// common.*
+		"ON", "OFF", "SI", "NO", "INIT", "OK", "ERR", "Vuota",
+		"PAR.", "CORE", "FABB",
+		// home.*
+		"OSCILLATORI", "FILTRO", "INVILUPPI", "LFO / FX / MOTORE",
+		"VOCI", "MIDI OK", "ATT.",
+		// multi.*
+		"CH", "USC", "TR", "PAN", "VOL", "M",
+		// brws.*
+		"BANC", "BNC", "< PG SU", "PG GIU>",
+		"ANTEPR.", "SALVA / COPIA / RIPR.",
+		"< PREC", "SUCC >", "SALVA", "RIPR",
+		"SALVA PATCH ATTIVA IN:", "SALVA PTCH",
+		"COPIA BNC", "PUL PTCH", "PUL BANC", "RIPR A/B",
+		"COPIA INT", "SRC", "DST", "IN", "FN",
+		"CARICA .SYX", "NO CHIAV. USB", "A-B Fabbrica | C-Z Utente (SD)",
+		// osc.*
+		"MIX / SUB / FM", "FORMA", "PW", "ONDA", "SEMI",
+		"DETUNE", "FM AMT", "BIL OSC", "LIV SUB", "RUMORE", "DRIVE",
+		// filt.*
+		"DOPPIO FILTRO", "ROUTING", "FILTRO 1", "FILTRO 2 / SATURAZIONE",
+		"TAGLIO", "OFFS. TAG.", "RESO", "ENV AMT",
+		"KEY TRK", "BIL F", "DRIVE/SAT",
+		// env.*
+		"INVILUPPO AMPIEZZA (ADSR)", "INVILUPPO FILTRO (ADSR)",
+		// lfo.*
+		"VELOC.", "FORMA", "DEST", "SIM ", "AMT",
+		// mod.*
+		"MATRICE MOD. (6 SLOT / 9 ASSEGN.)", "SELEZ.", "SRC", "DST",
+		// fx.*
+		"DELAY / REVERB / SHIM", "CHORUS", "PHASER / DRIVE",
+		"MODO", "INVIO", "TEMPO", "FDBK",
+		"MIX", "VELOC.", "PROF.", "DRIVE",
+		// arp.*
+		"ARPEGGIATORE & GROOVE", "MODO", "PTRN", "OTTAVA", "HOLD",
+		"SWING", "LUNGH.", "TEMPO", "UNISON",
+		// seq.*
+		"PLAY", "STOP", "REC", "REC ON", "PUL",
+		"DIV", "SUONA SOPRA", "LATCH TASTI", "QUANT REC", "ARP PATCH",
+		// glo.*
+		"AUDIO", "MIDI IN", "USB MIDI", "DISPOS.", "SISTEMA",
+		"Connesso (umidi1)", "Non collegato", "(attesa)", "(nessuno)",
+		"LING", "SAVER", "RIAVVIA", "Ult.", "Ruota",
+		// cred.*
+		"ESSENCEX v8.2  -  CREDITI",
+		"Firmware bare-metal open-source per Kodamo EssenceFM MK1  |  GPL v3",
+		"SVILUPPATORE PRINCIPALE & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Banchi, SD, .SYX & Dual-Boot",
+		"MOTORE SINT INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle di R. Stange",
+		"SOUND DESIGNER - RINGRAZIAMENTI",
+		"Un ringraziamento speciale a tre sound designer. Con i loro suoni un synth",
+		"come questo e particolarmente divertente:",
+		"- soundset leggendari, producer pack & VST plug-in",
+		"- sound designer e produttore trance",
+		"- sound designer",
+		// modal.*
+		"ANNULLA", "CONFERMA",
+		"CONFERMA RIAVVIO", "Riavviare il synth al bootloader?",
+		"SOVRASCRIVERE?", "COPIARE BANCO?", "COPIARE INTERVALLO?",
+		"RIPRISTINA FABBR.?", "PULIRE PATCH?", "PULIRE BANCO?", "IMPORTA .SYX",
+		// save.*
+		"SALVATAGGIO - NON SPEGNERE", "Scrittura banchi su microSD...", "Attendere prego...",
+		// toast.*
+		"Salvato in RAM (SD non pronta)", "Err SD: partizione fallita", "Err SD: dispos. non trovato", "Err SD: mount fallito",
+		"Err SD: creazione file fallita", "Err SD: scrittura fallita!", "Banchi caricati da SD:/ESSOSBNK.BIN",
+		"Nessuna chiav. USB (umsd1)", "Mount USB fallito", "Nessun .SYX su USB:/",
+		"Impossibile aprire .SYX", "Memoria esaurita", "Nessuna patch Virus nel .SYX"
+	},
+	// =========================================================================
+	// DE - Deutsch
+	// =========================================================================
+	{
+		// tab.*
+		"MULTI", "PATCH", "BANK", "OSC", "FILT", "HULL", "LFO", "MOD", "FX", "ARP", "SEQ", "GLO", "CRED",
+		// common.*
+		"AN", "AUS", "JA", "NEIN", "INIT", "OK", "ERR", "Leer",
+		"TEIL", "KERN", "WERK",
+		// home.*
+		"OSZILLATOREN", "FILTER", "HUELLKURVEN", "LFO / FX / ENGINE",
+		"STIM.", "MIDI OK", "WART.",
+		// multi.*
+		"CH", "AUS", "TR", "PAN", "VOL", "M",
+		// brws.*
+		"BANK", "BNK", "< SEITE", "SEITE >",
+		"VORSCH.", "SPEICH / KOP / WIEDER.",
+		"< ZUR", "VOR >", "SPEIC", "RESET",
+		"AKTIVES PATCH SPEICHERN:", "SPEICHERN",
+		"KOP BANK", "LOSC PTC", "LOSC BNK", "RESET A/B",
+		"KOP BER.", "QUL", "ZIL", "AN", "EN",
+		"USB .SYX LAD.", "KEIN USB-STICK", "A-B Werk | C-Z User (SD)",
+		// osc.*
+		"MIX / SUB / FM", "FORM", "PW", "WELLE", "HALBT.",
+		"DETUNE", "FM AMT", "OSC BAL", "SUB PEG", "RAUSCH", "DRIVE",
+		// filt.*
+		"DUAL FILTER", "ROUTING", "FILTER 1", "FILTER 2 / SAETTIGUNG",
+		"CUTOFF", "CUTOFF OFS", "RESO", "ENV AMT",
+		"KEY TRK", "F BAL", "DRIVE/SAT",
+		// env.*
+		"AMPLITUDEN-HUELLKURVE (ADSR)", "FILTER-HUELLKURVE (ADSR)",
+		// lfo.*
+		"RATE", "FORM", "ZIEL", "SYM ", "AMT",
+		// mod.*
+		"MOD-MATRIX (6 SLOTS / 9 ZUWEIS.)", "GEWAEHLT", "QUL", "ZIL",
+		// fx.*
+		"DELAY / REVERB / SHIM", "CHORUS", "PHASER / DRIVE",
+		"MODUS", "SEND", "ZEIT", "FDBK",
+		"MIX", "RATE", "TIEFE", "DRIVE",
+		// arp.*
+		"ARPEGGIATOR & GROOVE", "MODUS", "PTRN", "OKTAVE", "HOLD",
+		"SWING", "LAENGE", "TEMPO", "UNISON",
+		// seq.*
+		"PLAY", "STOP", "REC", "REC AN", "LOS",
+		"DIV", "DARUEBER", "TAST.HOLD", "REC QUANT", "PATCH ARP",
+		// glo.*
+		"AUDIO", "MIDI IN", "USB MIDI", "GERAETE", "SYSTEM",
+		"Verbunden (umidi1)", "Nicht verb.", "(warten)", "(keine)",
+		"SPR", "SCHON.", "NEUST.", "Ltz.", "Rad",
+		// cred.*
+		"ESSENCEX v8.2  -  CREDITS",
+		"Open-source Bare-Metal-Firmware fuer Kodamo EssenceFM MK1  |  GPL v3",
+		"HAUPTENTWICKLER & PORT", "EssenceFM HAL, 4-Core & UI", "26 Baenke, SD, .SYX & Dual-Boot",
+		"INFEKT-FM1 SYNTH ENGINE", "Virtual Analog / Virus-komp. DSP", "Circle Bare-Metal-Lib v. R. Stange",
+		"SOUND DESIGNER - BESOND. DANK",
+		"Besonderer Dank gilt drei Sounddesignern. Mit ihren Sounds macht so ein",
+		"Synthesizer besonders viel Spass:",
+		"- legendaere Soundsets, Producer-Packs & VST-Plugins",
+		"- Sounddesigner und Trance-Produzent",
+		"- Sounddesigner",
+		// modal.*
+		"ABBRECH", "OK",
+		"NEUSTART ?", "Synth zum Bootloader neu starten?",
+		"UEBERSCHREIBEN?", "BANK KOPIEREN?", "BEREICH KOPIEREN?",
+		"WERK LADEN?", "PATCH LOESCHEN?", "BANK LOESCHEN?", ".SYX IMPORT.",
+		// save.*
+		"SPEICHERN - NICHT AUSSCHALTEN", "Schreibe Baenke auf microSD...", "Bitte warten...",
+		// toast.*
+		"Im RAM gesp. (SD nicht ber.)", "SD-Fehler: Partition", "SD-Fehler: Geraet fehlt", "SD-Fehler: Mount",
+		"SD-Fehler: Datei erstellen", "SD-Fehler: Schreiben!", "Baenke geladen: SD:/ESSOSBNK.BIN",
+		"Kein USB-Stick (umsd1)", "USB-Mount fehlgeschlagen", "Keine .SYX auf USB:/",
+		".SYX nicht oeffenbar", "Zu wenig Speicher", "Keine Virus-Patches in .SYX"
+	},
+	// =========================================================================
+	// ES - Espanol
+	// =========================================================================
+	{
+		// tab.*
+		"MULTI", "PATCH", "BANC", "OSC", "FILT", "ENV", "LFO", "MOD", "FX", "ARP", "SEQ", "GLO", "CRED",
+		// common.*
+		"ON", "OFF", "SI", "NO", "INIT", "OK", "ERR", "Vacio",
+		"PAR.", "CORE", "FABR",
+		// home.*
+		"OSCILADORES", "FILTRO", "ENVOLVENTES", "LFO / FX / MOTOR",
+		"VOCES", "MIDI OK", "ESP.",
+		// multi.*
+		"CH", "SAL", "TR", "PAN", "VOL", "M",
+		// brws.*
+		"BANC", "BNC", "< PG AR", "PG ABJ>",
+		"VISTA", "GUARD / COPIAR / REST.",
+		"< ANT", "SIG >", "GUARD", "RESTR",
+		"GUARDAR PATCH ACTIVO EN:", "GUARDAR",
+		"COP BANCO", "BOR PTCH", "BOR BANC", "RESTR A/B",
+		"COP RANGO", "ORG", "DST", "IN", "FN",
+		"CARGAR .SYX", "SIN UNIDAD USB", "A-B Fabrica | C-Z Usuario (SD)",
+		// osc.*
+		"MIX / SUB / FM", "FORMA", "PW", "ONDA", "SEMI",
+		"DETUNE", "FM AMT", "BAL OSC", "NIV SUB", "RUIDO", "DRIVE",
+		// filt.*
+		"FILTRO DOBLE", "RUTEO", "FILTRO 1", "FILTRO 2 / SATURACION",
+		"CORTE", "OFS. CORTE", "RESO", "ENV AMT",
+		"KEY TRK", "BAL F", "DRIVE/SAT",
+		// env.*
+		"ENVOLVENTE AMPLITUD (ADSR)", "ENVOLVENTE FILTRO (ADSR)",
+		// lfo.*
+		"VELOC.", "FORMA", "DEST", "SIM ", "AMT",
+		// mod.*
+		"MATRIZ MOD. (6 SLOTS / 9 ASIGN.)", "SELEC.", "ORG", "DST",
+		// fx.*
+		"DELAY / REVERB / SHIM", "CHORUS", "PHASER / DRIVE",
+		"MODO", "ENVIO", "TIEMPO", "FDBK",
+		"MIX", "VELOC.", "PROF.", "DRIVE",
+		// arp.*
+		"ARPEGIADOR & GROOVE", "MODO", "PTRN", "OCTAVA", "HOLD",
+		"SWING", "LONG.", "TEMPO", "UNISON",
+		// seq.*
+		"PLAY", "STOP", "REC", "REC ON", "BOR",
+		"DIV", "TOCAR ENC.", "RET. TECLA", "QUANT REC", "ARP PATCH",
+		// glo.*
+		"AUDIO", "MIDI IN", "USB MIDI", "DISPOS.", "SISTEMA",
+		"Conectado (umidi1)", "No conectado", "(espera)", "(ninguno)",
+		"IDIO", "AHORRO", "REINIC.", "Ult.", "Rueda",
+		// cred.*
+		"ESSENCEX v8.2  -  CREDITOS",
+		"Firmware bare-metal open-source para Kodamo EssenceFM MK1  |  GPL v3",
+		"DESARROLLADOR PRINCIPAL & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Bancos, SD, .SYX & Dual-Boot",
+		"MOTOR SINT INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle de R. Stange",
+		"DISENADORES SONIDO - GRACIAS",
+		"Agradecimiento especial a tres disenadores. Con sus sonidos un sinte asi",
+		"es especialmente divertido:",
+		"- soundsets legendarios, packs y plug-ins VST",
+		"- disenador de sonido y productor trance",
+		"- disenador de sonido",
+		// modal.*
+		"CANCEL", "CONFIRMAR",
+		"REINICIAR?", "Reiniciar el sinte al bootloader?",
+		"SOBRESCRIBIR?", "COPIAR BANCO?", "COPIAR RANGO?",
+		"RESTAURAR FABR.?", "BORRAR PATCH?", "BORRAR BANCO?", "IMPORTAR .SYX",
+		// save.*
+		"GUARDANDO - NO APAGAR", "Escribiendo bancos en microSD...", "Espere por favor...",
+		// toast.*
+		"Guardado en RAM (SD no lista)", "Err SD: fallo particion", "Err SD: dispos. no hallado", "Err SD: fallo montaje",
+		"Err SD: no se pudo crear", "Err SD: fallo escritura!", "Bancos cargados de SD:/ESSOSBNK.BIN",
+		"Sin unidad USB (umsd1)", "Fallo montaje USB", "Sin .SYX en USB:/",
+		"No se puede abrir .SYX", "Sin memoria", "Sin patches Virus en .SYX"
+	}
+};
+
+const char *I18nLangCode (TUILang Lang)
+{
+	unsigned l = (unsigned) Lang;
+	if (l >= (unsigned) LangCount) l = 0;
+	return s_LangCodes[l];
+}
+
+const char *I18nT (TUILang Lang, TI18nKey Key)
+{
+	unsigned l = (unsigned) Lang;
+	unsigned k = (unsigned) Key;
+	if (l >= (unsigned) LangCount) l = 0;
+	if (k >= (unsigned) K_COUNT) return "";
+	return s_Dict[l][k];
+}

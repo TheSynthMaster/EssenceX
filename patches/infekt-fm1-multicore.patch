@@ -1,0 +1,515 @@
+diff --git a/firmware/cleaner/engine/sy_cln_rv.c b/firmware/cleaner/engine/sy_cln_rv.c
+index 22f0eea..57ea857 100644
+--- a/firmware/cleaner/engine/sy_cln_rv.c
++++ b/firmware/cleaner/engine/sy_cln_rv.c
+@@ -127,7 +127,8 @@
+ #define RV_MIXC(fn) fn
+ #endif
+ 
+-extern uint32_t hyb_rv_clk;             /* (sy_fx.c: the delay clock's pre-delay, frames x 256; 0 none) */
++extern uint32_t hyb_rv_clk_tls[SY_MAX_CORES];
++#define hyb_rv_clk (hyb_rv_clk_tls[sy_core_id()])
+ 
+ #ifndef RV_ROTON
+ #define RV_ROTON 1                      /* (DESIGN: the mixing's first stage turned, CP_ROT; 0 a plain Hadamard) */
+@@ -332,9 +333,12 @@ typedef struct {
+     uint16_t qf;                        /* (16-bit words, RVQ_FADE: the block of the gate's fade, 1 .. RVQ_FADE; 0 none) */
+ #endif
+ } rv_t;
+-static rv_t RV;                         /* (.bss: zero at the start, key 0: no layout yet) */
+-static uint32_t rv_qk[3];               /* (hyb_rv_run: what rv_qc was made for; 0: nothing, a layout change) */
+-static float *rv_ring;                  /* (the ring this block runs on) */
++static rv_t RV_tls[SY_MAX_CORES];
++static uint32_t rv_qk_tls[SY_MAX_CORES][3];
++static float *rv_ring_tls[SY_MAX_CORES];
++#define RV (RV_tls[sy_core_id()])
++#define rv_qk (rv_qk_tls[sy_core_id()])
++#define rv_ring (rv_ring_tls[sy_core_id()])
+ #ifdef HYB_RV_LEND
+ static float *rv_lent;                  /* REVERB FULL's float ring of 128 KB (Bluetooth's memory lent), 0 none */
+ #endif
+@@ -429,8 +433,12 @@ static inline __attribute__((always_inline)) float h2f(uint16_t h)
+ #ifndef RVF_FADE
+ #define RVF_FADE 16                     /* (blocks, 44 ms: a straight fade of the wet part) */
+ #endif
+-uint8_t hyb_rv_arm;
+-float hyb_rv_opk;
++#undef hyb_rv_arm
++#undef hyb_rv_opk
++uint8_t hyb_rv_arm_tls[SY_MAX_CORES];
++float hyb_rv_opk_tls[SY_MAX_CORES];
++#define hyb_rv_arm (hyb_rv_arm_tls[sy_core_id()])
++#define hyb_rv_opk (hyb_rv_opk_tls[sy_core_id()])
+ static void rv_states_clear(void);
+ /* a block with the input below RVF_IN (the float ring): the count, the fade's blocks, the ring set to 0 once faded out
+  * (the flash: while the input sounds hyb_rv_run does not call it) */
+@@ -547,7 +555,8 @@ typedef struct {
+     float dph;                          /* the LFO's phase step a frame (cycles) */
+     float gate;                         /* (16-bit words: the gate's level, steps of the output's peak) */
+ } rv_par;
+-static rv_par rv_qc;                    /* (hyb_rv_run: the last block's, rv_qk) */
++static rv_par rv_qc_tls[SY_MAX_CORES];
++#define rv_qc (rv_qc_tls[sy_core_id()])
+ /* q = the parameters for the bytes p and mode, made again only when what they depend on changed (rv_par_make with
+  * rvlf_par and its sines, cosines, exp2 and sqrt: ~11,700 instructions of the device's core in the FM-1 emulator, all
+  * of it flash code, cold each block; ~11,600 x86 ones on the host; a pure function of the key, the layout's change
+@@ -848,7 +857,8 @@ static const float __attribute__((unused)) LAGD8[8] = {-1.f / 5040.f, 1.f / 720.
+  * The first tank line is a block longer than it needs (rv_rooms): the pre-delay's writes of pass 0 run ahead of its
+  * reads. W: the ring's word type; SC its scale (16-bit: the words' units, x 2^14) */
+ #define RV_NB SY_BLOCK
+-SY_WORK_ATTR static float rv_u[RV_NB];
++SY_WORK_ATTR static float rv_u_tls[SY_MAX_CORES][RV_NB];
++#define rv_u (rv_u_tls[sy_core_id()])
+ #ifndef RV_SPLIT
+ #define RV_SPLIT 1                      /* (CPU plan P5: the network's mixing (one function for every variant) and
+                                          * the line writes (one for FULL and HALF) in small functions of their own:
+@@ -866,11 +876,13 @@ SY_WORK_ATTR static float rv_u[RV_NB];
+                                          * 30 + 40 instructions a frame); the same numbers) */
+ #endif
+ #if RV_ILV && RV_SPLIT
+-SY_WORK_ATTR static float rv_oi[RV_NB][RV_N];
++SY_WORK_ATTR static float rv_oi_tls[SY_MAX_CORES][RV_NB][RV_N];
++#define rv_oi (rv_oi_tls[sy_core_id()])
+ #define RVO(l) (&rv_oi[0][l])           /* (line l's first frame; its frames RVOS apart) */
+ #define RVOS RV_N
+ #else
+-SY_WORK_ATTR static float rv_o[RV_N][RV_NB];
++SY_WORK_ATTR static float rv_o_tls[SY_MAX_CORES][RV_N][RV_NB];
++#define rv_o (rv_o_tls[sy_core_id()])
+ #define RVO(l) (rv_o[l])
+ #define RVOS 1
+ #endif
+@@ -1137,8 +1149,8 @@ RVV static __attribute__((noinline)) void name(const rv_par *q, const float *xin
+     }                                                                                                         \
+     RV.w = w + (uint32_t)n;                                                                                   \
+ }
+-static float rv_cs[8];                  /* (the mixing's two turned pairs this block: sqrt 2 (cos, sin) each at its
+-                                         * start, then their steps a frame) */
++static float rv_cs_tls[SY_MAX_CORES][8];
++#define rv_cs (rv_cs_tls[sy_core_id()])
+ #define WPF(p, v) (*(p) = (v))
+ #if HYB_RV_BITS == 16 && !defined(HYB_RV_F16)
+ #define WP16(p, v) (*(p) = q16(v, dq))
+@@ -1189,16 +1201,23 @@ static __attribute__((noinline)) SY_COLD void rv_slot_load(void)
+ 
+ /* ---- the block ---- */
+ #define RV_CLR 4096u                    /* ring words cleared a block (the reverb silent meanwhile) */
+-SY_WORK_ATTR static float rv_x[SY_BLOCK], rv_yl[SY_BLOCK], rv_yr[SY_BLOCK];
++SY_WORK_ATTR static float rv_x_tls[SY_MAX_CORES][SY_BLOCK], rv_yl_tls[SY_MAX_CORES][SY_BLOCK], rv_yr_tls[SY_MAX_CORES][SY_BLOCK];
++#define rv_x (rv_x_tls[sy_core_id()])
++#define rv_yl (rv_yl_tls[sy_core_id()])
++#define rv_yr (rv_yr_tls[sy_core_id()])
+ /* HALF's buffers (the decimator's input, the half-rate input and outputs, the interpolators' inputs, the shimmer's
+  * signal): static, not on the stack. The effects run on the second core (SY_FX_PIPE), whose stack is 2816 B with the
+  * trap 256 B above its bottom: these 2.2 KB in hyb_rv_run's frame (rv_run inlined) put the chain sy_fx_render ->
+  * hyb_rv_run -> rv_net_* at ~3.1 KB, a CPU1 fault and a restart at the first block with signal (1.18C3) */
+-SY_WORK_ATTR static float rv_hb[HBN + SY_BLOCK], rv_xh[SY_BLOCK / 2];
+-SY_WORK_ATTR static float rv_bl[HBN / 2 + SY_BLOCK / 2], rv_br[HBN / 2 + SY_BLOCK / 2];   /* (the half-rate outputs are written at 11: the
+-                                         * interpolators' history in front, no copy) */
++SY_WORK_ATTR static float rv_hb_tls[SY_MAX_CORES][HBN + SY_BLOCK], rv_xh_tls[SY_MAX_CORES][SY_BLOCK / 2];
++SY_WORK_ATTR static float rv_bl_tls[SY_MAX_CORES][HBN / 2 + SY_BLOCK / 2], rv_br_tls[SY_MAX_CORES][HBN / 2 + SY_BLOCK / 2];
++#define rv_hb (rv_hb_tls[sy_core_id()])
++#define rv_xh (rv_xh_tls[sy_core_id()])
++#define rv_bl (rv_bl_tls[sy_core_id()])
++#define rv_br (rv_br_tls[sy_core_id()])
+ #ifdef HYB_SHIMMER
+-SY_WORK_ATTR static float rv_sh[SY_BLOCK / 2];
++SY_WORK_ATTR static float rv_sh_tls[SY_MAX_CORES][SY_BLOCK / 2];
++#define rv_sh (rv_sh_tls[sy_core_id()])
+ #endif
+ 
+ static int rv_words(void) { return RV.half ? 16384 : 32768; }
+@@ -1413,7 +1432,8 @@ typedef struct {
+                                          * seg[2..10] or the spline over seg[0..10]) */
+ #endif
+ } rvlf_t;
+-SY_WORK_ATTR static rvlf_t RVL;
++SY_WORK_ATTR static rvlf_t RVL_tls[SY_MAX_CORES];
++#define RVL (RVL_tls[sy_core_id()])
+ #if RVLF_FAST
+ static inline __attribute__((always_inline))
+ #else
+@@ -1973,7 +1993,9 @@ void hyb_rv_quiet(float *ring, const uint8_t *p, int mode)
+     }
+ }
+ 
+-uint8_t hyb_rv_why;                     /* (1.19.44) what hyb_rv_still found last (sy_fx.c sy_fx_why: the screen) */
++#undef hyb_rv_why
++uint8_t hyb_rv_why_tls[SY_MAX_CORES];
++#define hyb_rv_why (hyb_rv_why_tls[sy_core_id()])
+ int hyb_rv_still(float *ring, int tiny)  /* the ring and the states all 0 (tiny: or subnormal, then set to 0) */
+ {
+     const uint32_t *u = (const uint32_t *)(const void *)rv_ring;
+@@ -2068,8 +2090,12 @@ void hyb_rv_lend(float *ring)
+  * SWELL: after an onset of the input the gain ramps in over SP_SWT x (v / 127)^2. The block runs before the network's
+  * (its reads at least a block old), the network's output written after. Numbers: DESIGN (the shimmer's own, from
+  * its design notes) or FITTED to the development engine's shimmer as a black box (fit_shim.py) */
+-float hyb_rv_shm[3];
+-uint8_t hyb_rv_shl3;
++#undef hyb_rv_shm
++#undef hyb_rv_shl3
++float hyb_rv_shm_tls[SY_MAX_CORES][3];
++uint8_t hyb_rv_shl3_tls[SY_MAX_CORES];
++#define hyb_rv_shm (hyb_rv_shm_tls[sy_core_id()])
++#define hyb_rv_shl3 (hyb_rv_shl3_tls[sy_core_id()])
+ #define RVS_N 16384u                    /* the buffer (floats) */
+ #define RVS_BLK (SY_BLOCK / 2)
+ enum { SP_FAC1, SP_FAC2, SP_FAC3, SP_FAC4, SP_FAC5, SP_EK0, SP_EK1, SP_EK2, SP_EK3, SP_RND, SP_DMIN, SP_GOV, SP_GUP,
+@@ -2119,7 +2145,8 @@ typedef struct {
+ typedef char rvs_fits[sizeof(rvs_t) <= HYB_RV_LEND_PRE ? 1 : -1];
+ static uint8_t rvs_req[HYB_SHIM_N];     /* (the controls, kept while not lent) */
+ #else
+-static rvs_t rvs_s;
++static rvs_t rvs_s_tls[SY_MAX_CORES];
++#define rvs_s (rvs_s_tls[sy_core_id()])
+ #define RVS rvs_s
+ #define RVS_BUF (rv_ring + 16384)        /* (the float ring's second 64 KB: HALF uses the first) */
+ #define RVS_OK 1
+diff --git a/firmware/cleaner/engine/sy_cln_rv.h b/firmware/cleaner/engine/sy_cln_rv.h
+index e3d0486..d706610 100644
+--- a/firmware/cleaner/engine/sy_cln_rv.h
++++ b/firmware/cleaner/engine/sy_cln_rv.h
+@@ -6,6 +6,23 @@
+ #define SY_CLN_RV_H
+ #include <stdint.h>
+ 
++#ifndef SY_MAX_CORES
++#define SY_MAX_CORES 4
++#endif
++#ifndef SY_CORE_ID_DEFINED
++#define SY_CORE_ID_DEFINED
++static inline unsigned sy_core_id(void)
++{
++#if defined(__aarch64__) && !defined(__APPLE__) && !defined(__linux__)
++    unsigned long mpidr;
++    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
++    return (unsigned)(mpidr & 3ul);
++#else
++    return 0u;
++#endif
++}
++#endif
++
+ /* the ring's word: 32 a float; the two-part builds (HYB_MULTI) 16, a signed fixed-point word (sy_cln_rv.c q16;
+  * HYB_RV_F16: the earlier 16-bit float, sign, 4-bit exponent, 11-bit mantissa, for comparisons), the ring 64 KB */
+ #ifndef HYB_RV_BITS
+@@ -43,8 +60,10 @@ int hyb_rv_run(float *ring, const uint8_t *patch, int mode, float *l, float *r,
+ #define RVF_GATE 1
+ #endif
+ #if RVF_GATE
+-extern uint8_t hyb_rv_arm;              /* 1: sy_fx_render puts the block's output peak into hyb_rv_opk */
+-extern float hyb_rv_opk;
++extern uint8_t hyb_rv_arm_tls[SY_MAX_CORES];
++extern float hyb_rv_opk_tls[SY_MAX_CORES];
++#define hyb_rv_arm (hyb_rv_arm_tls[sy_core_id()])
++#define hyb_rv_opk (hyb_rv_opk_tls[sy_core_id()])
+ void hyb_rv_post(const float *l, const float *r);
+ #endif
+ void hyb_rv_reset(void);
+@@ -52,8 +71,8 @@ int hyb_rv_health(uint32_t *h);         /* (the debug log's look at it) */
+ #define HYB_RV_QUIET 1                  /* the effects at rest (sy_fx.c SY_FX_REST): */
+ void hyb_rv_quiet(float *ring, const uint8_t *patch, int mode);   /* a block of zeros skipped: what moves by itself */
+ int hyb_rv_still(float *ring, int tiny);   /* 1: ring and states at zero (tiny: or subnormal, then 0) */
+-extern uint8_t hyb_rv_why;              /* (1.19.44) its last 0's cause: F the LF bank, G the shimmer, V the ring, Q the
+-                                         * states (sy_fx.c sy_fx_why) */
++extern uint8_t hyb_rv_why_tls[SY_MAX_CORES];
++#define hyb_rv_why (hyb_rv_why_tls[sy_core_id()])
+ #ifdef HYB_RV_SWITCH
+ void hyb_rv_set_full(int full);         /* 0 HALF, 1 FULL; taken between blocks, the ring cleared */
+ int hyb_rv_is_full(void);               /* the path running */
+@@ -65,9 +84,10 @@ int hyb_rv_shim_on(void);               /* the shimmer running (a host test's lo
+ int hyb_rv_shim_get(int k);             /* (a host test's look: 0 AMOUNT, 1 MODULATION (1.18C45; TONE before) as the
+                                          * loop takes them, 2 AMOUNT, 3 LAYERS as given, 4 the loop gain x 1000, 5 TAIL,
+                                          * 6 SWELL, 7 MODULATION's depth now x 100 (cents)) */
+-extern float hyb_rv_shm[3];             /* the matrix's offsets on AMOUNT and MODULATION (1.18C45; TONE before), LFO 3
+-                                         * on SHIM MOD (-1..1) (sy_fx.c, the engine's shm) */
+-extern uint8_t hyb_rv_shl3;             /* (1.18C45) LFO 3's destination SHIM MOD: it moves the pitch, the reverb's LFO not */
++extern float hyb_rv_shm_tls[SY_MAX_CORES][3];
++#define hyb_rv_shm (hyb_rv_shm_tls[sy_core_id()])
++extern uint8_t hyb_rv_shl3_tls[SY_MAX_CORES];
++#define hyb_rv_shl3 (hyb_rv_shl3_tls[sy_core_id()])
+ #endif
+ #ifdef HYB_RV_LEND
+ void hyb_rv_lend(float *ring);          /* REVERB FULL on this float ring of 128 KB (Bluetooth's memory lent), before
+diff --git a/firmware/cleaner/engine/sy_fx.c b/firmware/cleaner/engine/sy_fx.c
+index 0717401..41f0d6e 100644
+--- a/firmware/cleaner/engine/sy_fx.c
++++ b/firmware/cleaner/engine/sy_fx.c
+@@ -67,7 +67,8 @@ static __attribute__((noinline)) int fx_on(const sy_synth *s, int b)   /* the pa
+  * tempo (the patch's or a MIDI clock's), A 114 then does nothing; halved until it fits the room's longest pre-delay
+  * (the word's cap, sy_cln_rv.c). In modes 3 and 4 the feedback (A 115) repeats the input at that time: a clocked echo
+  * with a reverb on it. The word as the reverb's time word (A 114 << 16: 256 frames a step): frames x 256; 0 none */
+-uint32_t hyb_rv_clk;
++uint32_t hyb_rv_clk_tls[SY_MAX_CORES];
++#define hyb_rv_clk (hyb_rv_clk_tls[sy_core_id()])
+ /* (the delay clock's note values in beats, B 20 = 0..19: delay(), dl_par, the reverb's hyb_rv_clk) */
+ static const float DL_BEATS[20] = {0, 0.0625f, 0.125f, 0.25f, 0.5f, 1, 2, 0.1875f, 0.375f, 0.75f, 1.5f,
+     0.16667f, 0.33333f, 0.66667f, 1.33333f, 2.66667f, 3, 4, 8, 16};
+@@ -108,7 +109,8 @@ SY_BLKR static __attribute__((noinline)) void fx_vals(sy_synth *s)   /* (once a
+          * XCLK_DG of itself a block (0.07 %/s: a 0.75 s delay's pitch off by < 1 cent while it moves), so a first
+          * window read 0.4 % off (or the unit's own tempo kept from before the clock) no longer stays for good; the
+          * reverb's pre-delay keeps the plain rule (rv_bpm: a new pre-delay recomputes the room) */
+-        static float rv_bpm;
++        static float rv_bpm_tls[SY_MAX_CORES];
++#define rv_bpm (rv_bpm_tls[sy_core_id()])
+         if (!s->xclk_on || s->dl_bpm < 1.f || (s->xclk_pw > 0.f && sy_absf(s->bpm_now - s->dl_bpm) > XCLK_DB * s->dl_bpm))
+             s->dl_bpm = s->bpm_now;
+         else if (s->xclk_pw > 0.f)
+@@ -488,7 +490,8 @@ static const uint8_t DL_PAT[17][2] = {{1, 1}, {2, 1}, {3, 1}, {4, 1}, {5, 1}, {2
+  * max(1, .), the read's position counted in float (exact below 2^24), the int16 line's scale 2^-13 taken into the
+  * feedback and the wet (a power of two: the same products to the bit). delay(); delay_rmp's "far" loop */
+ #define DL_FAR ((float)(SY_BLOCK + 2))
+-SY_WORK_ATTR static float dl_p[2][SY_BLOCK];   /* (delay(): the block's read positions, left and right) */
++SY_WORK_ATTR static float dl_p_tls[SY_MAX_CORES][2][SY_BLOCK];   /* (delay(): the block's read positions, left and right) */
++#define dl_p (dl_p_tls[sy_core_id()])
+ SY_FXR static inline __attribute__((always_inline)) float rd16p(const int16_t *buf, float p)   /* rd16 / DL_ISCALE, p >= 0 */
+ {
+     const int i = (int)p;
+@@ -1122,7 +1125,8 @@ SY_MX_ATTR
+ #else
+ SY_WORK_ATTR
+ #endif
+-static float mx_t[2][SY_BLOCK];         /* (part A's signal while the space takes B's or the drums' send too) */
++static float mx_t_tls[SY_MAX_CORES][2][SY_BLOCK];         /* (part A's signal while the space takes B's or the drums' send too) */
++#define mx_t (mx_t_tls[sy_core_id()])
+ SY_FXR void sy_fx_render(sy_synth *s, float *l, float *r, const float *ml, const float *mr)
+ {
+     int i, mode = s->patch[112], ch = FX_CH_ON(s), dl = mode && FX_SEND_ON(s), routed = 0;
+@@ -1249,8 +1253,12 @@ SY_FXR void sy_fx_render(sy_synth *s, float *l, float *r, const float *ml, const
+  * filter's tail), C the chorus's buffer, D the delay's loop, the reverb (hyb_rv_why): G the shimmer running, F its
+  * low-frequency bank, V its ring, Q its states; sy_fx_wakes: the times it left the rest since power-on. Written
+  * there only: the sound is the same */
+-volatile uint8_t sy_fx_why;
+-volatile uint16_t sy_fx_wakes;
++#undef sy_fx_why
++#undef sy_fx_wakes
++volatile uint8_t sy_fx_why_tls[SY_MAX_CORES];
++volatile uint16_t sy_fx_wakes_tls[SY_MAX_CORES];
++#define sy_fx_why (sy_fx_why_tls[sy_core_id()])
++#define sy_fx_wakes (sy_fx_wakes_tls[sy_core_id()])
+ #if SY_FX_REST
+ /* ---- the effects at rest (synth.c sy_render, render2 for part A): while the chain takes blocks of exact zeros (no
+  * voice, no input route), no patch byte, controller glide or effect mode changes, and the part is silent (the
+@@ -1290,7 +1298,8 @@ volatile uint16_t sy_fx_wakes;
+ #define FXR_BACK 256                    /* after a look that found a sample: blocks before the next */
+ #define FXR_NP 10                       /* the positions (bit for bit; the last two ints) */
+ #define FXR_ND 54                       /* the decaying states */
+-SY_WORK_ATTR static uint32_t fxr_snap[2][FXR_NP + FXR_ND];   /* (per part) the states before a checked block */
++SY_WORK_ATTR static uint32_t fxr_snap_tls[SY_MAX_CORES][2][FXR_NP + FXR_ND];   /* (per part) the states before a checked block */
++#define fxr_snap (fxr_snap_tls[sy_core_id()])
+ #ifdef HYB_MULTI
+ #define FXR_P(s) ((s)->pidx)
+ #else
+diff --git a/firmware/cleaner/engine/sy_int.h b/firmware/cleaner/engine/sy_int.h
+index a85b85c..1bef669 100644
+--- a/firmware/cleaner/engine/sy_int.h
++++ b/firmware/cleaner/engine/sy_int.h
+@@ -267,7 +267,8 @@ extern const float SY_SIN_TAB[SY_SIN_N + 1];   /* sin(2 pi i / SY_SIN_N), i = 0.
+ /* types 1-6 were fitted through the static path at -4.6 dB; the path is -3.8 dB (filt.json open), the curves keep
+  * their measured output */
+ #define SAT_TRIM 0.905f
+-extern float sy_sat_lut[SAT_N + 1];
++extern float sy_sat_lut_tls[SY_MAX_CORES][SAT_N + 1];
++#define sy_sat_lut (sy_sat_lut_tls[sy_core_id()])
+ 
+ /* the part's distortion (B 100 / 101): the curves of types 1-5, over u in [-1, 1] with x = u |u| (sy_dist_tab.c) */
+ #define BP0 1.4225f                     /* the band pass: unity at resonance 0 (1 / its Q), Q times that above */
+diff --git a/firmware/cleaner/engine/sy_part_head.inc b/firmware/cleaner/engine/sy_part_head.inc
+index 82944f3..0b107b1 100644
+--- a/firmware/cleaner/engine/sy_part_head.inc
++++ b/firmware/cleaner/engine/sy_part_head.inc
+@@ -120,7 +120,8 @@
+ #ifdef HYB_MULTI
+ #define insel_z (insel_z_m[s->pidx])   /* (two parts: each its own insel, synth.c) */
+ #else
+-        static int insel_z = 1;         /* insel is all 0 (no input since the last one) */
++        static int insel_z_tls[SY_MAX_CORES] = { 1, 1, 1, 1 };
++        #define insel_z (insel_z_tls[sy_core_id()])
+ #endif
+         if (!in_l && !in_r && rmw == 0.f && insel_z) ;   /* (nothing to do: every x would be 0) */
+         else
+diff --git a/firmware/cleaner/engine/sy_voice.c b/firmware/cleaner/engine/sy_voice.c
+index e78c220..aa0b4c4 100644
+--- a/firmware/cleaner/engine/sy_voice.c
++++ b/firmware/cleaner/engine/sy_voice.c
+@@ -11,7 +11,9 @@
+ #define SY_HOT
+ #endif
+ 
+-SY_WORK_ATTR float sy_sat_lut[SAT_N + 1];
++#undef sy_sat_lut
++SY_WORK_ATTR float sy_sat_lut_tls[SY_MAX_CORES][SAT_N + 1];
++#define sy_sat_lut (sy_sat_lut_tls[sy_core_id()])
+ #define SUB_TRI_G 2.57f                 /* the triangle's level against the square's (osc.json sub: +7.3 dB) */
+ /* (BP0, the band pass weight, in sy_int.h) */
+ 
+@@ -136,7 +138,8 @@ static inline __attribute__((always_inline)) float lad_st(float v, float sk, flo
+  * runs (1.19.22, MEASURED, tools/measure/o3_top.py: the reference's osc 3, modes 1-3, saw and square, keys 36-84, is
+  * the naive wave with the 2-point polyBLEP alone, within 0.1 dB of that model up to 16 kHz; with the step shape it was
+  * +1.0 / +1.9 / +1.4 dB at 5 / 8-12 / 14 kHz re its fundamental). Set around osc 3's osc_run only */
+-static float blepx_k = BLEPX_SIGN;
++static float blepx_k_tls[SY_MAX_CORES] = { BLEPX_SIGN, BLEPX_SIGN, BLEPX_SIGN, BLEPX_SIGN };
++#define blepx_k (blepx_k_tls[sy_core_id()])
+ /* O3_POST (1.19.22, MEASURED with the above): osc 3 joins the mix after its top roll-off (the 18 kHz bilinear low pass
+  * of osc 1, 2 and the sub, synth.c blk_cache olp_a): the reference's osc 3 shows the polyBLEP's droop alone (through the
+  * low pass it read -0.25 / -0.7 / -2.0 / -5.0 dB at 8 / 12 / 16 / 20 kHz under it) */
+diff --git a/firmware/cleaner/engine/synth.c b/firmware/cleaner/engine/synth.c
+index 5ec985b..388b514 100644
+--- a/firmware/cleaner/engine/synth.c
++++ b/firmware/cleaner/engine/synth.c
+@@ -328,12 +328,12 @@ SY_CTLI static float memo_db2lin(float *c, float x) { if (c[0] != x) { c[0] = x;
+ static void zero(void *p, uint32_t n) { uint8_t *b = p; while (n--) *b++ = 0; }
+ static void ctl_cache_reset(void);      /* (the control blocks' caches, before voice_block) */
+ #ifndef HYB_MULTI
+-static int arp_held;                    /* the keys the arpeggiator holds (arp_vel's non-zero count; ASSUMPTION: one
+-                                         * sy_synth per program, as the other statics here) */
+-static uint8_t cc_dirty;                /* a controller's smoothed value (ccs) may differ from its target (cc): set
+-                                         * where cc is changed, cleared when the glides have settled (sy_render) */
+-static uint32_t pv_gl[8];               /* bit i: pv[i] may differ from patch[i] (a superset: set wherever patch[i] is
+-                                         * written or pv[i] kept apart from it, cleared when it has settled, sy_render) */
++static int arp_held_tls[SY_MAX_CORES];
++static uint8_t cc_dirty_tls[SY_MAX_CORES];
++static uint32_t pv_gl_tls[SY_MAX_CORES][8];
++#define arp_held (arp_held_tls[sy_core_id()])
++#define cc_dirty (cc_dirty_tls[sy_core_id()])
++#define pv_gl (pv_gl_tls[sy_core_id()])
+ #endif
+ #define PV_GL(i) (pv_gl[(unsigned)(i) >> 5] |= 1u << ((unsigned)(i) & 31u))
+ #ifdef HYB_MULTI                        /* (two parts: these three per part, in its sy_synth) */
+@@ -1086,11 +1086,10 @@ static const float TUNE_STEP[16] = {1.f, -0.250f, 0.383f, -0.886f, -0.127f, 0.62
+ #ifndef EV_ONS_FIRST
+ #define EV_ONS_FIRST 1
+ #endif
+-static uint8_t off_pre;                 /* CLEANER (1.18C34 fix, sy_part_head.inc): the note-off applied now was queued
+-                                         * before a note-on of its key in this block: it ends the voices of its key
+-                                         * started before its place in the queue alone (their age up to off_lim), never
+-                                         * a note-on's after it (that one may have taken the old note's voice) */
+-static uint32_t off_lim;
++static uint8_t off_pre_tls[SY_MAX_CORES];
++#define off_pre (off_pre_tls[sy_core_id()])
++static uint32_t off_lim_tls[SY_MAX_CORES];
++#define off_lim (off_lim_tls[sy_core_id()])
+ /* CLEANER (not the reference's; a platform's choice): a chord's voice starts spread over a few blocks. A block that
+  * starts many voices at once (a big chord, unison) costs far more than the blocks around it (the new voices' set-up
+  * and first blocks, the steals' fades; on the FM-1 its flash code cold): with LATENCY LOW such a block ran past its
+@@ -1113,7 +1112,8 @@ static uint32_t off_lim;
+ #endif
+ volatile uint8_t sy_start_budget = START_BUDGET;
+ #if START_SPREAD
+-static uint32_t spr_used;               /* the voices started this block (sy_part_head.inc; part A's head clears it) */
++static uint32_t spr_used_tls[SY_MAX_CORES];
++#define spr_used (spr_used_tls[sy_core_id()])
+ static void apply_event(sy_synth *s, const sy_event_t *e);
+ /* the starts part s's next note-on may follow: the budget; two parts (LAYER, SPLIT, CHANNELS) part A half of it while
+  * part B has a note-on due (B's head comes after A's: B takes what A left, not nothing) */
+@@ -1791,9 +1791,8 @@ SY_COLD static void voice_release(sy_synth *s, sy_voice_t *v)
+     if (v->fenv.stage) v->fenv.stage = 4;
+ }
+ 
+-static uint8_t ped_now;                 /* (1.19.2) the note-off applied now is a key's (MIDI, the keys), the sustain
+-                                         * pedal down: its voices held (rel_voices). Not the arpeggiator's own note-offs:
+-                                         * its notes keep their gates, the pedal holds its keys (ped_k) */
++static uint8_t ped_now_tls[SY_MAX_CORES];
++#define ped_now (ped_now_tls[sy_core_id()])
+ /* the voices of key (gate 1; key -1: the voices the sustain pedal holds, gate 2, every key) released: HYBRID, oldest
+  * first, a note's unison voices in their order (read on the order their phases are handed over); older: only those
+  * up to mark. Under the sustain pedal (ped_now) a key's voices are held instead: gate 2 (sustain) */
+@@ -3256,7 +3255,8 @@ static struct sy_bc {
+ bcs[2] = {{.punch = -1}, {.punch = -1}};   /* (two parts: one each) */
+ #define bc (bcs[s->pidx])
+ #else
+-bc = {.punch = -1};
++bc_tls[SY_MAX_CORES] = {{.punch = -1}, {.punch = -1}, {.punch = -1}, {.punch = -1}};
++#define bc (bc_tls[sy_core_id()])
+ #endif
+ enum { MM_AENV, MM_FENV, MM_GAIN, MM_FLO, MM_FHI, MM_BP1, MM_BP2, MM_DET2, MM_LGIN, MM_LKX, MM_LG5, MM_UNI, MM_UNK, MM_O3D, MM_O3M, MM_S0, MM_S1, MM_S2, MM_N };
+ SY_WORK_ATTR static struct {   /* (a firmware may give its pool: SY_WORK_POOL) */
+@@ -3268,7 +3268,8 @@ SY_WORK_ATTR static struct {   /* (a firmware may give its pool: SY_WORK_POOL) *
+     float dk, dp[5];                    /* the high keys' dip: its coefficients per key */
+     float k6r, k6k, k2r, k2k, k2bp;     /* serial 6's and the analog modes' filter-2 damping per resonance (K6, K2A) */
+     float wd, ww;                       /* the serial damping's weight per cutoff distance (W) */
+-} vc[SY_MAX_VOICES + 1];
++} vc_tls[SY_MAX_CORES][SY_MAX_VOICES + 1];
++#define vc (vc_tls[sy_core_id()])
+ /* log2 of constant tables, once (sy_init): the analog modes' corners, the holds' lengths, the one-poles' corners */
+ static const float LAD_LC[9][4] = {
+     {371.1f, 0.550f, 0.0499f, -2.06f}, {625.4f, 0.550f, 0.0508f, -2.10f}, {1038.1f, 0.585f, 0.0528f, -1.89f},
+@@ -3472,7 +3473,8 @@ static SY_LATE void pw_ph(sy_vblk_t *b, float d1, float d2, float q1, float q2)
+ #define DW_T 2.f
+ #define DW_TAU 0.5f
+ #define DW_OFF 92.5f                    /* osc 2's detune at and above 93: still */
+-static uint32_t dw_seed = 0x6C8E9CF5u;
++static uint32_t dw_seed_tls[SY_MAX_CORES] = { 0x6C8E9CF5u, 0x6C8E9CF5u, 0x6C8E9CF5u, 0x6C8E9CF5u };
++#define dw_seed (dw_seed_tls[sy_core_id()])
+ B2_COLD static void dw_tick(sy_synth *s)   /* a block of the two wanders (the flash) */
+ {
+     int i;
+@@ -4876,7 +4878,9 @@ SY_COLD int sy_note_voices(const sy_synth *s)
+     return n < 1 ? 1 : n;
+ }
+ 
+-SY_WORK_ATTR sy_work_t sy_work;
++#undef sy_work
++SY_WORK_ATTR sy_work_t sy_work_tls[SY_MAX_CORES];
++#define sy_work (sy_work_tls[sy_core_id()])
+ 
+ #if defined(SY_FX_PIPE) && SY_CORES < 2
+ #undef SY_FX_PIPE                       /* (two cores only) */
+@@ -5075,7 +5079,8 @@ const unsigned sy_synth_size = sizeof(sy_synth);
+ #else
+ #define SY_CLIP_ATTR
+ #endif
+-static int clip_in_render SY_CLIP_ATTR = 1;   /* (0 while sy_render_i24 does the clip itself, with the scaling) */
++static int clip_in_render_tls[SY_MAX_CORES] SY_CLIP_ATTR = { 1, 1, 1, 1 };
++#define clip_in_render (clip_in_render_tls[sy_core_id()])
+ #ifdef SY_I24_ONLY                      /* (a firmware that renders through the _i24 entries alone: their clip in
+                                          * i24_out, sy_render's own never runs; the flag kept where it was) */
+ #define CLIP_IN_RENDER 0
+@@ -5088,7 +5093,8 @@ static int clip_in_render SY_CLIP_ATTR = 1;   /* (0 while sy_render_i24 does the
+ #else
+ #define SOFTCLIP_ON(o) (((o) & SY_OPT_SOFTCLIP) != 0)
+ #endif
+-static uint8_t out_zero;                /* the last block's output: zeros, known (the effects at rest; sy_render_i24) */
++static uint8_t out_zero_tls[SY_MAX_CORES];
++#define out_zero (out_zero_tls[sy_core_id()])
+ /* the effects at rest (sy_fx.c SY_FX_REST): part A's / the single engine's chain on its input (z: all 0), skipped
+  * when it rests. HYB_MULTI: part A's space takes B's send, at rest only while that is held at 0 (sy_fx_quiet), B
+  * sends nothing or A has no space */
+@@ -5109,7 +5115,8 @@ static uint8_t out_zero;                /* the last block's output: zeros, known
+ #endif
+ void sy_render(sy_synth *s, float *out_l, float *out_r, const float *in_l, const float *in_r)
+ {
+-    SY_WORK_ATTR static float m[256];    /* (all 0 between blocks: voice_block clears the slots it touched) */
++    SY_WORK_ATTR static float m_tls[SY_MAX_CORES][256];
++    float *m = m_tls[sy_core_id()];    /* (all 0 between blocks: voice_block clears the slots it touched) */
+     float *restrict vl = sy_work.vl, *restrict vr = sy_work.vr, *restrict insel = sy_work.in;
+     const float *in = 0;
+     sy_vblk_t b;
+diff --git a/firmware/cleaner/engine/synth.h b/firmware/cleaner/engine/synth.h
+index d151746..c639a2d 100644
+--- a/firmware/cleaner/engine/synth.h
++++ b/firmware/cleaner/engine/synth.h
+@@ -180,7 +180,8 @@ typedef struct {
+                                          * voices' sum, the input, */
+     float l[SY_BLOCK], r[SY_BLOCK], il[SY_BLOCK], ir[SY_BLOCK];   /* the output and the input in float */
+ } sy_work_t;
+-extern sy_work_t sy_work;               /* (one engine per program; where it lives: SY_WORK_ATTR, synth.c) */
++extern sy_work_t sy_work_tls[SY_MAX_CORES];
++#define sy_work (sy_work_tls[sy_core_id()])
+ 
+ typedef struct { float ph, r, t, n; } sy_dw_t;   /* (a detune wander: sy_synth's dw) */
+ 
+@@ -416,9 +417,10 @@ int sy_note_voices(const sy_synth *s);   /* (after 1.18C34) the voices a note st
+ int sy_shed(sy_synth *s, int n, int nb);   /* (the overload guard's: n voices faded out over nb blocks, the released
+                                                  * ones first, the quietest first; the count taken) */
+ extern volatile uint8_t sy_bud;           /* (synth.c, 1.18C49) a firmware's budget acts: no voice over the cap */
+-extern volatile uint8_t sy_fx_why;        /* (sy_fx.c, 1.19.44) part A's effects: 'R' at rest, else the letter of what
+-                                           * kept them awake last (0: nothing seen yet; sy_fx.c lists them) */
+-extern volatile uint16_t sy_fx_wakes;     /* (the same) the times they left the rest since power-on */
++extern volatile uint8_t sy_fx_why_tls[SY_MAX_CORES];
++extern volatile uint16_t sy_fx_wakes_tls[SY_MAX_CORES];
++#define sy_fx_why (sy_fx_why_tls[sy_core_id()])
++#define sy_fx_wakes (sy_fx_wakes_tls[sy_core_id()])
+ extern volatile uint8_t sy_start_budget;   /* (synth.c START_SPREAD) the voice starts a block takes before its further
+                                             * note-ons wait for the next block (both parts together; 0: no limit) */
+ /* user waves: the app's bank replaces factory waves 2-63. sy_user_wave(id) gives id's record or 0

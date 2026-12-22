@@ -1,0 +1,22 @@
+# Proprietary firmware, backups, RE notes & workspace (NEVER commit!)
+efm_fw.bin
+essencefm_sd_backup.img
+essencefm_sd_backup.sha256
+backup_sd_files/
+docs/
+work/
+
+# Local build dependencies / nested git repos (see third_party/ & patches/)
+external/
+
+# Build artifacts
+*.o
+*.d
+*.elf
+*.lst
+*.map
+*.img
+
+# macOS clutter
+.DS_Store
+._*

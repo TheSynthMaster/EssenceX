@@ -1,0 +1,3102 @@
+//
+// kernel.cpp - EssenceX v2.0 (4-Core Performance Engine + InfeKt-FM1 + Virus-Style 800x480 Touch UI)
+//
+#include "kernel.h"
+#include <circle/bcm2835.h>
+#include <circle/bcmpropertytags.h>
+#include <circle/fs/partitionmanager.h>
+#include <circle/memio.h>
+#include <circle/string.h>
+#include <circle/util.h>
+#include <circle/types.h>
+
+extern "C" {
+#include "init_patch.h"
+}
+#include "banks_data.h"
+
+#define ENGINE_RATE	48000
+#define I2S_RATE	192000
+#define CHUNK_SIZE	2048	// 5.33 ms DMA headroom (2 x SY_BLOCK) prevents UI redraw underruns/DAC desync
+
+static const unsigned s_RowGPIO[4] = { 20, 16, 12, 25 };
+static const unsigned s_ColGPIO[4] = {  5,  6, 13, 26 };
+
+// ============================================================================
+// CPerfWorkers - Lock-free 4-Core Audio Engine (1 synth part per Cortex-A53 core)
+// ============================================================================
+
+CPerfWorkers::CPerfWorkers (CMemorySystem *pMemorySystem)
+:	CMultiCoreSupport (pMemorySystem),
+	m_nJobSeq (0),
+	m_bStop (FALSE),
+	m_nMasterFPCR (0)
+{
+	for (unsigned p = 0; p < PERF_PARTS; p++)
+	{
+		m_pSynth[p] = 0;
+		m_bPartEnabled[p] = (p == 0) ? TRUE : FALSE;
+		m_bPartSolo[p] = FALSE;
+		m_ucPartVol[p] = 100;
+		m_ucPartPan[p] = 64;
+		m_ucPartOut[p] = 0;		// Default: stereo output 1-2
+		m_ucPartMIDICh[p] = 0;
+		m_ucPartKeyLo[p] = 0;
+		m_ucPartKeyHi[p] = 127;
+		m_cPartTranspose[p] = 0;
+		m_bPendingPatch[p] = FALSE;
+		m_nCoreCPU[p] = 0;
+		m_nCoreVoices[p] = 0;
+		m_nCorePeakL[p] = 0;
+		m_nCorePeakR[p] = 0;
+		m_nDoneSeq[p] = 0;
+		m_bWorkerReady[p] = FALSE;
+		m_nQHead[p] = 0;
+		m_nQTail[p] = 0;
+		for (unsigned i = 0; i < SY_BLOCK; i++)
+		{
+			m_PartL[p][i] = 0.0f;
+			m_PartR[p][i] = 0.0f;
+		}
+	}
+}
+
+boolean CPerfWorkers::InitPart (unsigned nPart)
+{
+	if (nPart >= PERF_PARTS || m_pSynth[nPart] == 0) return FALSE;
+	sy_init (m_pSynth[nPart], (float) ENGINE_RATE);
+	return TRUE;
+}
+
+void CPerfWorkers::PushEvent (unsigned nPart, u8 ucType, u8 ucStatus, u8 ucData1, u8 ucData2)
+{
+	if (nPart >= PERF_PARTS) return;
+	unsigned h = __atomic_load_n (&m_nQHead[nPart], __ATOMIC_RELAXED);
+	unsigned next = (h + 1) & (EVT_QUEUE_SIZE - 1);
+	if (next == __atomic_load_n (&m_nQTail[nPart], __ATOMIC_ACQUIRE))
+	{
+		return; // queue full
+	}
+	m_EvtQ[nPart][h].ucType   = ucType;
+	m_EvtQ[nPart][h].ucStatus = ucStatus;
+	m_EvtQ[nPart][h].ucData1  = ucData1;
+	m_EvtQ[nPart][h].ucData2  = ucData2;
+	__atomic_store_n (&m_nQHead[nPart], next, __ATOMIC_RELEASE);
+}
+
+void CPerfWorkers::PushPatch (unsigned nPart, const u8 *pPatch256)
+{
+	if (nPart >= PERF_PARTS || pPatch256 == 0) return;
+	memcpy (m_PendingPatchData[nPart], pPatch256, 256);
+	__atomic_store_n (&m_bPendingPatch[nPart], TRUE, __ATOMIC_RELEASE);
+}
+
+void CPerfWorkers::DrainEvents (unsigned nPart)
+{
+	if (nPart >= PERF_PARTS || m_pSynth[nPart] == 0) return;
+	sy_synth *pS = m_pSynth[nPart];
+
+	if (__atomic_load_n (&m_bPendingPatch[nPart], __ATOMIC_ACQUIRE))
+	{
+		u8 LocalPatch[256];
+		memcpy (LocalPatch, m_PendingPatchData[nPart], 256);
+		__atomic_store_n (&m_bPendingPatch[nPart], FALSE, __ATOMIC_RELEASE);
+		sy_load_patch (pS, LocalPatch);
+	}
+
+	unsigned t = __atomic_load_n (&m_nQTail[nPart], __ATOMIC_RELAXED);
+	unsigned h = __atomic_load_n (&m_nQHead[nPart], __ATOMIC_ACQUIRE);
+	while (t != h)
+	{
+		const TPartEvt &e = m_EvtQ[nPart][t];
+		if (e.ucType == PartEvtMIDI)
+		{
+			sy_midi (pS, e.ucStatus, e.ucData1, e.ucData2);
+		}
+		else if (e.ucType == PartEvtParam)
+		{
+			sy_set_param_queued (pS, (int) e.ucStatus, (int) e.ucData1);
+		}
+		else if (e.ucType == PartEvtAllNotesOff)
+		{
+			sy_all_off (pS);
+		}
+		else if (e.ucType == PartEvtClock)
+		{
+			sy_clock (pS, e.ucStatus);
+		}
+		t = (t + 1) & (EVT_QUEUE_SIZE - 1);
+	}
+	__atomic_store_n (&m_nQTail[nPart], t, __ATOMIC_RELEASE);
+}
+
+void CPerfWorkers::RenderPart (unsigned nPart)
+{
+	DrainEvents (nPart);
+
+	if (!m_bPartEnabled[nPart] || m_pSynth[nPart] == 0)
+	{
+		m_nCoreCPU[nPart] = 0;
+		m_nCoreVoices[nPart] = 0;
+		m_nCorePeakL[nPart] = 0;
+		m_nCorePeakR[nPart] = 0;
+		return;
+	}
+
+	unsigned t0 = CTimer::GetClockTicks ();
+	sy_render (m_pSynth[nPart], m_PartL[nPart], m_PartR[nPart], 0, 0);
+	unsigned dt = CTimer::GetClockTicks () - t0;
+
+	// Compute live per-core L/R peaks for the MULTI console meters
+	float fMaxL = 0.0f, fMaxR = 0.0f;
+	for (unsigned k = 0; k < SY_BLOCK; k++)
+	{
+		float aL = (m_PartL[nPart][k] < 0.0f) ? -m_PartL[nPart][k] : m_PartL[nPart][k];
+		float aR = (m_PartR[nPart][k] < 0.0f) ? -m_PartR[nPart][k] : m_PartR[nPart][k];
+		if (aL > fMaxL) fMaxL = aL;
+		if (aR > fMaxR) fMaxR = aR;
+	}
+	unsigned pL = (unsigned) (fMaxL * 100.0f); if (pL > 100) pL = 100;
+	unsigned pR = (unsigned) (fMaxR * 100.0f); if (pR > 100) pR = 100;
+	unsigned curL = m_nCorePeakL[nPart];
+	unsigned curR = m_nCorePeakR[nPart];
+	m_nCorePeakL[nPart] = (pL > curL) ? pL : (curL > 3 ? curL - 3 : 0);
+	m_nCorePeakR[nPart] = (pR > curR) ? pR : (curR > 3 ? curR - 3 : 0);
+
+	// Block budget at 48 kHz: 128 / 48000 = 2667 us
+	unsigned pct = (dt * 100u) / 2667u;
+	if (pct > 199) pct = 199;
+	m_nCoreCPU[nPart] = (m_nCoreCPU[nPart] * 3u + pct) >> 2;
+	m_nCoreVoices[nPart] = sy_voices_active (m_pSynth[nPart]);
+}
+
+void CPerfWorkers::Run (unsigned nCore)
+{
+	if (nCore == 0 || nCore >= PERF_PARTS) return;
+
+	// Mirror Core 0's exact FPCR (rounding mode & flush-to-zero) onto this core!
+	u64 fpcr = __atomic_load_n (&m_nMasterFPCR, __ATOMIC_ACQUIRE);
+	asm volatile ("msr fpcr, %0" :: "r" (fpcr));
+	asm volatile ("isb");
+
+	// Initialize this core's synth instance ON this core (per-core TLS!)
+	InitPart (nCore);
+	__atomic_store_n (&m_bWorkerReady[nCore], TRUE, __ATOMIC_RELEASE);
+
+	unsigned lastSeq = 0;
+	while (!__atomic_load_n (&m_bStop, __ATOMIC_ACQUIRE))
+	{
+		unsigned seq = __atomic_load_n (&m_nJobSeq, __ATOMIC_ACQUIRE);
+		if (seq == lastSeq)
+		{
+			asm volatile ("yield");
+			continue;
+		}
+		lastSeq = seq;
+		RenderPart (nCore);
+		__atomic_store_n (&m_nDoneSeq[nCore], seq, __ATOMIC_RELEASE);
+	}
+}
+
+void CPerfWorkers::RequestBlock (unsigned nSeq)
+{
+	__atomic_store_n (&m_nJobSeq, nSeq, __ATOMIC_RELEASE);
+}
+
+void CPerfWorkers::WaitWorkers (unsigned nSeq)
+{
+	unsigned tStart = CTimer::GetClockTicks ();
+	for (unsigned c = 1; c < PERF_PARTS; c++)
+	{
+		if (!__atomic_load_n (&m_bWorkerReady[c], __ATOMIC_ACQUIRE))
+		{
+			continue;
+		}
+		while (__atomic_load_n (&m_nDoneSeq[c], __ATOMIC_ACQUIRE) != nSeq)
+		{
+			if (__atomic_load_n (&m_bStop, __ATOMIC_ACQUIRE)) break;
+			// Real 10 ms safety timeout (prevents premature bailout that caused distortion/dropped notes!)
+			if ((unsigned) (CTimer::GetClockTicks () - tStart) > 10000u) break;
+			asm volatile ("yield");
+		}
+	}
+}
+
+void CPerfWorkers::StopWorkers (void)
+{
+	__atomic_store_n (&m_bStop, TRUE, __ATOMIC_RELEASE);
+}
+
+// ============================================================================
+// CInfeKtI2S - Mixes all 4 cores at 48 kHz and upsamples 4x to 192 kHz I2S
+// ============================================================================
+
+CInfeKtI2S::CInfeKtI2S (CInterruptSystem *pInterrupt, CPerfWorkers *pWorkers,
+			unsigned nOutSampleRate, unsigned nChunkSize)
+:	CI2SSoundBaseDevice (pInterrupt, nOutSampleRate, nChunkSize, FALSE, 0, 0, DeviceModeTXOnly, 2),
+	m_pWorkers (pWorkers),
+	m_nBlockPos (SY_BLOCK),
+	m_nSeq (0),
+	m_nTDMShift (5),
+	m_fOutGain (0.60f),
+	m_bOutCopy4x (FALSE),
+	m_fPrevL (0.0f),
+	m_fPrevR (0.0f),
+	m_nPeakL (0),
+	m_nPeakR (0),
+	m_nCPUPercent (0)
+{
+	for (unsigned o = 0; o < 4; o++)
+	{
+		for (unsigned i = 0; i < SY_BLOCK; i++)
+		{
+			m_OutL[o][i] = 0.0f;
+			m_OutR[o][i] = 0.0f;
+		}
+	}
+}
+
+unsigned CInfeKtI2S::GetAndResetPeakL (void)
+{
+	unsigned v = m_nPeakL;
+	m_nPeakL = (v > 4) ? (v - 4) : 0;
+	return v;
+}
+
+unsigned CInfeKtI2S::GetAndResetPeakR (void)
+{
+	unsigned v = m_nPeakR;
+	m_nPeakR = (v > 4) ? (v - 4) : 0;
+	return v;
+}
+
+unsigned CInfeKtI2S::GetChunk (u32 *pBuffer, unsigned nChunkSize)
+{
+	unsigned nFrames = nChunkSize / 2;
+	float fScale = (float) (GetRangeMax () / 2);
+
+	float fMaxL = 0.0f;
+	float fMaxR = 0.0f;
+
+	unsigned i = 0;
+	while (i < nFrames)
+	{
+		if (m_nBlockPos >= SY_BLOCK)
+		{
+			m_nSeq++;
+			m_pWorkers->RequestBlock (m_nSeq);
+			m_pWorkers->RenderPart (0);		// Core 0 renders Part 1 in parallel
+			m_pWorkers->WaitWorkers (m_nSeq);	// Wait for Cores 1, 2, 3
+
+			// Count audible parts per output bus for clean per-bus headroom scaling
+			boolean bAnySolo = FALSE;
+			unsigned nBusCount[4] = { 0, 0, 0, 0 };
+			for (unsigned p = 0; p < PERF_PARTS; p++)
+			{
+				if (m_pWorkers->m_bPartSolo[p]) bAnySolo = TRUE;
+			}
+			for (unsigned p = 0; p < PERF_PARTS; p++)
+			{
+				if (m_pWorkers->m_bPartEnabled[p] && (!bAnySolo || m_pWorkers->m_bPartSolo[p]))
+					nBusCount[m_pWorkers->m_ucPartOut[p] & 3]++;
+			}
+
+			for (unsigned o = 0; o < 4; o++)
+			{
+				for (unsigned k = 0; k < SY_BLOCK; k++)
+				{
+					m_OutL[o][k] = 0.0f;
+					m_OutR[o][k] = 0.0f;
+				}
+			}
+
+			for (unsigned p = 0; p < PERF_PARTS; p++)
+			{
+				if (!m_pWorkers->m_bPartEnabled[p]) continue;
+				if (bAnySolo && !m_pWorkers->m_bPartSolo[p]) continue;
+				unsigned o = (unsigned) (m_pWorkers->m_ucPartOut[p] & 3);
+				unsigned na = nBusCount[o];
+				float fHeadroom = (na <= 1) ? 1.0f : (na == 2 ? 0.78f : (na == 3 ? 0.65f : 0.56f));
+				float g = ((float) m_pWorkers->m_ucPartVol[p] / 127.0f) * fHeadroom;
+				unsigned pan = (unsigned) m_pWorkers->m_ucPartPan[p];
+				float panL = (pan <= 64) ? 1.0f : (float) (127 - pan) / 63.0f;
+				float panR = (pan >= 64) ? 1.0f : (float) pan / 64.0f;
+				float gL = g * panL;
+				float gR = g * panR;
+				for (unsigned k = 0; k < SY_BLOCK; k++)
+				{
+					m_OutL[o][k] += m_pWorkers->m_PartL[p][k] * gL;
+					m_OutR[o][k] += m_pWorkers->m_PartR[p][k] * gR;
+				}
+			}
+
+			m_nCPUPercent = m_pWorkers->m_nCoreCPU[0];
+			m_nBlockPos = 0;
+		}
+
+		// Interleave 4 independent stereo outputs (OUT 1-2, 3-4, 5-6, 7-8)
+		// into 8 consecutive 32-bit words (4 x 48 kHz = 192 kHz TDM)
+		// A/B test mode: when m_bOutCopy4x is TRUE, mirror OUT 1-2 to all 4 stereo slots.
+		float fWords[8];
+		float fG = m_fOutGain;
+		if (m_bOutCopy4x)
+		{
+			float fL0 = m_OutL[0][m_nBlockPos] * fG;
+			float fR0 = m_OutR[0][m_nBlockPos] * fG;
+			for (unsigned o = 0; o < 4; o++)
+			{
+				fWords[o * 2 + 0] = fL0;
+				fWords[o * 2 + 1] = fR0;
+			}
+		}
+		else
+		{
+			for (unsigned o = 0; o < 4; o++)
+			{
+				fWords[o * 2 + 0] = m_OutL[o][m_nBlockPos] * fG;
+				fWords[o * 2 + 1] = m_OutR[o][m_nBlockPos] * fG;
+			}
+		}
+		unsigned sh = m_nTDMShift & 7u;
+		for (unsigned o = 0; o < 4 && i < nFrames; o++)
+		{
+			float fL = fWords[(o * 2 + 0 + sh) & 7u];
+			float fR = fWords[(o * 2 + 1 + sh) & 7u];
+			float fAL = (fL < 0.0f) ? -fL : fL;
+			float fAR = (fR < 0.0f) ? -fR : fR;
+			if (fAL > fMaxL) fMaxL = fAL;
+			if (fAR > fMaxR) fMaxR = fAR;
+
+			if (fL >  1.0f) fL =  1.0f;
+			if (fL < -1.0f) fL = -1.0f;
+			if (fR >  1.0f) fR =  1.0f;
+			if (fR < -1.0f) fR = -1.0f;
+
+			*pBuffer++ = (u32) (s32) (fL * fScale);
+			*pBuffer++ = (u32) (s32) (fR * fScale);
+			i++;
+		}
+		m_nBlockPos++;
+	}
+
+	unsigned pL = (unsigned) (fMaxL * 100.0f);
+	unsigned pR = (unsigned) (fMaxR * 100.0f);
+	if (pL > 100) pL = 100;
+	if (pR > 100) pR = 100;
+	if (pL > m_nPeakL) m_nPeakL = pL;
+	if (pR > m_nPeakR) m_nPeakR = pR;
+
+	return nChunkSize;
+}
+
+// ============================================================================
+// USB Mass-Storage skip wrapper (keeps EssenceX boot stick non-blocking)
+// ============================================================================
+
+static volatile boolean s_bAllowUSBMassStorage = FALSE;
+
+extern "C" void *__real__ZN17CUSBDeviceFactory9GetDeviceEP12CUSBFunctionP7CString (void *pParent, CString *pName);
+extern "C" void *__wrap__ZN17CUSBDeviceFactory9GetDeviceEP12CUSBFunctionP7CString (void *pParent, CString *pName)
+{
+	if (!s_bAllowUSBMassStorage && pName != 0 && pName->Compare ("int8-6-50") == 0)
+	{
+		return 0;
+	}
+	return __real__ZN17CUSBDeviceFactory9GetDeviceEP12CUSBFunctionP7CString (pParent, pName);
+}
+
+static boolean EnumDevCallback (CDevice *, const char *pName, boolean, void *pArg)
+{
+	char *pBuf = (char *) pArg;
+	size_t nCur = strlen (pBuf);
+	size_t nAdd = strlen (pName);
+	if (nCur + nAdd + 2 < 95)
+	{
+		if (nCur > 0) pBuf[nCur++] = ' ';
+		strcpy (pBuf + nCur, pName);
+	}
+	return TRUE;
+}
+
+static u8 *s_pAllBanks = 0;
+static u8 (*s_pBankUsed)[128] = 0;
+
+static const u8 *GetBankPtr (unsigned nBank, unsigned nIdx)
+{
+	if (s_pAllBanks != 0)
+	{
+		return s_pAllBanks + (((nBank % 26) * 128u + (nIdx & 127u)) * 256u);
+	}
+	return (nBank == 0) ? s_BankA[nIdx & 127] : s_BankB[nIdx & 127];
+}
+
+static boolean IsBankSlotUsed (unsigned nBank, unsigned nIdx)
+{
+	if (s_pBankUsed != 0)
+	{
+		return s_pBankUsed[nBank % 26][nIdx & 127] != 0;
+	}
+	return nBank < 2;
+}
+
+static const char *GetBankPatchName (unsigned nBank, unsigned nIdx, char *pBuf)
+{
+	const u8 *pSrc = GetBankPtr (nBank, nIdx);
+	for (unsigned i = 0; i < 16; i++)
+	{
+		u8 c = pSrc[240 + i];
+		pBuf[i] = (c >= 32 && c < 127) ? (char) c : '\0';
+	}
+	pBuf[16] = '\0';
+	return pBuf[0] ? pBuf : "Init";
+}
+
+static void SeqMIDIOutStub (void *pArg, u8 ucStatus, u8 ucD1, u8 ucD2, boolean bAllOff)
+{
+	CKernel *pK = (CKernel *) pArg;
+	if (pK == 0) return;
+	if (bAllOff)
+	{
+		pK->BroadcastAllNotesOff ();
+		pK->SendDINMIDIMsg (0xB0, 0x7B, 0x00); // CC 123 All Notes Off on DIN MIDI OUT
+	}
+	else
+	{
+		pK->BroadcastMIDI (ucStatus, ucD1, ucD2);
+		pK->SendDINMIDIMsg (ucStatus, ucD1, ucD2);
+	}
+}
+
+// ============================================================================
+// CKernel
+// ============================================================================
+
+CKernel *CKernel::s_pThis = 0;
+
+CKernel::CKernel (void)
+:	m_Screen (m_Options.GetWidth (), m_Options.GetHeight ()),
+	m_Graphics (m_Options.GetWidth (), m_Options.GetHeight (), FALSE),
+	m_Serial (&m_Interrupt, FALSE, 0),
+	m_Timer (&m_Interrupt),
+	m_Logger (m_Options.GetLogLevel (), &m_Timer),
+	m_USBHCI (&m_Interrupt, &m_Timer, TRUE),
+	m_EMMC (&m_Interrupt, &m_Timer, &m_ActLED),
+	m_bSDReady (FALSE),
+	m_pTouchDevice (0),
+	m_pMouseDevice (0),
+	m_pUSBMIDI (0),
+	m_Workers (CMemorySystem::Get ()),
+	m_pSound (0),
+	m_UI (&m_Graphics),
+	m_bI2COK (FALSE),
+	m_bUIChanged (TRUE),
+	m_ucRunningStatus (0),
+	m_nMIDIBufIdx (0),
+	m_nMIDILedTicks (0),
+	m_bTouchAvailable (FALSE),
+	m_bScreenBlanked (FALSE),
+	m_nIdleMs (0),
+	m_nScreenSaverMin (5),
+	m_nTDMShift (5),
+	m_nOutGainPct (60),
+	m_nBacklightPct (100),
+	m_nAngleComp (0),
+	m_nKeyLedLevel (1),	// 0 = OFF (HIGH), 1 = ON (LOW) — active-LOW verified!
+	m_bOutCopy4x (FALSE),
+	m_bSoftThru (TRUE),
+	m_Lang (LangEN),
+	m_bRequestReboot (FALSE),
+	m_pBanks (0),
+	m_nPendingDstBank (0),
+	m_nPendingDstSlot (0),
+	m_nPendingRangeFrom (0),
+	m_nPendingRangeTo (15),
+	m_nToastTicks (0),
+	m_nEditClockMs (0),
+	m_NoteAuditionPart (0),
+	m_bNoteAuditionActive (FALSE),
+	m_PendingPasteType (EE_NONE),
+	m_PendingPasteIdx (0),
+	m_bClipHasPartMeta (FALSE),
+	m_I2C (1, TRUE, 0)
+{
+	s_pThis = this;
+	memset (&m_UIState, 0, sizeof (m_UIState));
+	memset (&m_Clipboard, 0, sizeof (m_Clipboard));
+	memset (m_ShadowPatch, 0, sizeof (m_ShadowPatch));
+	memset (m_PartPatch, 0, sizeof (m_PartPatch));
+	memset (&m_ClipPartMeta, 0, sizeof (m_ClipPartMeta));
+	m_UIState.Page = PagePerf;	// MULTI is now tab 1 & default startup page!
+	m_UIState.nSelectedKnob = 0;
+	m_UIState.nDragKnob = -1;
+	m_UIState.nDragPart = -1;
+	m_UIState.nDragBarByte = -1;
+	m_UIState.nBPM = 126;
+	m_UIState.nTranspose = 0;
+	m_UIState.nUnisonMode = 0;
+	m_UIState.nBank = 0;
+	m_UIState.nPatchIdx = 0;
+	m_UIState.nBrowserTop = 0;
+	m_UIState.nActivePart = 0;
+	m_UIState.nScreenSaverMin = 5;
+	m_UIState.bSoftThru = TRUE;
+	m_UIState.nSrcBank = 0;		// Default copy source: Bank A
+	m_UIState.nDstBank = 2;		// Default save/copy target: Bank C
+	m_UIState.nDstSlot = 0;
+	m_UIState.nRangeStart = 0;
+	m_UIState.nRangeEnd = 15;
+	m_UIState.pGetPatchName = GetBankPatchName;
+	m_UIState.pIsSlotUsed = IsBankSlotUsed;
+	m_UIState.pSeq = &m_Seq;
+	m_Seq.SetMIDIOutput (SeqMIDIOutStub, this);
+
+	for (unsigned p = 0; p < PERF_PARTS; p++)
+	{
+		m_UIState.Parts[p].bEnabled   = (p == 0) ? TRUE : FALSE;
+		m_UIState.Parts[p].bSolo      = FALSE;
+		m_UIState.Parts[p].nBank      = 0;
+		m_UIState.Parts[p].nPatchIdx  = p;	// P1=A001, P2=A002, P3=A003, P4=A004
+		m_UIState.Parts[p].ucVol      = 100;
+		m_UIState.Parts[p].ucPan      = 64;
+		m_UIState.Parts[p].ucMIDICh   = 0;	// OMNI
+		m_UIState.Parts[p].ucKeyLo    = 0;	// C-1
+		m_UIState.Parts[p].ucKeyHi    = 127;	// G9
+		m_UIState.Parts[p].cTranspose = 0;
+		m_UIState.Parts[p].nCPU       = 0;
+		m_UIState.Parts[p].nVoices    = 0;
+	}
+
+	for (unsigned c = 0; c < 4; c++)
+	{
+		for (unsigned r = 0; r < 4; r++)
+		{
+			m_bMatrixState[c][r] = FALSE;
+		}
+	}
+	m_ActLED.Blink (2);
+}
+
+CKernel::~CKernel (void)
+{
+	m_Workers.StopWorkers ();
+	s_pThis = 0;
+	delete m_pSound;
+	delete[] m_pBanks;
+	m_pBanks = 0;
+	s_pAllBanks = 0;
+	s_pBankUsed = 0;
+	for (unsigned p = 0; p < PERF_PARTS; p++)
+	{
+		delete m_Workers.m_pSynth[p];
+		m_Workers.m_pSynth[p] = 0;
+	}
+}
+
+void CKernel::BroadcastMIDI (u8 ucStatus, u8 ucData1, u8 ucData2)
+{
+	u8 ucType = ucStatus & 0xF0;
+	u8 ucCh = (ucStatus & 0x0F) + 1;
+	boolean bNoteOn  = (ucType == 0x90 && ucData2 > 0);
+	boolean bNoteOff = (ucType == 0x80 || (ucType == 0x90 && ucData2 == 0));
+
+	boolean bAnySolo = FALSE;
+	for (unsigned p = 0; p < PERF_PARTS; p++)
+	{
+		if (m_Workers.m_bPartSolo[p]) bAnySolo = TRUE;
+	}
+
+	for (unsigned p = 0; p < PERF_PARTS; p++)
+	{
+		if (!m_Workers.m_bPartEnabled[p]) continue;
+
+		// Per-part MIDI channel filter (0 = OMNI)
+		u8 pCh = m_Workers.m_ucPartMIDICh[p];
+		if (pCh != 0 && pCh != ucCh) continue;
+
+		if (bNoteOn || bNoteOff)
+		{
+			u8 plain = ucData1 & 0x80; // Preserve SY_PLAIN from PLAY OVER
+			int rawNote = (int) (ucData1 & 0x7F);
+
+			if (bNoteOn)
+			{
+				if (bAnySolo && !m_Workers.m_bPartSolo[p]) continue;
+				if (rawNote < (int) m_Workers.m_ucPartKeyLo[p] ||
+				    rawNote > (int) m_Workers.m_ucPartKeyHi[p]) continue;
+			}
+
+			int tNote = rawNote + (int) m_Workers.m_cPartTranspose[p];
+			if (tNote < 0) tNote = 0;
+			if (tNote > 127) tNote = 127;
+			m_Workers.PushEvent (p, PartEvtMIDI, ucStatus, (u8) (tNote | plain), ucData2);
+		}
+		else
+		{
+			m_Workers.PushEvent (p, PartEvtMIDI, ucStatus, ucData1, ucData2);
+		}
+	}
+}
+
+void CKernel::RecordParamHistory (int nByte, u8 ucOldVal, u8 ucNewVal)
+{
+	if (nByte < 0 || nByte >= 256 || ucOldVal == ucNewVal) return;
+	unsigned p = m_UIState.nActivePart & 3;
+	u8 before[256];
+	u8 after[256];
+	memcpy (after, m_UIState.Patch, 256);
+	after[nByte] = ucNewVal;
+	memcpy (before, after, 256);
+	before[nByte] = ucOldVal;
+	char lbl[24];
+	// Short human label for toast
+	EEditElemType eType = EE_NONE;
+	int nIdx = 0;
+	GetEditContext (eType, nIdx);
+	EditElemLabel (eType, nIdx, CS_ELEMENT, lbl, sizeof (lbl));
+	m_History.Push (p, before, after, lbl, (ec_u32) m_nEditClockMs, nByte);
+}
+
+void CKernel::BroadcastParam (int nByte, int nVal)
+{
+	// Apply parameter edit to the currently selected edit part
+	unsigned p = m_UIState.nActivePart & 3;
+	if (nByte >= 0 && nByte < 256)
+	{
+		if (nVal < 0) nVal = 0;
+		if (nVal > 127) nVal = 127;
+		u8 oldV = m_ShadowPatch[nByte];
+		u8 newV = (u8) nVal;
+		m_UIState.Patch[nByte] = newV;
+		m_PartPatch[p][nByte] = newV;
+		if (oldV != newV)
+		{
+			m_ShadowPatch[nByte] = newV;
+			RecordParamHistory (nByte, oldV, newV);
+		}
+	}
+	m_Workers.PushEvent (p, PartEvtParam, (u8) nByte, (u8) nVal, 0);
+}
+
+void CKernel::GetEditContext (EEditElemType &outType, int &outIdx) const
+{
+	switch (m_UIState.Page)
+	{
+	case PagePerf: outType = EE_PART;     outIdx = (int) (m_UIState.nActivePart & 3); break;
+	case PageOsc:  outType = EE_OSC;      outIdx = m_UIState.nSelOsc;  break;
+	case PageFilt: outType = EE_FILTER;   outIdx = m_UIState.nSelFilt; break;
+	case PageEnv:  outType = EE_ENV;      outIdx = m_UIState.nSelEnv;  break;
+	case PageLfo:  outType = EE_LFO;      outIdx = m_UIState.nSelLfo;  break;
+	case PageMod:  outType = EE_MOD_SLOT; outIdx = m_UIState.nModSlot; break;
+	case PageFx:   outType = EE_FX;       outIdx = m_UIState.nSelFx;   break;
+	case PageArp:  outType = EE_ARP;      outIdx = 0;                  break;
+	case PageSeq:  outType = EE_SEQ;      outIdx = 0;                  break;
+	default:       outType = EE_NONE;     outIdx = 0;                  break;
+	}
+}
+
+void CKernel::ShowToast (const char *pMsg, boolean bWarn)
+{
+	if (!pMsg) return;
+	strncpy (m_UIState.ToastMsg, pMsg, sizeof (m_UIState.ToastMsg) - 1);
+	m_UIState.ToastMsg[sizeof (m_UIState.ToastMsg) - 1] = '\0';
+	m_UIState.bToastWarn = bWarn;
+	m_nToastTicks = 400; // ~2.0s at 5ms loop tick
+	m_bUIChanged = TRUE;
+}
+
+void CKernel::ApplyPatchSnapshot (unsigned nPart, const u8 pPatch[256])
+{
+	nPart &= 3;
+	memcpy (m_PartPatch[nPart], pPatch, 256);
+	m_Workers.PushPatch (nPart, pPatch);
+	if (nPart == m_UIState.nActivePart)
+	{
+		memcpy (m_UIState.Patch, pPatch, 256);
+		memcpy (m_ShadowPatch, pPatch, 256);
+		m_UIState.nUnisonMode = m_UIState.Patch[97] % 3;
+	}
+	m_bUIChanged = TRUE;
+}
+
+void CKernel::ExecuteCopyScope (EClipScope eScope)
+{
+	EEditElemType eType = EE_NONE;
+	int nIdx = 0;
+	GetEditContext (eType, nIdx);
+	if (eType == EE_NONE)
+	{
+		ShowToast ("NOTHING TO COPY ON THIS PAGE", TRUE);
+		return;
+	}
+	if (eType == EE_PART) eScope = CS_PAGE;
+
+	if (EditClipboardCopy (m_Clipboard, eType, nIdx, eScope, m_UIState.nActivePart, m_PartPatch[m_UIState.nActivePart & 3]))
+	{
+		if (eType == EE_PART)
+		{
+			m_ClipPartMeta = m_UIState.Parts[m_UIState.nActivePart & 3];
+			m_bClipHasPartMeta = TRUE;
+		}
+		else
+		{
+			m_bClipHasPartMeta = FALSE;
+		}
+		CString msg;
+		msg.Format ("%s COPIED", m_Clipboard.Label);
+		ShowToast ((const char *) msg, FALSE);
+	}
+	else
+	{
+		ShowToast ("COPY NOT SUPPORTED HERE", TRUE);
+	}
+}
+
+void CKernel::ExecutePaste (void)
+{
+	EEditElemType eType = m_PendingPasteType;
+	int nIdx = m_PendingPasteIdx;
+	unsigned dstP = m_UIState.nActivePart & 3;
+	if (m_Clipboard.eScope == CS_EMPTY)
+	{
+		ShowToast ("CLIPBOARD EMPTY", TRUE);
+		return;
+	}
+	u8 before[256], after[256];
+	memcpy (before, m_PartPatch[dstP], 256);
+	memcpy (after,  m_PartPatch[dstP], 256);
+	unsigned nCopied = 0;
+	if (!EditClipboardPaste (m_Clipboard, eType, nIdx, after, &nCopied))
+	{
+		ShowToast ("INCOMPATIBLE COPY TYPE", TRUE);
+		return;
+	}
+	CString lbl;
+	lbl.Format ("PASTE %s", m_Clipboard.Label);
+	m_History.Push (dstP, before, after, (const char *) lbl, (ec_u32) m_nEditClockMs, -1);
+	ApplyPatchSnapshot (dstP, after);
+
+	// Full Part copy in MULTI also duplicates patch bank/slot & mixer settings so MULTI updates immediately!
+	if (eType == EE_PART && m_bClipHasPartMeta)
+	{
+		TPerfPartUI &dst = m_UIState.Parts[dstP];
+		dst.nBank      = m_ClipPartMeta.nBank;
+		dst.nPatchIdx  = m_ClipPartMeta.nPatchIdx;
+		dst.ucVol      = m_ClipPartMeta.ucVol;
+		dst.ucPan      = m_ClipPartMeta.ucPan;
+		dst.ucOutput   = m_ClipPartMeta.ucOutput;
+		dst.ucMIDICh   = m_ClipPartMeta.ucMIDICh;
+		dst.ucKeyLo    = m_ClipPartMeta.ucKeyLo;
+		dst.ucKeyHi    = m_ClipPartMeta.ucKeyHi;
+		dst.cTranspose = m_ClipPartMeta.cTranspose;
+
+		m_Workers.m_ucPartVol[dstP]       = dst.ucVol;
+		m_Workers.m_ucPartPan[dstP]       = dst.ucPan;
+		m_Workers.m_ucPartOut[dstP]       = dst.ucOutput;
+		m_Workers.m_ucPartMIDICh[dstP]    = dst.ucMIDICh;
+		m_Workers.m_ucPartKeyLo[dstP]     = dst.ucKeyLo;
+		m_Workers.m_ucPartKeyHi[dstP]     = dst.ucKeyHi;
+		m_Workers.m_cPartTranspose[dstP]  = dst.cTranspose;
+
+		m_UIState.nBank = dst.nBank;
+		m_UIState.nPatchIdx = dst.nPatchIdx;
+		m_UIState.nBrowserTop = (dst.nPatchIdx & ~7u);
+	}
+	ShowToast ("PASTE COMPLETED", FALSE);
+}
+
+void CKernel::ExecuteRecallPatch (void)
+{
+	unsigned nb = m_UIState.nBank % 26;
+	unsigned ni = m_UIState.nPatchIdx & 127;
+	const u8 *pStored = GetBankPtr (nb, ni);
+	if (!pStored)
+	{
+		ShowToast ("RECALL FAILED", TRUE);
+		return;
+	}
+	u8 before[256];
+	memcpy (before, m_UIState.Patch, 256);
+	CString lbl;
+	lbl.Format ("RECALL %c%03u", (char) ('A' + nb), ni + 1);
+	m_History.Push (m_UIState.nActivePart & 3, before, pStored, (const char *) lbl, (ec_u32) m_nEditClockMs, -1);
+	ApplyPatchSnapshot (m_UIState.nActivePart & 3, pStored);
+	CString msg;
+	msg.Format ("RECALLED %c%03u", (char) ('A' + nb), ni + 1);
+	ShowToast ((const char *) msg, FALSE);
+}
+
+void CKernel::BroadcastAllNotesOff (void)
+{
+	for (unsigned p = 0; p < PERF_PARTS; p++)
+	{
+		m_Workers.PushEvent (p, PartEvtAllNotesOff, 0, 0, 0);
+	}
+}
+
+void CKernel::BroadcastClock (u8 ucByte)
+{
+	for (unsigned p = 0; p < PERF_PARTS; p++)
+	{
+		if (m_Workers.m_bPartEnabled[p])
+		{
+			m_Workers.PushEvent (p, PartEvtClock, ucByte, 0, 0);
+		}
+	}
+}
+
+void CKernel::InitPanelGPIO (void)
+{
+	for (unsigned i = 0; i < 4; i++)
+	{
+		m_RowPins[i].AssignPin (s_RowGPIO[i]);
+		m_RowPins[i].SetMode (GPIOModeInputPullUp, TRUE);
+
+		m_ColPins[i].AssignPin (s_ColGPIO[i]);
+		m_ColPins[i].SetMode (GPIOModeInput, TRUE);
+	}
+
+	m_Pin22.AssignPin (22);
+	m_Pin22.SetMode (GPIOModeOutput, TRUE);
+	m_Pin22.Write (HIGH);	// Off during init; ScanPanelMatrix lights only active mode LED
+
+	m_Pin24.AssignPin (24);
+	m_Pin24.SetMode (GPIOModeOutput, TRUE);
+	m_Pin24.Write (m_nKeyLedLevel ? LOW : HIGH);	// Active-LOW key backlight LEDs
+
+	m_Pin27.AssignPin (27);
+	m_Pin27.SetMode (GPIOModeOutput, TRUE);
+	m_Pin27.Write (LOW);	// MIDI LED off initially
+}
+
+void CKernel::SetStatusToast (const char *pMsg)
+{
+	strncpy (m_UIState.StatusMsg, pMsg, sizeof (m_UIState.StatusMsg) - 1);
+	m_UIState.StatusMsg[sizeof (m_UIState.StatusMsg) - 1] = '\0';
+}
+
+void CKernel::OpenModal (TModalType Type, const char *pTitle, const char *pBody)
+{
+	m_UIState.Modal = Type;
+	strncpy (m_UIState.ModalTitle, pTitle, sizeof (m_UIState.ModalTitle) - 1);
+	m_UIState.ModalTitle[sizeof (m_UIState.ModalTitle) - 1] = '\0';
+	strncpy (m_UIState.ModalBody, pBody, sizeof (m_UIState.ModalBody) - 1);
+	m_UIState.ModalBody[sizeof (m_UIState.ModalBody) - 1] = '\0';
+	m_bUIChanged = TRUE;
+}
+
+boolean CKernel::LoadPrefsFromSD (void)
+{
+	if (!m_bSDReady) return FALSE;
+
+	CPartitionManager PM (&m_EMMC, "emmc1");
+	if (!PM.Initialize ()) return FALSE;
+
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0) return FALSE;
+
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart)) return FALSE;
+
+	unsigned h = FS.FileOpen ("ESSOSCFG.BIN");
+	if (h == 0)
+	{
+		FS.UnMount ();
+		return FALSE;
+	}
+
+	u8 buf[17];
+	unsigned nr = FS.FileRead (h, buf, sizeof (buf));
+	FS.FileClose (h);
+	FS.UnMount ();
+
+	if (nr >= 17 && buf[8] >= 5)
+	{
+		m_bSoftThru = (buf[16] != 0) ? TRUE : FALSE;
+		m_UIState.bSoftThru = m_bSoftThru;
+	}
+
+	if (nr != 16 || memcmp (buf, "ESOSCFG1", 8) != 0) return FALSE;
+
+	if (buf[9] < (u8) LangCount)
+	{
+		m_Lang = (TUILang) buf[9];
+		m_UIState.Lang = m_Lang;
+	}
+	if (buf[10] == 0 || buf[10] == 1 || buf[10] == 3 || buf[10] == 5 || buf[10] == 10)
+	{
+		m_nScreenSaverMin = (unsigned) buf[10];
+		m_UIState.nScreenSaverMin = m_nScreenSaverMin;
+	}
+	if (buf[11] < 8)
+	{
+		m_nTDMShift = (unsigned) buf[11];
+		m_UIState.nTDMShift = m_nTDMShift;
+	}
+	if (buf[12] <= 100 && buf[8] >= 2)
+	{
+		m_nOutGainPct = (unsigned) buf[12];
+		m_UIState.nOutGainPct = m_nOutGainPct;
+	}
+	if (buf[8] >= 3)
+	{
+		if (buf[13] >= 10 && buf[13] <= 100)
+		{
+			m_nBacklightPct = (unsigned) buf[13];
+			m_UIState.nBacklightPct = m_nBacklightPct;
+		}
+		if (buf[14] <= 6)
+		{
+			m_nAngleComp = (unsigned) buf[14];
+			m_UIState.nAngleComp = m_nAngleComp;
+		}
+	}
+	if (buf[8] >= 4)
+	{
+		m_nKeyLedLevel = (buf[15] != 0) ? 1u : 0u;
+		m_UIState.nKeyLedLevel = m_nKeyLedLevel;
+	}
+	return TRUE;
+}
+
+void CKernel::ApplyBacklight (unsigned nPct)
+{
+	if (nPct < 10u) nPct = 10u;
+	if (nPct > 100u) nPct = 100u;
+	CBcmPropertyTags Tags;
+	TPropertyTagSimple Tag;
+	Tag.nValue = (nPct * 255u) / 100u;
+	Tags.GetTag (PROPTAG_SET_BACKLIGHT, &Tag, sizeof Tag);
+}
+
+void CKernel::ResyncDAC (void)
+{
+	// Step TDM word phase cleanly (mirrors Kodamo's Sync Attempt) — zero DMA teardown, zero freeze!
+	m_nTDMShift = (m_nTDMShift + 1u) & 7u;
+	m_UIState.nTDMShift = m_nTDMShift;
+	if (m_pSound != 0) m_pSound->SetTDMShift (m_nTDMShift);
+}
+
+void CKernel::SilenceDACForReboot (void)
+{
+	// Smooth 25-step ramp down to 0 before pure digital zeros, then clamp DOUT (GPIO 21) LOW.
+	if (m_pSound != 0)
+	{
+		unsigned g = m_nOutGainPct;
+		while (g > 0)
+		{
+			g = (g > 4u) ? (g - 4u) : 0u;
+			m_pSound->SetOutGainPct (g);
+			m_Timer.MsDelay (1);
+		}
+		m_pSound->SetOutGainPct (0);
+	}
+	for (unsigned p = 0; p < PERF_PARTS; p++)
+	{
+		m_Workers.m_bPartEnabled[p] = FALSE;
+	}
+	m_Timer.MsDelay (80);
+	CGPIOPin DoutPin (21, GPIOModeOutput);
+	DoutPin.Write (LOW);
+	m_Timer.MsDelay (15);
+}
+
+boolean CKernel::SavePrefsToSD (void)
+{
+	if (!m_bSDReady) return FALSE;
+
+	CPartitionManager PM (&m_EMMC, "emmc1");
+	if (!PM.Initialize ()) return FALSE;
+
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0) return FALSE;
+
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart)) return FALSE;
+
+	unsigned h = FS.FileCreate ("ESSOSCFG.BIN");
+	if (h == 0)
+	{
+		FS.UnMount ();
+		return FALSE;
+	}
+
+	u8 buf[17];
+	memset (buf, 0, sizeof (buf));
+	memcpy (buf, "ESOSCFG1", 8);
+	buf[8] = 5; // version 5 (adds SoftThru)
+	buf[9] = (u8) m_Lang;
+	buf[10] = (u8) m_nScreenSaverMin;
+	buf[11] = (u8) (m_nTDMShift & 7u);
+	buf[12] = (u8) (m_nOutGainPct > 100u ? 100u : m_nOutGainPct);
+	buf[13] = (u8) (m_nBacklightPct > 100u ? 100u : m_nBacklightPct);
+	buf[14] = (u8) (m_nAngleComp <= 6u ? m_nAngleComp : 0u);
+	buf[15] = m_nKeyLedLevel ? 1 : 0;
+	buf[16] = m_bSoftThru ? 1 : 0;
+
+	boolean bOK = (FS.FileWrite (h, buf, 17) == 17);
+	FS.FileClose (h);
+	FS.UnMount ();
+	return bOK;
+}
+
+boolean CKernel::LoadBanksFromSD (void)
+{
+	if (!m_bSDReady || m_pBanks == 0) return FALSE;
+
+	CPartitionManager PM (&m_EMMC, "emmc1");
+	if (!PM.Initialize ()) return FALSE;
+
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0) return FALSE;
+
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart)) return FALSE;
+
+	unsigned h = FS.FileOpen ("ESSOSBNK.BIN");
+	if (h == 0)
+	{
+		FS.UnMount ();
+		return FALSE;
+	}
+
+	u8 hdr[16];
+	unsigned nr = FS.FileRead (h, hdr, 16);
+	boolean bOK = (nr == 16 && memcmp (hdr, "ESOSBNK1", 8) == 0);
+	if (bOK)
+	{
+		unsigned nUsed = FS.FileRead (h, m_BankUsed, sizeof (m_BankUsed));
+		bOK = (nUsed == sizeof (m_BankUsed));
+	}
+	if (bOK)
+	{
+		const unsigned nTotal = 26u * 128u * 256u;
+		unsigned nDone = 0;
+		while (nDone < nTotal)
+		{
+			unsigned nChunk = (nTotal - nDone > 32768u) ? 32768u : (nTotal - nDone);
+			unsigned got = FS.FileRead (h, m_pBanks + nDone, nChunk);
+			if (got == 0 || got == 0xFFFFFFFF) { bOK = FALSE; break; }
+			nDone += got;
+		}
+	}
+
+	FS.FileClose (h);
+	FS.UnMount ();
+	return bOK;
+}
+
+boolean CKernel::SaveBanksToSD (const char *pSubMsg)
+{
+	if (!m_bSDReady || m_pBanks == 0)
+	{
+		SetStatusToast (I18nT (m_Lang, K_TOAST_SAVED_RAM));
+		return FALSE;
+	}
+
+	// Show blocking warning banner BEFORE touching the microSD!
+	m_UI.DrawSavingBanner (pSubMsg, m_Lang);
+
+	CPartitionManager PM (&m_EMMC, "emmc1");
+	if (!PM.Initialize ())
+	{
+		SetStatusToast (I18nT (m_Lang, K_TOAST_SD_PART));
+		m_bUIChanged = TRUE;
+		return FALSE;
+	}
+
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0)
+	{
+		SetStatusToast (I18nT (m_Lang, K_TOAST_SD_DEV));
+		m_bUIChanged = TRUE;
+		return FALSE;
+	}
+
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart))
+	{
+		SetStatusToast (I18nT (m_Lang, K_TOAST_SD_MOUNT));
+		m_bUIChanged = TRUE;
+		return FALSE;
+	}
+
+	unsigned h = FS.FileCreate ("ESSOSBNK.BIN");
+	if (h == 0)
+	{
+		FS.UnMount ();
+		SetStatusToast (I18nT (m_Lang, K_TOAST_SD_CREATE));
+		m_bUIChanged = TRUE;
+		return FALSE;
+	}
+
+	u8 hdr[16];
+	memset (hdr, 0, sizeof (hdr));
+	memcpy (hdr, "ESOSBNK1", 8);
+	hdr[8] = 1; // version 1
+
+	boolean bOK = (FS.FileWrite (h, hdr, 16) == 16);
+	if (bOK)
+	{
+		bOK = (FS.FileWrite (h, m_BankUsed, sizeof (m_BankUsed)) == sizeof (m_BankUsed));
+	}
+	if (bOK)
+	{
+		const unsigned nTotal = 26u * 128u * 256u;
+		unsigned nDone = 0;
+		while (nDone < nTotal)
+		{
+			unsigned nChunk = (nTotal - nDone > 32768u) ? 32768u : (nTotal - nDone);
+			unsigned wr = FS.FileWrite (h, m_pBanks + nDone, nChunk);
+			if (wr == 0 || wr == 0xFFFFFFFF) { bOK = FALSE; break; }
+			nDone += wr;
+		}
+	}
+
+	FS.FileClose (h);
+	FS.UnMount ();
+
+	if (!bOK) SetStatusToast (I18nT (m_Lang, K_TOAST_SD_WRITE));
+	m_bUIChanged = TRUE;
+	return bOK;
+}
+
+static boolean EndsWithSyx (const char *pName)
+{
+	size_t n = strlen (pName);
+	if (n < 5) return FALSE;
+	char c1 = pName[n - 3], c2 = pName[n - 2], c3 = pName[n - 1];
+	if (c1 >= 'a' && c1 <= 'z') c1 -= 32;
+	if (c2 >= 'a' && c2 <= 'z') c2 -= 32;
+	if (c3 >= 'a' && c3 <= 'z') c3 -= 32;
+	return (pName[n - 4] == '.' && c1 == 'S' && c2 == 'Y' && c3 == 'X');
+}
+
+boolean CKernel::LoadSyxBankFromUSB (unsigned nDstBank)
+{
+	if (m_pBanks == 0) return FALSE;
+	nDstBank %= 26;
+
+	m_UI.DrawSavingBanner ("Scanning USB:/ for Virus .SYX bank...");
+
+	// Temporarily allow USB mass-storage enumeration during explicit import
+	s_bAllowUSBMassStorage = TRUE;
+	for (unsigned t = 0; t < 20; t++)
+	{
+		m_USBHCI.UpdatePlugAndPlay ();
+		if (m_DeviceNameService.GetDevice ("umsd1-1", TRUE) != 0 ||
+		    m_DeviceNameService.GetDevice ("umsd1", TRUE) != 0)
+		{
+			break;
+		}
+		m_Timer.MsDelay (100);
+	}
+	s_bAllowUSBMassStorage = FALSE;
+
+	CDevice *pUSB = m_DeviceNameService.GetDevice ("umsd1-1", TRUE);
+	if (pUSB == 0) pUSB = m_DeviceNameService.GetDevice ("umsd1", TRUE);
+	if (pUSB == 0)
+	{
+		SetStatusToast (I18nT (m_Lang, K_TOAST_NO_USB));
+		m_bUIChanged = TRUE;
+		return FALSE;
+	}
+
+	CFATFileSystem FS;
+	if (!FS.Mount (pUSB))
+	{
+		SetStatusToast (I18nT (m_Lang, K_TOAST_USB_MOUNT));
+		m_bUIChanged = TRUE;
+		return FALSE;
+	}
+
+	// Find first .SYX file in USB root (prefer BANK.SYX if present)
+	char Chosen[16];
+	Chosen[0] = '\0';
+	TDirentry Entry;
+	TFindCurrentEntry Cur;
+	unsigned nFound = FS.RootFindFirst (&Entry, &Cur);
+	while (nFound != 0)
+	{
+		if (EndsWithSyx (Entry.chTitle))
+		{
+			if (Chosen[0] == '\0' || strcmp (Entry.chTitle, "BANK.SYX") == 0)
+			{
+				strncpy (Chosen, Entry.chTitle, sizeof (Chosen) - 1);
+				Chosen[sizeof (Chosen) - 1] = '\0';
+			}
+		}
+		nFound = FS.RootFindNext (&Entry, &Cur);
+	}
+
+	if (Chosen[0] == '\0')
+	{
+		FS.UnMount ();
+		SetStatusToast (I18nT (m_Lang, K_TOAST_NO_SYX));
+		m_bUIChanged = TRUE;
+		return FALSE;
+	}
+
+	unsigned h = FS.FileOpen (Chosen);
+	if (h == 0)
+	{
+		FS.UnMount ();
+		SetStatusToast (I18nT (m_Lang, K_TOAST_SYX_OPEN));
+		m_bUIChanged = TRUE;
+		return FALSE;
+	}
+
+	const unsigned nMaxSyx = 131072u;
+	u8 *pBuf = new u8[nMaxSyx];
+	if (pBuf == 0)
+	{
+		FS.FileClose (h);
+		FS.UnMount ();
+		SetStatusToast (I18nT (m_Lang, K_TOAST_OOM));
+		m_bUIChanged = TRUE;
+		return FALSE;
+	}
+
+	unsigned nTotal = 0;
+	while (nTotal < nMaxSyx)
+	{
+		unsigned got = FS.FileRead (h, pBuf + nTotal, (nMaxSyx - nTotal > 16384u) ? 16384u : (nMaxSyx - nTotal));
+		if (got == 0 || got == 0xFFFFFFFF) break;
+		nTotal += got;
+	}
+	FS.FileClose (h);
+	FS.UnMount ();
+
+	// Parse Virus Single Dump SysEx messages:
+	// F0 00 20 33 01 <dev> 10 <bank> <prog> <256 data bytes> <csum> F7 (267 bytes)
+	unsigned nImported = 0;
+	unsigned i = 0;
+	while (i < nTotal)
+	{
+		if (pBuf[i] == 0xF0)
+		{
+			unsigned j = i + 1;
+			while (j < nTotal && pBuf[j] != 0xF7) j++;
+			if (j >= nTotal) break;
+			unsigned msgLen = j - i + 1;
+			if (msgLen == 267 &&
+			    pBuf[i + 1] == 0x00 && pBuf[i + 2] == 0x20 &&
+			    pBuf[i + 3] == 0x33 && pBuf[i + 4] == 0x01 &&
+			    pBuf[i + 6] == 0x10)
+			{
+				unsigned slot = (unsigned) (pBuf[i + 8] & 127);
+				if (nImported == 0 && msgLen == 267 && slot > 127) slot = 0;
+				u8 *pDst = m_pBanks + ((nDstBank * 128u + slot) * 256u);
+				memcpy (pDst, pBuf + i + 9, 256);
+				m_BankUsed[nDstBank][slot] = 1;
+				nImported++;
+			}
+			i = j + 1;
+		}
+		else
+		{
+			i++;
+		}
+	}
+	delete[] pBuf;
+
+	if (nImported == 0)
+	{
+		SetStatusToast (I18nT (m_Lang, K_TOAST_SYX_NONE));
+		m_bUIChanged = TRUE;
+		return FALSE;
+	}
+
+	// Persist imported bank straight to SD:/ESSOSBNK.BIN!
+	CString sub;
+	sub.Format ("Saving %u patches from %s -> %c...", nImported, Chosen, (char) ('A' + nDstBank));
+	if (SaveBanksToSD ((const char *) sub))
+	{
+		CString msg;
+		msg.Format ("Imported %u -> %c (SD OK)!", nImported, (char) ('A' + nDstBank));
+		SetStatusToast ((const char *) msg);
+	}
+	else
+	{
+		CString msg;
+		msg.Format ("Imported %u -> %c (RAM)", nImported, (char) ('A' + nDstBank));
+		SetStatusToast ((const char *) msg);
+	}
+	if (m_UIState.nBank == nDstBank)
+	{
+		LoadPartPatch (m_UIState.nActivePart, nDstBank, m_UIState.nPatchIdx);
+	}
+	m_bUIChanged = TRUE;
+	return TRUE;
+}
+
+boolean CKernel::InstallEssenceImageToSD (void)
+{
+	if (!m_bSDReady)
+	{
+		ShowToast ("SD CARD NOT READY", TRUE);
+		return FALSE;
+	}
+
+	// Because USB mass-storage is skipped at boot so it never blocks the UI,
+	// if the stick was already plugged in at boot the user can unplug/replug it now.
+	CDevice *pUSB = m_DeviceNameService.GetDevice ("umsd1-1", TRUE);
+	if (pUSB == 0) pUSB = m_DeviceNameService.GetDevice ("umsd1", TRUE);
+	if (pUSB == 0)
+	{
+		m_UI.DrawSavingBanner ("Unplug & replug USB stick (15s)...", m_Lang);
+		s_bAllowUSBMassStorage = TRUE;
+		for (unsigned t = 0; t < 150; t++)
+		{
+			m_USBHCI.UpdatePlugAndPlay ();
+			pUSB = m_DeviceNameService.GetDevice ("umsd1-1", TRUE);
+			if (pUSB == 0) pUSB = m_DeviceNameService.GetDevice ("umsd1", TRUE);
+			if (pUSB != 0) break;
+			m_Timer.MsDelay (100);
+		}
+		s_bAllowUSBMassStorage = FALSE;
+	}
+	if (pUSB == 0)
+	{
+		ShowToast ("USB NOT DETECTED", TRUE);
+		return FALSE;
+	}
+
+	m_UI.DrawSavingBanner ("Installing ESSENCE.IMG to SD...", m_Lang);
+
+	CFATFileSystem USBFS;
+	if (!USBFS.Mount (pUSB))
+	{
+		ShowToast ("USB MOUNT FAILED", TRUE);
+		return FALSE;
+	}
+
+	unsigned hSrc = USBFS.FileOpen ("ESSENCE.IMG");
+	if (hSrc == 0) hSrc = USBFS.FileOpen ("essence.img");
+	if (hSrc == 0)
+	{
+		// Fallback: case-insensitive scan in USB root
+		TDirentry Entry;
+		TFindCurrentEntry Cur;
+		unsigned nFound = USBFS.RootFindFirst (&Entry, &Cur);
+		while (nFound != 0 && hSrc == 0)
+		{
+			if (!(Entry.nAttributes & 0x10))
+			{
+				char upper[16];
+				unsigned j = 0;
+				while (j < 15 && Entry.chTitle[j] != '\0')
+				{
+					char c = Entry.chTitle[j];
+					if (c >= 'a' && c <= 'z') c = (char) (c - ('a' - 'A'));
+					upper[j++] = c;
+				}
+				upper[j] = '\0';
+				if (strcmp (upper, "ESSENCE.IMG") == 0)
+				{
+					hSrc = USBFS.FileOpen (Entry.chTitle);
+				}
+			}
+			nFound = USBFS.RootFindNext (&Entry, &Cur);
+		}
+	}
+	if (hSrc == 0)
+	{
+		USBFS.UnMount ();
+		ShowToast ("USB:/ESSENCE.IMG NOT FOUND", TRUE);
+		return FALSE;
+	}
+
+	CPartitionManager PM (&m_EMMC, "emmc1");
+	if (!PM.Initialize ())
+	{
+		USBFS.FileClose (hSrc);
+		USBFS.UnMount ();
+		ShowToast ("SD PARTITION INIT FAILED", TRUE);
+		return FALSE;
+	}
+
+	CDevice *pSD = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pSD == 0) pSD = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pSD == 0)
+	{
+		USBFS.FileClose (hSrc);
+		USBFS.UnMount ();
+		ShowToast ("SD DEVICE NOT FOUND", TRUE);
+		return FALSE;
+	}
+
+	CFATFileSystem SDFS;
+	if (!SDFS.Mount (pSD))
+	{
+		USBFS.FileClose (hSrc);
+		USBFS.UnMount ();
+		ShowToast ("SD MOUNT FAILED", TRUE);
+		return FALSE;
+	}
+
+	// Only write SD:/ESSENCE.IMG — NEVER touch KERNEL8.IMG or KODAMO.IMG!
+	unsigned hDst = SDFS.FileCreate ("ESSENCE.IMG");
+	if (hDst == 0)
+	{
+		SDFS.UnMount ();
+		USBFS.FileClose (hSrc);
+		USBFS.UnMount ();
+		ShowToast ("CANNOT CREATE SD:/ESSENCE.IMG", TRUE);
+		return FALSE;
+	}
+
+	static u8 s_CopyBuf[32768];
+	unsigned nTotal = 0;
+	boolean bOK = TRUE;
+	while (TRUE)
+	{
+		unsigned got = USBFS.FileRead (hSrc, s_CopyBuf, sizeof (s_CopyBuf));
+		if (got == 0xFFFFFFFF) { bOK = FALSE; break; }
+		if (got == 0) break;
+		unsigned put = SDFS.FileWrite (hDst, s_CopyBuf, got);
+		if (put != got) { bOK = FALSE; break; }
+		nTotal += put;
+	}
+
+	SDFS.FileClose (hDst);
+	SDFS.Synchronize ();
+	SDFS.UnMount ();
+	USBFS.FileClose (hSrc);
+	USBFS.UnMount ();
+
+	if (bOK && nTotal > 0)
+	{
+		ShowToast ("SD:/ESSENCE.IMG INSTALLED!", FALSE);
+		return TRUE;
+	}
+	ShowToast ("SD INSTALL WRITE FAILED", TRUE);
+	return FALSE;
+}
+
+void CKernel::ExecuteSavePatch (unsigned nDstBank, unsigned nDstSlot)
+{
+	if (m_pBanks == 0) return;
+	nDstBank %= 26;
+	nDstSlot &= 127;
+	u8 *pDst = m_pBanks + ((nDstBank * 128u + nDstSlot) * 256u);
+	memcpy (pDst, m_UIState.Patch, 256);
+	m_BankUsed[nDstBank][nDstSlot] = 1;
+	CString sub;
+	sub.Format ("Saving patch %c%03u to SD:/ESSOSBNK.BIN...", (char) ('A' + nDstBank), nDstSlot + 1);
+	if (SaveBanksToSD ((const char *) sub))
+	{
+		CString msg;
+		msg.Format ("Saved to %c%03u (SD OK)!", (char) ('A' + nDstBank), nDstSlot + 1);
+		SetStatusToast ((const char *) msg);
+	}
+	m_bUIChanged = TRUE;
+}
+
+void CKernel::ExecuteCopyBank (unsigned nSrcBank, unsigned nDstBank)
+{
+	if (m_pBanks == 0) return;
+	nSrcBank %= 26;
+	nDstBank %= 26;
+	u8 *pSrc = m_pBanks + (nSrcBank * 128u * 256u);
+	u8 *pDst = m_pBanks + (nDstBank * 128u * 256u);
+	memcpy (pDst, pSrc, 128u * 256u);
+	memcpy (m_BankUsed[nDstBank], m_BankUsed[nSrcBank], 128);
+	CString sub;
+	sub.Format ("Copying Bank %c -> %c to SD...", (char) ('A' + nSrcBank), (char) ('A' + nDstBank));
+	if (SaveBanksToSD ((const char *) sub))
+	{
+		CString msg;
+		msg.Format ("Copied Bank %c -> %c (SD OK)!", (char) ('A' + nSrcBank), (char) ('A' + nDstBank));
+		SetStatusToast ((const char *) msg);
+	}
+	m_bUIChanged = TRUE;
+}
+
+void CKernel::ExecuteCopyRange (unsigned nSrcBank, unsigned nDstBank, unsigned nFrom, unsigned nTo)
+{
+	if (m_pBanks == 0) return;
+	nSrcBank %= 26;
+	nDstBank %= 26;
+	if (nFrom > 127) nFrom = 127;
+	if (nTo > 127) nTo = 127;
+	if (nTo < nFrom) nTo = nFrom;
+	for (unsigned i = nFrom; i <= nTo; i++)
+	{
+		const u8 *pSrc = m_pBanks + ((nSrcBank * 128u + i) * 256u);
+		u8 *pDst = m_pBanks + ((nDstBank * 128u + i) * 256u);
+		memcpy (pDst, pSrc, 256);
+		m_BankUsed[nDstBank][i] = m_BankUsed[nSrcBank][i];
+	}
+	CString sub;
+	sub.Format ("Copying %c[%03u..%03u] -> %c to SD...",
+		    (char) ('A' + nSrcBank), nFrom + 1, nTo + 1, (char) ('A' + nDstBank));
+	if (SaveBanksToSD ((const char *) sub))
+	{
+		CString msg;
+		msg.Format ("Copied %c[%03u..%03u] -> %c (SD OK)!",
+			    (char) ('A' + nSrcBank), nFrom + 1, nTo + 1, (char) ('A' + nDstBank));
+		SetStatusToast ((const char *) msg);
+	}
+	m_bUIChanged = TRUE;
+}
+
+void CKernel::ExecuteClearPatch (unsigned nBank, unsigned nIdx)
+{
+	if (m_pBanks == 0) return;
+	nBank %= 26;
+	nIdx &= 127;
+	u8 *pDst = m_pBanks + ((nBank * 128u + nIdx) * 256u);
+	memcpy (pDst, INIT_PATCH, 256);
+	m_BankUsed[nBank][nIdx] = 0;
+	if (m_UIState.nBank == nBank && m_UIState.nPatchIdx == nIdx)
+	{
+		LoadPartPatch (m_UIState.nActivePart, nBank, nIdx);
+	}
+	CString sub;
+	sub.Format ("Clearing %c%03u on SD...", (char) ('A' + nBank), nIdx + 1);
+	if (SaveBanksToSD ((const char *) sub))
+	{
+		CString msg;
+		msg.Format ("Cleared %c%03u (SD OK)!", (char) ('A' + nBank), nIdx + 1);
+		SetStatusToast ((const char *) msg);
+	}
+	m_bUIChanged = TRUE;
+}
+
+void CKernel::ExecuteClearBank (unsigned nBank)
+{
+	if (m_pBanks == 0) return;
+	nBank %= 26;
+	for (unsigned i = 0; i < 128; i++)
+	{
+		u8 *pDst = m_pBanks + ((nBank * 128u + i) * 256u);
+		memcpy (pDst, INIT_PATCH, 256);
+		m_BankUsed[nBank][i] = 0;
+	}
+	if (m_UIState.nBank == nBank)
+	{
+		LoadPartPatch (m_UIState.nActivePart, nBank, m_UIState.nPatchIdx);
+	}
+	CString sub;
+	sub.Format ("Clearing Bank %c on SD...", (char) ('A' + nBank));
+	if (SaveBanksToSD ((const char *) sub))
+	{
+		CString msg;
+		msg.Format ("Cleared Bank %c (SD OK)!", (char) ('A' + nBank));
+		SetStatusToast ((const char *) msg);
+	}
+	m_bUIChanged = TRUE;
+}
+
+void CKernel::ExecuteRestoreFactory (unsigned nBank, unsigned nIdx)
+{
+	if (m_pBanks == 0 || nBank >= 2) return;
+	nIdx &= 127;
+	const u8 *pFact = (nBank == 0) ? s_BankA[nIdx] : s_BankB[nIdx];
+	u8 *pDst = m_pBanks + ((nBank * 128u + nIdx) * 256u);
+	memcpy (pDst, pFact, 256);
+	m_BankUsed[nBank][nIdx] = 1;
+	LoadPartPatch (m_UIState.nActivePart, nBank, nIdx);
+	CString sub;
+	sub.Format ("Restoring %c%03u to SD...", (char) ('A' + nBank), nIdx + 1);
+	if (SaveBanksToSD ((const char *) sub))
+	{
+		CString msg;
+		msg.Format ("Restored %c%03u (SD OK)!", (char) ('A' + nBank), nIdx + 1);
+		SetStatusToast ((const char *) msg);
+	}
+	m_bUIChanged = TRUE;
+}
+
+void CKernel::LoadPartPatch (unsigned nPart, unsigned nBank, unsigned nIdx)
+{
+	nPart &= 3;
+	nBank %= 26;
+	nIdx &= 127;
+
+	m_UIState.Parts[nPart].nBank = nBank;
+	m_UIState.Parts[nPart].nPatchIdx = nIdx;
+
+	const u8 *pSrc = GetBankPtr (nBank, nIdx);
+	memcpy (m_PartPatch[nPart], pSrc, 256);
+	m_Workers.PushPatch (nPart, pSrc);
+
+	if (nPart == m_UIState.nActivePart)
+	{
+		m_UIState.nBank = nBank;
+		m_UIState.nPatchIdx = nIdx;
+		if (nIdx < m_UIState.nBrowserTop) m_UIState.nBrowserTop = (nIdx & ~7u);
+		else if (nIdx >= m_UIState.nBrowserTop + 8) m_UIState.nBrowserTop = (nIdx & ~7u);
+		memcpy (m_UIState.Patch, pSrc, 256);
+		memcpy (m_ShadowPatch, pSrc, 256);
+		m_UIState.nUnisonMode = m_UIState.Patch[97] % 3;
+	}
+	m_bUIChanged = TRUE;
+}
+
+void CKernel::LoadBankPatch (unsigned nBank, unsigned nIdx)
+{
+	LoadPartPatch (m_UIState.nActivePart, nBank, nIdx);
+}
+
+void CKernel::SelectActivePart (unsigned nPart)
+{
+	nPart &= 3;
+	m_UIState.nActivePart = nPart;
+	unsigned nb = m_UIState.Parts[nPart].nBank;
+	unsigned ni = m_UIState.Parts[nPart].nPatchIdx;
+	m_UIState.nBank = nb;
+	m_UIState.nPatchIdx = ni;
+	m_UIState.nBrowserTop = (ni & ~7u);
+	memcpy (m_UIState.Patch, m_PartPatch[nPart], 256);
+	memcpy (m_ShadowPatch, m_PartPatch[nPart], 256);
+	m_UIState.nUnisonMode = m_UIState.Patch[97] % 3;
+	m_bUIChanged = TRUE;
+}
+
+void CKernel::ApplyPatchDefaults (void)
+{
+	for (unsigned p = 0; p < PERF_PARTS; p++)
+	{
+		LoadPartPatch (p, 0, p);
+	}
+}
+
+void CKernel::WakeScreen (void)
+{
+	m_nIdleMs = 0;
+	if (m_bScreenBlanked)
+	{
+		m_bScreenBlanked = FALSE;
+		m_bUIChanged = TRUE;
+	}
+}
+
+void CKernel::MouseEventStub (TMouseEvent Event, unsigned nButtons, unsigned nPosX, unsigned nPosY, int nWheelMove)
+{
+	CKernel *pK = s_pThis;
+	if (pK == 0) return;
+
+	pK->WakeScreen ();
+	if (nPosX >= 800) nPosX = 799;
+	if (nPosY >= 480) nPosY = 479;
+	pK->m_UIState.bMouseActive = TRUE;
+	pK->m_UIState.nMouseX = (int) nPosX;
+	pK->m_UIState.nMouseY = (int) nPosY;
+	pK->m_bUIChanged = TRUE;
+
+	if (Event == MouseEventMouseDown && (nButtons & MOUSE_BUTTON_LEFT))
+	{
+		pK->OnTouchEvent (TouchScreenEventFingerDown, 0, nPosX, nPosY);
+	}
+	else if (Event == MouseEventMouseMove && (nButtons & MOUSE_BUTTON_LEFT))
+	{
+		pK->OnTouchEvent (TouchScreenEventFingerMove, 0, nPosX, nPosY);
+	}
+	else if (Event == MouseEventMouseUp)
+	{
+		pK->OnTouchEvent (TouchScreenEventFingerUp, 0, nPosX, nPosY);
+	}
+	else if (Event == MouseEventMouseWheel && nWheelMove != 0)
+	{
+		pK->HandleEncoderDelta (6, nWheelMove);
+	}
+}
+
+void CKernel::HandleEncoderDelta (int nIndex, int nDelta)
+{
+	if (nDelta == 0) return;
+	WakeScreen ();
+
+	if (nIndex >= 0 && nIndex < 6)
+	{
+		// Physical encoders [1]..[6] under the screen map 1:1 to contextual strip!
+		int outByte = 0, outVal = 0;
+		int nRes = m_UI.HandleStripEncoder (m_UIState, (unsigned) nIndex, nDelta, outByte, outVal);
+		if (nRes == UIActRedraw)
+		{
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActParam)
+		{
+			BroadcastParam (outByte, outVal);
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActUnison)
+		{
+			m_UIState.nUnisonMode = (m_UIState.nUnisonMode + 1) % 3;
+			m_UIState.Patch[97] = (u8) m_UIState.nUnisonMode;
+			BroadcastParam (97, (int) m_UIState.nUnisonMode);
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActPatchPrev) LoadBankPatch (m_UIState.nBank, (m_UIState.nPatchIdx + 127) & 127);
+		else if (nRes == UIActPatchNext) LoadBankPatch (m_UIState.nBank, (m_UIState.nPatchIdx + 1) & 127);
+		else if (nRes == UIActBankPrev)  LoadBankPatch ((m_UIState.nBank + 25) % 26, m_UIState.nPatchIdx);
+		else if (nRes == UIActBankNext)  LoadBankPatch ((m_UIState.nBank + 1) % 26, m_UIState.nPatchIdx);
+		else if (nRes == UIActBankToggle) LoadBankPatch ((m_UIState.nBank + 1) % 26, m_UIState.nPatchIdx);
+		else if (nRes == UIActPerfVolDec)
+		{
+			unsigned p = (unsigned) outByte & 3;
+			int v = (int) m_UIState.Parts[p].ucVol - 4;
+			if (v < 0) v = 0;
+			m_UIState.Parts[p].ucVol = (u8) v;
+			m_Workers.m_ucPartVol[p] = (u8) v;
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActPerfVolInc)
+		{
+			unsigned p = (unsigned) outByte & 3;
+			int v = (int) m_UIState.Parts[p].ucVol + 4;
+			if (v > 127) v = 127;
+			m_UIState.Parts[p].ucVol = (u8) v;
+			m_Workers.m_ucPartVol[p] = (u8) v;
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActPerfPanDec)
+		{
+			unsigned p = (unsigned) outByte & 3;
+			int v = (int) m_UIState.Parts[p].ucPan - 4;
+			if (v < 0) v = 0;
+			m_UIState.Parts[p].ucPan = (u8) v;
+			m_Workers.m_ucPartPan[p] = (u8) v;
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActPerfPanInc)
+		{
+			unsigned p = (unsigned) outByte & 3;
+			int v = (int) m_UIState.Parts[p].ucPan + 4;
+			if (v > 127) v = 127;
+			m_UIState.Parts[p].ucPan = (u8) v;
+			m_Workers.m_ucPartPan[p] = (u8) v;
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActPerfTrDec)
+		{
+			unsigned p = (unsigned) outByte & 3;
+			int t = (int) m_UIState.Parts[p].cTranspose + (nDelta < 0 ? nDelta : -1);
+			if (t < -24) t = -24;
+			if (t > 24) t = 24;
+			m_UIState.Parts[p].cTranspose = (s8) t;
+			m_Workers.m_cPartTranspose[p] = (s8) t;
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActPerfTrInc)
+		{
+			unsigned p = (unsigned) outByte & 3;
+			int t = (int) m_UIState.Parts[p].cTranspose + (nDelta > 0 ? nDelta : 1);
+			if (t < -24) t = -24;
+			if (t > 24) t = 24;
+			m_UIState.Parts[p].cTranspose = (s8) t;
+			m_Workers.m_cPartTranspose[p] = (s8) t;
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActPerfStateNext)
+		{
+			// Cycle MUTE (0) -> ON (1) -> SOLO (2) cleanly with encoder [1]!
+			unsigned p = (unsigned) outByte & 3;
+			int st = m_UIState.Parts[p].bSolo ? 2 : (m_UIState.Parts[p].bEnabled ? 1 : 0);
+			st = (st + (nDelta > 0 ? 1 : 2)) % 3;
+			m_UIState.Parts[p].bEnabled = (st != 0);
+			m_UIState.Parts[p].bSolo    = (st == 2);
+			m_Workers.m_bPartEnabled[p] = (st != 0);
+			m_Workers.m_bPartSolo[p]    = (st == 2);
+			if (st == 0) m_Workers.PushEvent (p, PartEvtAllNotesOff, 0, 0, 0);
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActPerfOutNext)
+		{
+			unsigned p = (unsigned) outByte & 3;
+			u8 o = (u8) ((m_UIState.Parts[p].ucOutput + (nDelta > 0 ? 1 : 3)) & 3);
+			m_UIState.Parts[p].ucOutput = o;
+			m_Workers.m_ucPartOut[p] = o;
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActPerfChNext)
+		{
+			unsigned p = (unsigned) outByte & 3;
+			u8 ch = (u8) ((m_UIState.Parts[p].ucMIDICh + (nDelta > 0 ? 1 : 16)) % 17);
+			m_UIState.Parts[p].ucMIDICh = ch;
+			m_Workers.m_ucPartMIDICh[p] = ch;
+			m_Workers.PushEvent (p, PartEvtAllNotesOff, 0, 0, 0);
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActOutGainSet)
+		{
+			unsigned pct = (unsigned) (outVal < 0 ? 0 : (outVal > 100 ? 100 : outVal));
+			m_nOutGainPct = pct;
+			m_UIState.nOutGainPct = pct;
+			if (m_pSound) m_pSound->SetOutGainPct (pct);
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActBacklightSet)
+		{
+			unsigned pct = (unsigned) (outVal < 10 ? 10 : (outVal > 100 ? 100 : outVal));
+			m_nBacklightPct = pct;
+			m_UIState.nBacklightPct = pct;
+			ApplyBacklight (pct);
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActAngleCompNext)
+		{
+			m_nAngleComp = (unsigned) (((int) m_nAngleComp + (nDelta > 0 ? 1 : 6)) % 7);
+			m_UIState.nAngleComp = m_nAngleComp;
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActScreenSaver)
+		{
+			static const unsigned s_Opts[5] = { 0, 1, 3, 5, 10 };
+			unsigned curIdx = 0;
+			for (unsigned i = 0; i < 5; i++) if (s_Opts[i] == m_nScreenSaverMin) { curIdx = i; break; }
+			unsigned next = s_Opts[(curIdx + (nDelta > 0 ? 1 : 4)) % 5];
+			m_nScreenSaverMin = next;
+			m_UIState.nScreenSaverMin = next;
+			m_nIdleMs = 0;
+			m_bUIChanged = TRUE;
+		}
+		return;
+	}
+
+	// Buf[6]: Big central jog wheel!
+	if (m_UIState.Page == PageHome || m_UIState.Page == PagePerf || m_UIState.Page == PagePatch)
+	{
+		int next = ((int) m_UIState.nPatchIdx + (nDelta > 0 ? 1 : -1)) & 127;
+		LoadBankPatch (m_UIState.nBank, (unsigned) next);
+	}
+	else if (m_UIState.Page == PageSeq || m_UIState.Page == PageGlo)
+	{
+		int bpm = (int) m_Seq.GetBPM () + nDelta;
+		if (bpm < 40) bpm = 40;
+		if (bpm > 240) bpm = 240;
+		m_Seq.SetBPM ((unsigned) bpm);
+		m_UIState.nBPM = (unsigned) bpm;
+		m_bUIChanged = TRUE;
+	}
+	else
+	{
+		int b = 0, v = 0;
+		if (m_UI.NudgeSelectedKnob (m_UIState, nDelta * 2, b, v))
+		{
+			BroadcastParam (b, v);
+			m_bUIChanged = TRUE;
+		}
+	}
+}
+
+void CKernel::PollI2CEncoders (void)
+{
+	if (!m_bI2COK) return;
+
+	s8 Buf[7];
+	int nRet = m_I2C.Read (0x08, Buf, 7);
+	m_UIState.nI2CLastRet = nRet;
+	if (nRet != 7)
+	{
+		return;
+	}
+
+	boolean bAny = FALSE;
+	for (int i = 0; i < 7; i++)
+	{
+		if (Buf[i] != 0)
+		{
+			m_UIState.I2CLastBuf[i] = Buf[i];
+			int cur = (int) m_UIState.I2CMaxBuf[i];
+			int val = (int) Buf[i];
+			if ((val < 0 ? -val : val) > (cur < 0 ? -cur : cur))
+			{
+				m_UIState.I2CMaxBuf[i] = Buf[i];
+			}
+			HandleEncoderDelta (i, val);
+			bAny = TRUE;
+		}
+	}
+	if (bAny)
+	{
+		m_UIState.nI2CEvents++;
+		if (m_UIState.Page == PageGlo) m_bUIChanged = TRUE;
+	}
+}
+
+void CKernel::ScanPanelMatrix (void)
+{
+	// Turn off left mode LEDs while scanning buttons (prevents ghosting & half-lit glow)
+	m_Pin22.Write (HIGH);
+	for (unsigned r = 0; r < 4; r++)
+	{
+		m_RowPins[r].SetMode (GPIOModeInputPullUp, TRUE);
+	}
+	m_Timer.usDelay (10);
+
+	for (unsigned c = 0; c < 4; c++)
+	{
+		m_ColPins[c].SetMode (GPIOModeOutput, TRUE);
+		m_ColPins[c].Write (LOW);
+		m_Timer.usDelay (50);
+
+		for (unsigned r = 0; r < 4; r++)
+		{
+			boolean bPressed = (m_RowPins[r].Read () == LOW);
+			if (bPressed != m_bMatrixState[c][r])
+			{
+				m_bMatrixState[c][r] = bPressed;
+				m_bUIChanged = TRUE;
+
+				if (bPressed)
+				{
+					WakeScreen ();
+					m_UIState.nLastKeyCol = (int) c;
+					m_UIState.nLastKeyRow = (int) r;
+					if      (c == 0 && r == 0) { m_UIState.Page = PagePerf;  m_UIState.nSelectedKnob = 0; }	// PERF
+					else if (c == 0 && r == 1) { m_UIState.Page = PagePatch; m_UIState.nSelectedKnob = 0; }	// PATCH
+					else if (c == 0 && r == 2) { m_UIState.Page = PageOsc;   m_UIState.nSelectedKnob = 0; }	// VOICE
+					else if (c == 0 && r == 3) { m_UIState.Page = PageGlo;   m_UIState.nSelectedKnob = 0; }	// GLOBAL
+					else if (c == 1 && r == 0) // UNDO
+					{
+						const TEditHistoryEntry *pE = m_History.Undo ();
+						if (pE)
+						{
+							ApplyPatchSnapshot (pE->nPart, pE->Before);
+							CString msg;
+							msg.Format ("UNDO: %s", pE->Label);
+							ShowToast ((const char *) msg, FALSE);
+						}
+						else ShowToast ("NOTHING TO UNDO", TRUE);
+					}
+					else if (c == 1 && r == 1) // REDO
+					{
+						const TEditHistoryEntry *pE = m_History.Redo ();
+						if (pE)
+						{
+							ApplyPatchSnapshot (pE->nPart, pE->After);
+							CString msg;
+							msg.Format ("REDO: %s", pE->Label);
+							ShowToast ((const char *) msg, FALSE);
+						}
+						else ShowToast ("NOTHING TO REDO", TRUE);
+					}
+					else if (c == 1 && r == 2) // COPY: modal Single vs All on multi-element pages, instant on MULTI/ARP
+					{
+						if (m_UIState.Modal == ModalCopyScope)
+						{
+							m_UIState.Modal = ModalNone;
+							ExecuteCopyScope (CS_ELEMENT);
+						}
+						else
+						{
+							EEditElemType eType = EE_NONE;
+							int nIdx = 0;
+							GetEditContext (eType, nIdx);
+							if (eType == EE_NONE)
+							{
+								ShowToast ("NOTHING TO COPY ON THIS PAGE", TRUE);
+							}
+							else if (eType == EE_SEQ)
+							{
+								ShowToast ("SEQ COPY NOT SUPPORTED", TRUE);
+							}
+							else if (eType == EE_PART || eType == EE_ARP)
+							{
+								ExecuteCopyScope (CS_PAGE);
+							}
+							else
+							{
+								EditElemLabel (eType, nIdx, CS_ELEMENT, m_UIState.ModalBtn1, sizeof (m_UIState.ModalBtn1));
+								EditElemLabel (eType, nIdx, CS_PAGE, m_UIState.ModalBtn2, sizeof (m_UIState.ModalBtn2));
+								CString body;
+								body.Format ("COPY %s OR %s? (PART %u)",
+									     m_UIState.ModalBtn1,
+									     m_UIState.ModalBtn2,
+									     (m_UIState.nActivePart & 3u) + 1);
+								OpenModal (ModalCopyScope, "COPY SCOPE", (const char *) body);
+							}
+						}
+					}
+					else if (c == 1 && r == 3) // PASTE
+					{
+						if (m_Clipboard.eScope == CS_EMPTY)
+						{
+							ShowToast ("CLIPBOARD EMPTY", TRUE);
+						}
+						else
+						{
+							EEditElemType eType = EE_NONE;
+							int nIdx = 0;
+							GetEditContext (eType, nIdx);
+							if (!EditClipboardCompatible (m_Clipboard, eType, nIdx, m_Clipboard.eScope))
+							{
+								ShowToast ("INCOMPATIBLE COPY TYPE", TRUE);
+							}
+							else
+							{
+								m_PendingPasteType = eType;
+								m_PendingPasteIdx = nIdx;
+								char prompt[64];
+								EditFormatPastePrompt (m_Clipboard, eType, nIdx, m_UIState.nActivePart, prompt, sizeof (prompt));
+								OpenModal (ModalPasteConfirm, "CONFIRM PASTE", prompt);
+							}
+						}
+					}
+					else if (c == 2 && r == 0) // NOTE: C major audition on active Part (C4, E4, G4) + full DIN MIDI OUT
+					{
+						if (!m_bNoteAuditionActive)
+						{
+							unsigned ap = m_UIState.nActivePart & 3;
+							u8 ch = (m_UIState.Parts[ap].ucMIDICh > 0) ? (u8) ((m_UIState.Parts[ap].ucMIDICh - 1) & 0x0F) : 0;
+							m_NoteAuditionPart = (u8) ap;
+							m_bNoteAuditionActive = TRUE;
+							m_Workers.PushEvent (ap, PartEvtMIDI, 0x90, 60, 96);
+							m_Workers.PushEvent (ap, PartEvtMIDI, 0x90, 64, 96);
+							m_Workers.PushEvent (ap, PartEvtMIDI, 0x90, 67, 96);
+							SendDINMIDIMsg ((u8) (0x90 | ch), 60, 96);
+							SendDINMIDIMsg ((u8) (0x90 | ch), 64, 96);
+							SendDINMIDIMsg ((u8) (0x90 | ch), 67, 96);
+							m_nMIDILedTicks = 8;
+							CString msg;
+							if (!m_Workers.m_bPartEnabled[ap])
+							{
+								msg.Format ("NOTE: PART %u IS MUTED!", ap + 1);
+								ShowToast ((const char *) msg, TRUE);
+							}
+							else
+							{
+								msg.Format ("NOTE: C MAJ -> PART %u", ap + 1);
+								ShowToast ((const char *) msg, FALSE);
+							}
+						}
+					}
+					else if (c == 2 && r == 1) // PANIC
+					{
+						BroadcastAllNotesOff ();
+						m_Seq.AllNotesOff (m_Workers.GetSynth (0));
+						m_bNoteAuditionActive = FALSE;
+						ShowToast ("ALL NOTES OFF", FALSE);
+					}
+					else if (c == 2 && r == 2) // RECALL
+					{
+						CString prompt;
+						prompt.Format ("RECALL %c%03u TO PART %u?",
+							       (char) ('A' + (m_UIState.nBank % 26)),
+							       (m_UIState.nPatchIdx & 127) + 1,
+							       (m_UIState.nActivePart & 3) + 1);
+						OpenModal (ModalRecallConfirm, "RECALL PATCH", (const char *) prompt);
+					}
+					else if (c == 2 && r == 3) // SAVE
+					{
+						unsigned db = m_UIState.nBank % 26;
+						unsigned ds = m_UIState.nPatchIdx & 127;
+						if (m_BankUsed[db][ds])
+						{
+							m_nPendingDstBank = db;
+							m_nPendingDstSlot = ds;
+							CString body;
+							body.Format ("Overwrite %c%03u?", (char) ('A' + db), ds + 1);
+							OpenModal (ModalOverwritePatch, I18nT (m_Lang, K_MODAL_OVERWR_T), (const char *) body);
+						}
+						else
+						{
+							ExecuteSavePatch (db, ds);
+						}
+					}
+					else if (c == 3 && r == 0) // INC (Primary Parameter Registry)
+					{
+						EEditElemType eType = EE_NONE;
+						int nIdx = 0;
+						GetEditContext (eType, nIdx);
+						TPrimaryParamDef def;
+						if (EditGetPrimaryParam (eType, nIdx, def))
+						{
+							int nv = (int) m_UIState.Patch[def.ucByte] + (int) def.ucStep;
+							if (nv > (int) def.ucMax) nv = (int) def.ucMax;
+							BroadcastParam ((int) def.ucByte, nv);
+							CString msg;
+							msg.Format ("%s %s: %d", def.pElemName, def.pParamName, nv);
+							ShowToast ((const char *) msg, FALSE);
+						}
+						else
+						{
+							int b = 0, v = 0;
+							if (m_UI.NudgeSelectedKnob (m_UIState, 2, b, v)) BroadcastParam (b, v);
+						}
+					}
+					else if (c == 3 && r == 1) // DECK / DEC (Primary Parameter Registry)
+					{
+						EEditElemType eType = EE_NONE;
+						int nIdx = 0;
+						GetEditContext (eType, nIdx);
+						TPrimaryParamDef def;
+						if (EditGetPrimaryParam (eType, nIdx, def))
+						{
+							int nv = (int) m_UIState.Patch[def.ucByte] - (int) def.ucStep;
+							if (nv < (int) def.ucMin) nv = (int) def.ucMin;
+							BroadcastParam ((int) def.ucByte, nv);
+							CString msg;
+							msg.Format ("%s %s: %d", def.pElemName, def.pParamName, nv);
+							ShowToast ((const char *) msg, FALSE);
+						}
+						else
+						{
+							int b = 0, v = 0;
+							if (m_UI.NudgeSelectedKnob (m_UIState, -2, b, v)) BroadcastParam (b, v);
+						}
+					}
+				}
+				else if (c == 2 && r == 0) // NOTE released: clean Note Off on exact auditioned Part + DIN MIDI OUT
+				{
+					if (m_bNoteAuditionActive)
+					{
+						unsigned ap = m_NoteAuditionPart & 3;
+						u8 ch = (m_UIState.Parts[ap].ucMIDICh > 0) ? (u8) ((m_UIState.Parts[ap].ucMIDICh - 1) & 0x0F) : 0;
+						m_bNoteAuditionActive = FALSE;
+						m_Workers.PushEvent (ap, PartEvtMIDI, 0x80, 60, 0);
+						m_Workers.PushEvent (ap, PartEvtMIDI, 0x80, 64, 0);
+						m_Workers.PushEvent (ap, PartEvtMIDI, 0x80, 67, 0);
+						SendDINMIDIMsg ((u8) (0x80 | ch), 60, 0);
+						SendDINMIDIMsg ((u8) (0x80 | ch), 64, 0);
+						SendDINMIDIMsg ((u8) (0x80 | ch), 67, 0);
+					}
+				}
+			}
+		}
+
+		m_ColPins[c].SetMode (GPIOModeInput, TRUE);
+		m_Timer.usDelay (10);
+	}
+
+	// Drive ONLY the active left-side mode LED (all Col pins are Hi-Z Input -> electrically safe!)
+	unsigned nModeLed = 0;
+	switch (m_UIState.Page)
+	{
+	case PagePerf:    nModeLed = 0; break; // PERF
+	case PageHome:
+	case PagePatch:   nModeLed = 1; break; // PATCH / BRWS
+	case PageGlo:
+	case PageCredits: nModeLed = 3; break; // GLOBAL
+	default:          nModeLed = 2; break; // VOICE (OSC/FILT/ENV/LFO/MOD/FX/ARP/SEQ)
+	}
+	for (unsigned r = 0; r < 4; r++)
+	{
+		m_RowPins[r].SetMode (GPIOModeOutput, TRUE);
+		m_RowPins[r].Write (r == nModeLed ? HIGH : LOW);
+	}
+	m_Pin22.Write (LOW);
+}
+
+void CKernel::SendDINMIDIMsg (u8 ucStatus, u8 ucD1, u8 ucD2)
+{
+	if (ucStatus >= 0xF8)
+	{
+		if (ucStatus == 0xFE) return; // skip Active Sensing spam
+		m_Serial.Write (&ucStatus, 1);
+		return;
+	}
+	u8 type = ucStatus & 0xF0;
+	if (type == 0xC0 || type == 0xD0)
+	{
+		u8 Msg[2] = { ucStatus, (u8) (ucD1 & 0x7F) };
+		m_Serial.Write (Msg, 2);
+		return;
+	}
+	u8 Msg[3] = { ucStatus, (u8) (ucD1 & 0x7F), (u8) (ucD2 & 0x7F) };
+	m_Serial.Write (Msg, 3);
+}
+
+void CKernel::SendDINMIDINote (boolean bOn, u8 ucNote, u8 ucVelocity)
+{
+	SendDINMIDIMsg (bOn ? 0x90 : 0x80, ucNote, ucVelocity);
+}
+
+void CKernel::HandleMIDIMessage (u8 ucStatus, u8 ucData1, u8 ucData2, const char *pSource)
+{
+	if (m_bSoftThru)
+	{
+		SendDINMIDIMsg (ucStatus, ucData1, ucData2);
+	}
+	if ((ucStatus & 0xF0) == 0xC0)
+	{
+		u8 ucCh = (ucStatus & 0x0F) + 1;
+		for (unsigned p = 0; p < PERF_PARTS; p++)
+		{
+			if (!m_Workers.m_bPartEnabled[p]) continue;
+			u8 pCh = m_Workers.m_ucPartMIDICh[p];
+			if (pCh == 0 || pCh == ucCh)
+			{
+				LoadPartPatch (p, m_UIState.Parts[p].nBank, ucData1 & 127);
+			}
+		}
+		m_UIState.nMIDICount++;
+		m_nMIDILedTicks = 6;
+		return;
+	}
+	m_Seq.HandleNote (m_Workers.GetSynth (0), ucStatus, ucData1, ucData2);
+	m_UIState.nMIDICount++;
+	m_nMIDILedTicks = 6;
+	m_bUIChanged = TRUE;
+
+	u8 ucType = ucStatus & 0xF0;
+	u8 ucCh = (ucStatus & 0x0F) + 1;
+	CString s;
+	if (ucType == 0x90 && ucData2 > 0)
+	{
+		s.Format ("%s: NoteOn Ch%u N%u V%u", pSource, ucCh, ucData1, ucData2);
+	}
+	else if (ucType == 0x80 || (ucType == 0x90 && ucData2 == 0))
+	{
+		s.Format ("%s: NoteOff Ch%u N%u", pSource, ucCh, ucData1);
+	}
+	else if (ucType == 0xB0)
+	{
+		s.Format ("%s: CC Ch%u #%u=%u", pSource, ucCh, ucData1, ucData2);
+	}
+	else
+	{
+		s.Format ("%s: 0x%02X %u %u", pSource, ucStatus, ucData1, ucData2);
+	}
+	strncpy (m_UIState.LastMIDI, (const char *) s, sizeof (m_UIState.LastMIDI) - 1);
+	m_UIState.LastMIDI[sizeof (m_UIState.LastMIDI) - 1] = '\0';
+}
+
+void CKernel::HandleMIDIByte (u8 ucByte)
+{
+	if (ucByte >= 0xF8)
+	{
+		BroadcastClock (ucByte);
+		return;
+	}
+	if (ucByte & 0x80)
+	{
+		m_ucRunningStatus = ucByte;
+		m_nMIDIBufIdx = 0;
+		return;
+	}
+	if (m_ucRunningStatus == 0)
+	{
+		return;
+	}
+	u8 ucType = m_ucRunningStatus & 0xF0;
+	unsigned nNeed = (ucType == 0xC0 || ucType == 0xD0) ? 1 : 2;
+	m_ucMIDIBuf[m_nMIDIBufIdx++] = ucByte;
+	if (m_nMIDIBufIdx >= nNeed)
+	{
+		u8 d2 = (nNeed == 2) ? m_ucMIDIBuf[1] : 0;
+		HandleMIDIMessage (m_ucRunningStatus, m_ucMIDIBuf[0], d2, "DIN");
+		m_nMIDIBufIdx = 0;
+	}
+}
+
+void CKernel::PollDINMIDI (void)
+{
+	u8 Buf[32];
+	int nRead = m_Serial.Read (Buf, sizeof (Buf));
+	for (int i = 0; i < nRead; i++)
+	{
+		HandleMIDIByte (Buf[i]);
+	}
+}
+
+void CKernel::USBMIDIPacketStub (unsigned nCable, u8 *pPacket, unsigned nLength)
+{
+	if (s_pThis != 0 && nLength >= 2)
+	{
+		u8 d2 = (nLength >= 3) ? pPacket[2] : 0;
+		s_pThis->HandleMIDIMessage (pPacket[0], pPacket[1], d2, "USB");
+	}
+}
+
+void CKernel::PollUSBMIDI (void)
+{
+	m_USBHCI.UpdatePlugAndPlay ();
+	if (m_pUSBMIDI == 0)
+	{
+		m_pUSBMIDI = (CUSBMIDIDevice *) m_DeviceNameService.GetDevice ("umidi1", FALSE);
+		if (m_pUSBMIDI != 0)
+		{
+			m_pUSBMIDI->RegisterPacketHandler (USBMIDIPacketStub);
+			m_UIState.bUSBMIDIOK = TRUE;
+			m_bUIChanged = TRUE;
+		}
+	}
+	if (m_pMouseDevice == 0)
+	{
+		m_pMouseDevice = (CMouseDevice *) m_DeviceNameService.GetDevice ("mouse1", FALSE);
+		if (m_pMouseDevice != 0)
+		{
+			m_pMouseDevice->Setup (m_Screen.GetFrameBuffer (), FALSE);
+			m_pMouseDevice->SetCursor (400, 240);
+			m_pMouseDevice->RegisterEventHandler (MouseEventStub);
+			m_UIState.bMouseActive = TRUE;
+			m_UIState.nMouseX = 400;
+			m_UIState.nMouseY = 240;
+			m_bUIChanged = TRUE;
+		}
+	}
+}
+
+boolean CKernel::Initialize (void)
+{
+	boolean bOK = TRUE;
+
+	if (bOK) bOK = m_Screen.Initialize ();
+	if (bOK) bOK = m_Graphics.Initialize ();
+	if (bOK) bOK = m_Logger.Initialize (&m_Screen);
+	if (bOK) bOK = m_Interrupt.Initialize ();
+	if (bOK) bOK = m_Timer.Initialize ();
+
+	if (bOK)
+	{
+		if (m_Serial.Initialize (31250))
+		{
+			m_Serial.SetOptions (0);
+		}
+	}
+
+	if (bOK)
+	{
+		if (m_TouchScreen.Initialize ())
+		{
+			m_pTouchDevice = (CTouchScreenDevice *) m_DeviceNameService.GetDevice ("touch1", FALSE);
+			if (m_pTouchDevice != 0)
+			{
+				m_pTouchDevice->Setup (m_Screen.GetFrameBuffer ());
+				m_pTouchDevice->RegisterEventHandler (TouchEventStub);
+				m_bTouchAvailable = TRUE;
+			}
+		}
+	}
+
+	if (bOK)
+	{
+		for (unsigned p = 0; p < PERF_PARTS; p++)
+		{
+			m_Workers.m_pSynth[p] = new sy_synth;
+			if (m_Workers.m_pSynth[p] == 0)
+			{
+				bOK = FALSE;
+				break;
+			}
+		}
+	}
+
+	if (bOK)
+	{
+		// Allocate 26 RAM banks (A..Z x 128 x 256 = 832 KB)
+		m_pBanks = new u8[26u * 128u * 256u];
+		bOK = (m_pBanks != 0);
+		if (bOK)
+		{
+			s_pAllBanks = m_pBanks;
+			s_pBankUsed = m_BankUsed;
+			for (unsigned b = 0; b < 26; b++)
+			{
+				for (unsigned i = 0; i < 128; i++)
+				{
+					u8 *pDst = m_pBanks + ((b * 128u + i) * 256u);
+					if (b == 0)
+					{
+						memcpy (pDst, s_BankA[i], 256);
+						m_BankUsed[b][i] = 1;
+					}
+					else if (b == 1)
+					{
+						memcpy (pDst, s_BankB[i], 256);
+						m_BankUsed[b][i] = 1;
+					}
+					else
+					{
+						memcpy (pDst, INIT_PATCH, 256);
+						m_BankUsed[b][i] = 0;
+					}
+				}
+			}
+
+			// Initialize internal microSD and auto-load saved banks & preferences if present
+			m_bSDReady = m_EMMC.Initialize ();
+			if (m_bSDReady)
+			{
+				LoadPrefsFromSD ();
+				if (LoadBanksFromSD ())
+				{
+					SetStatusToast (I18nT (m_Lang, K_TOAST_SD_LOADED));
+				}
+			}
+		}
+	}
+
+	if (bOK)
+	{
+		// Init Part 0 FIRST on Core 0 so the 5 init-once LUTs in synth.c are ready
+		m_Workers.InitPart (0);
+		// Capture Core 0's FPCR (rounding + FTZ) to mirror identically onto Cores 1..3
+		u64 fpcr = 0;
+		asm volatile ("mrs %0, fpcr" : "=r" (fpcr));
+		__atomic_store_n (&m_Workers.m_nMasterFPCR, fpcr, __ATOMIC_RELEASE);
+		ApplyPatchDefaults ();
+
+		// Start Cores 1, 2, 3 (each initializes its own per-core TLS synth!)
+		bOK = m_Workers.Initialize ();
+	}
+
+	if (bOK)
+	{
+		m_pSound = new CInfeKtI2S (&m_Interrupt, &m_Workers, I2S_RATE, CHUNK_SIZE);
+		if (m_pSound)
+		{
+			m_pSound->SetTDMShift (m_nTDMShift); // Default 5, adjustable live via DAC SYNC
+			m_pSound->SetOutGainPct (m_nOutGainPct);
+		}
+		m_UIState.nTDMShift = m_nTDMShift;
+		m_UIState.nOutGainPct = m_nOutGainPct;
+		m_UIState.nBacklightPct = m_nBacklightPct;
+		m_UIState.nAngleComp = m_nAngleComp;
+		m_UIState.nKeyLedLevel = m_nKeyLedLevel;
+		ApplyBacklight (m_nBacklightPct);
+		bOK = (m_pSound != 0);
+	}
+
+	if (bOK)
+	{
+		InitPanelGPIO ();
+		m_bI2COK = m_I2C.Initialize ();
+		m_UIState.bI2COK = m_bI2COK;
+		m_UI.Draw (m_UIState);
+
+		// Full electrical USB host power-cycle BEFORE initializing DWC2!
+		// Fixes the stuck boot USB stick left dirty by the bootloader chain-boot.
+		CBcmPropertyTags Tags;
+		TPropertyTagPowerState PS;
+		PS.nDeviceId = DEVICE_ID_USB_HCD;
+		PS.nState = POWER_STATE_OFF | POWER_STATE_WAIT;
+		Tags.GetTag (PROPTAG_SET_POWER_STATE, &PS, sizeof PS);
+		m_Timer.MsDelay (300);
+		PS.nDeviceId = DEVICE_ID_USB_HCD;
+		PS.nState = POWER_STATE_ON | POWER_STATE_WAIT;
+		Tags.GetTag (PROPTAG_SET_POWER_STATE, &PS, sizeof PS);
+		m_Timer.MsDelay (50);
+
+		m_USBHCI.Initialize (FALSE);
+
+		// Start I2S 192 kHz TDM DMA LAST — after UI draw & USB power-cycle!
+		// Prevents startup FIFO underruns that permanently shift DAC TDM sync.
+		m_pSound->ResetBlockPos ();
+		m_pSound->Flush ();
+		m_pSound->Start ();
+	}
+
+	return bOK;
+}
+
+void CKernel::TouchEventStub (TTouchScreenEvent Event, unsigned nID, unsigned nPosX, unsigned nPosY)
+{
+	if (s_pThis != 0)
+	{
+		s_pThis->OnTouchEvent (Event, nID, nPosX, nPosY);
+	}
+}
+
+void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPosX, unsigned nPosY)
+{
+	if (m_bScreenBlanked)
+	{
+		// First touch wakes the screen without triggering underlying buttons!
+		if (Event == TouchScreenEventFingerDown || Event == TouchScreenEventFingerMove)
+		{
+			WakeScreen ();
+		}
+		return;
+	}
+	WakeScreen ();
+
+	int outByte = 0, outVal = 0;
+	int nRes = 0;
+
+	if (Event == TouchScreenEventFingerDown)
+	{
+		nRes = m_UI.HandleTouchDown (m_UIState, nPosX, nPosY, outByte, outVal);
+	}
+	else if (Event == TouchScreenEventFingerMove)
+	{
+		nRes = m_UI.HandleTouchMove (m_UIState, nPosX, nPosY, outByte, outVal);
+	}
+	else if (Event == TouchScreenEventFingerUp)
+	{
+		boolean bSavePrefs = (m_UIState.bDragOutGain || m_UIState.bDragBacklight);
+		m_UI.HandleTouchUp (m_UIState);
+		if (bSavePrefs) SavePrefsToSD ();
+	}
+
+	if (nRes == UIActRedraw)
+	{
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActParam)
+	{
+		BroadcastParam (outByte, outVal);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActReboot)
+	{
+		m_bRequestReboot = TRUE;
+	}
+	else if (nRes == UIActUnison)
+	{
+		m_UIState.nUnisonMode = (m_UIState.nUnisonMode + 1) % 3;
+		m_UIState.Patch[97] = (u8) m_UIState.nUnisonMode;
+		BroadcastParam (97, (int) m_UIState.nUnisonMode);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSeqPlay)
+	{
+		m_Seq.SetPlaying (!m_Seq.IsPlaying (), m_Workers.GetSynth (0));
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSeqRec)
+	{
+		m_Seq.SetRecording (!m_Seq.IsRecording ());
+		if (m_Seq.IsRecording () && !m_Seq.IsPlaying ())
+		{
+			m_Seq.SetPlaying (TRUE, m_Workers.GetSynth (0));
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSeqClear)
+	{
+		m_Seq.ClearPattern ();
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPatchPrev)
+	{
+		LoadBankPatch (m_UIState.nBank, (m_UIState.nPatchIdx + 127) & 127);
+	}
+	else if (nRes == UIActPatchNext)
+	{
+		LoadBankPatch (m_UIState.nBank, (m_UIState.nPatchIdx + 1) & 127);
+	}
+	else if (nRes == UIActBankToggle)
+	{
+		LoadBankPatch ((m_UIState.nBank + 1) % 26, m_UIState.nPatchIdx);
+	}
+	else if (nRes == UIActPatchSelect)
+	{
+		LoadBankPatch ((unsigned) outByte, (unsigned) outVal);
+	}
+	else if (nRes == UIActPatchInit)
+	{
+		unsigned p = m_UIState.nActivePart & 3;
+		memcpy (m_UIState.Patch, INIT_PATCH, 256);
+		m_UIState.nUnisonMode = 0;
+		m_Workers.PushPatch (p, INIT_PATCH);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfToggle)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		boolean bNew = !m_Workers.m_bPartEnabled[p];
+		m_Workers.m_bPartEnabled[p] = bNew;
+		m_UIState.Parts[p].bEnabled = bNew;
+		if (!bNew) m_Workers.PushEvent (p, PartEvtAllNotesOff, 0, 0, 0);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfSelect)
+	{
+		SelectActivePart ((unsigned) outByte);
+	}
+	else if (nRes == UIActPerfPatchPrev)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		LoadPartPatch (p, m_UIState.Parts[p].nBank, (m_UIState.Parts[p].nPatchIdx + 127) & 127);
+	}
+	else if (nRes == UIActPerfPatchNext)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		LoadPartPatch (p, m_UIState.Parts[p].nBank, (m_UIState.Parts[p].nPatchIdx + 1) & 127);
+	}
+	else if (nRes == UIActPerfBankToggle)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		LoadPartPatch (p, (m_UIState.Parts[p].nBank + 1) % 26, m_UIState.Parts[p].nPatchIdx);
+	}
+	else if (nRes == UIActPerfVolDec)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		int v = (int) m_UIState.Parts[p].ucVol - 8;
+		if (v < 0) v = 0;
+		m_UIState.Parts[p].ucVol = (u8) v;
+		m_Workers.m_ucPartVol[p] = (u8) v;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfVolInc)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		int v = (int) m_UIState.Parts[p].ucVol + 8;
+		if (v > 127) v = 127;
+		m_UIState.Parts[p].ucVol = (u8) v;
+		m_Workers.m_ucPartVol[p] = (u8) v;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfVolSet)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		int v = outVal;
+		if (v < 0) v = 0;
+		if (v > 127) v = 127;
+		m_UIState.Parts[p].ucVol = (u8) v;
+		m_Workers.m_ucPartVol[p] = (u8) v;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfStateNext)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		int st = m_UIState.Parts[p].bSolo ? 2 : (m_UIState.Parts[p].bEnabled ? 1 : 0);
+		st = (st + 1) % 3;
+		m_UIState.Parts[p].bEnabled = (st != 0);
+		m_UIState.Parts[p].bSolo    = (st == 2);
+		m_Workers.m_bPartEnabled[p] = (st != 0);
+		m_Workers.m_bPartSolo[p]    = (st == 2);
+		if (st == 0) m_Workers.PushEvent (p, PartEvtAllNotesOff, 0, 0, 0);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfPanSet)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		int v = outVal;
+		if (v < 0) v = 0;
+		if (v > 127) v = 127;
+		m_UIState.Parts[p].ucPan = (u8) v;
+		m_Workers.m_ucPartPan[p] = (u8) v;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfTrSet)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		int t = outVal;
+		if (t < -24) t = -24;
+		if (t > 24) t = 24;
+		m_UIState.Parts[p].cTranspose = (s8) t;
+		m_Workers.m_cPartTranspose[p] = (s8) t;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfOutNext)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		u8 o = (u8) ((m_UIState.Parts[p].ucOutput + 1) & 3);
+		m_UIState.Parts[p].ucOutput = o;
+		m_Workers.m_ucPartOut[p] = o;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfSolo)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		boolean bS = !m_Workers.m_bPartSolo[p];
+		m_Workers.m_bPartSolo[p] = bS;
+		m_UIState.Parts[p].bSolo = bS;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfChNext)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		u8 ch = (u8) ((m_UIState.Parts[p].ucMIDICh + 1) % 17); // 0=OMNI, 1..16
+		m_UIState.Parts[p].ucMIDICh = ch;
+		m_Workers.m_ucPartMIDICh[p] = ch;
+		m_Workers.PushEvent (p, PartEvtAllNotesOff, 0, 0, 0);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfLoDec)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		int n = (int) m_UIState.Parts[p].ucKeyLo - 1;
+		if (n < 0) n = 0;
+		m_UIState.Parts[p].ucKeyLo = (u8) n;
+		m_Workers.m_ucPartKeyLo[p] = (u8) n;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfLoInc)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		int n = (int) m_UIState.Parts[p].ucKeyLo + 1;
+		if (n > (int) m_UIState.Parts[p].ucKeyHi) n = (int) m_UIState.Parts[p].ucKeyHi;
+		m_UIState.Parts[p].ucKeyLo = (u8) n;
+		m_Workers.m_ucPartKeyLo[p] = (u8) n;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfHiDec)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		int n = (int) m_UIState.Parts[p].ucKeyHi - 1;
+		if (n < (int) m_UIState.Parts[p].ucKeyLo) n = (int) m_UIState.Parts[p].ucKeyLo;
+		m_UIState.Parts[p].ucKeyHi = (u8) n;
+		m_Workers.m_ucPartKeyHi[p] = (u8) n;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfHiInc)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		int n = (int) m_UIState.Parts[p].ucKeyHi + 1;
+		if (n > 127) n = 127;
+		m_UIState.Parts[p].ucKeyHi = (u8) n;
+		m_Workers.m_ucPartKeyHi[p] = (u8) n;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfTrDec)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		int t = (int) m_UIState.Parts[p].cTranspose - 1;
+		if (t < -24) t = -24;
+		m_UIState.Parts[p].cTranspose = (s8) t;
+		m_Workers.m_cPartTranspose[p] = (s8) t;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfTrInc)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		int t = (int) m_UIState.Parts[p].cTranspose + 1;
+		if (t > 24) t = 24;
+		m_UIState.Parts[p].cTranspose = (s8) t;
+		m_Workers.m_cPartTranspose[p] = (s8) t;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfPanDec)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		int v = (int) m_UIState.Parts[p].ucPan - 8;
+		if (v < 0) v = 0;
+		m_UIState.Parts[p].ucPan = (u8) v;
+		m_Workers.m_ucPartPan[p] = (u8) v;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfPanInc)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		int v = (int) m_UIState.Parts[p].ucPan + 8;
+		if (v > 127) v = 127;
+		m_UIState.Parts[p].ucPan = (u8) v;
+		m_Workers.m_ucPartPan[p] = (u8) v;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActLangNext)
+	{
+		m_Lang = (TUILang) (((unsigned) m_Lang + 1u) % (unsigned) LangCount);
+		m_UIState.Lang = m_Lang;
+		SavePrefsToSD ();
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActTDMShiftNext)
+	{
+		m_nTDMShift = (m_nTDMShift + 1u) & 7u;
+		m_UIState.nTDMShift = m_nTDMShift;
+		if (m_pSound) m_pSound->SetTDMShift (m_nTDMShift);
+		SavePrefsToSD ();
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActOutCopy4xToggle)
+	{
+		m_bOutCopy4x = !m_bOutCopy4x;
+		m_UIState.bOutCopy4x = m_bOutCopy4x;
+		if (m_pSound) m_pSound->SetOutCopy4x (m_bOutCopy4x);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActOutGainSet)
+	{
+		unsigned pct = (unsigned) outVal;
+		if (pct > 100u) pct = 100u;
+		m_nOutGainPct = pct;
+		m_UIState.nOutGainPct = pct;
+		if (m_pSound) m_pSound->SetOutGainPct (pct);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActBacklightSet)
+	{
+		unsigned pct = (unsigned) outVal;
+		if (pct < 10u) pct = 10u;
+		if (pct > 100u) pct = 100u;
+		m_nBacklightPct = pct;
+		m_UIState.nBacklightPct = pct;
+		ApplyBacklight (pct);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActAngleCompNext)
+	{
+		m_nAngleComp = (m_nAngleComp + 1u) % 7u;
+		m_UIState.nAngleComp = m_nAngleComp;
+		SavePrefsToSD ();
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActDACSync)
+	{
+		ResyncDAC ();
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSoftThruToggle)
+	{
+		m_bSoftThru = !m_bSoftThru;
+		m_UIState.bSoftThru = m_bSoftThru;
+		SavePrefsToSD ();
+		ShowToast (m_bSoftThru ? "SOFT THRU: ON" : "SOFT THRU: OFF", FALSE);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActKeyBacklightToggle)
+	{
+		m_nKeyLedLevel = m_nKeyLedLevel ? 0u : 1u;
+		m_UIState.nKeyLedLevel = m_nKeyLedLevel;
+		m_Pin24.Write (m_nKeyLedLevel ? LOW : HIGH);
+		SavePrefsToSD ();
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActScreenSaver)
+	{
+		// Cycle OFF -> 1 -> 3 -> 5 -> 10 -> OFF
+		static const unsigned s_Opts[5] = { 0, 1, 3, 5, 10 };
+		unsigned next = 0;
+		for (unsigned i = 0; i < 5; i++)
+		{
+			if (s_Opts[i] == m_nScreenSaverMin)
+			{
+				next = s_Opts[(i + 1) % 5];
+				break;
+			}
+		}
+		m_nScreenSaverMin = next;
+		m_UIState.nScreenSaverMin = next;
+		m_nIdleMs = 0;
+		SavePrefsToSD ();
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActBankPrev)
+	{
+		LoadBankPatch ((m_UIState.nBank + 25) % 26, m_UIState.nPatchIdx);
+	}
+	else if (nRes == UIActBankNext)
+	{
+		LoadBankPatch ((m_UIState.nBank + 1) % 26, m_UIState.nPatchIdx);
+	}
+	else if (nRes == UIActInstallSD)
+	{
+		OpenModal (ModalInstallSD, "INSTALL TO SD", "Copy USB:/ESSENCE.IMG to SD:/ESSENCE.IMG?");
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActAskReboot)
+	{
+		OpenModal (ModalReboot, I18nT (m_Lang, K_MODAL_REBOOT_T), I18nT (m_Lang, K_MODAL_REBOOT_B));
+	}
+	else if (nRes == UIActSavePatch)
+	{
+		unsigned db = m_UIState.nDstBank % 26;
+		unsigned ds = m_UIState.nDstSlot & 127;
+		if (m_BankUsed[db][ds])
+		{
+			m_nPendingDstBank = db;
+			m_nPendingDstSlot = ds;
+			char nbuf[24];
+			GetBankPatchName (db, ds, nbuf);
+			CString body;
+			body.Format ("Overwrite %c%03u (%s)?", (char) ('A' + db), ds + 1, nbuf);
+			OpenModal (ModalOverwritePatch, I18nT (m_Lang, K_MODAL_OVERWR_T), (const char *) body);
+		}
+		else
+		{
+			ExecuteSavePatch (db, ds);
+		}
+	}
+	else if (nRes == UIActCopyBank)
+	{
+		m_nPendingDstBank = m_UIState.nDstBank % 26;
+		CString body;
+		body.Format ("Copy ALL 128 patches: Bank %c -> Bank %c?",
+			     (char) ('A' + (m_UIState.nSrcBank % 26)),
+			     (char) ('A' + m_nPendingDstBank));
+		OpenModal (ModalCopyBank, I18nT (m_Lang, K_MODAL_COPYBNK_T), (const char *) body);
+	}
+	else if (nRes == UIActCopyRange)
+	{
+		m_nPendingDstBank = m_UIState.nDstBank % 26;
+		m_nPendingRangeFrom = m_UIState.nRangeStart & 127;
+		m_nPendingRangeTo = m_UIState.nRangeEnd & 127;
+		CString body;
+		body.Format ("Copy %c[%03u..%03u] -> Bank %c?",
+			     (char) ('A' + (m_UIState.nSrcBank % 26)),
+			     m_nPendingRangeFrom + 1, m_nPendingRangeTo + 1,
+			     (char) ('A' + m_nPendingDstBank));
+		OpenModal (ModalCopyRange, I18nT (m_Lang, K_MODAL_COPYRNG_T), (const char *) body);
+	}
+	else if (nRes == UIActRestoreFactory)
+	{
+		if (m_UIState.nBank < 2)
+		{
+			CString body;
+			body.Format ("Restore %c%03u to factory preset?",
+				     (char) ('A' + m_UIState.nBank), m_UIState.nPatchIdx + 1);
+			OpenModal (ModalRestoreFactory, I18nT (m_Lang, K_MODAL_RESTR_T), (const char *) body);
+		}
+	}
+	else if (nRes == UIActClearPatch)
+	{
+		CString body;
+		body.Format ("Clear patch %c%03u to Empty?",
+			     (char) ('A' + (m_UIState.nBank % 26)), m_UIState.nPatchIdx + 1);
+		OpenModal (ModalClearPatch, I18nT (m_Lang, K_MODAL_CLRPTCH_T), (const char *) body);
+	}
+	else if (nRes == UIActClearBank)
+	{
+		CString body;
+		body.Format ("Clear ALL 128 patches in Bank %c?",
+			     (char) ('A' + (m_UIState.nBank % 26)));
+		OpenModal (ModalClearBank, I18nT (m_Lang, K_MODAL_CLRBNK_T), (const char *) body);
+	}
+	else if (nRes == UIActLoadUSBSyx)
+	{
+		m_nPendingDstBank = m_UIState.nDstBank % 26;
+		CString body;
+		body.Format ("Import USB:/ *.SYX into Bank %c?", (char) ('A' + m_nPendingDstBank));
+		OpenModal (ModalImportUSBSyx, I18nT (m_Lang, K_MODAL_SYX_T), (const char *) body);
+	}
+	else if (nRes == UIActCopySingle)
+	{
+		m_UIState.Modal = ModalNone;
+		ExecuteCopyScope (CS_ELEMENT);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActCopyAll)
+	{
+		m_UIState.Modal = ModalNone;
+		ExecuteCopyScope (CS_PAGE);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActModalCancel)
+	{
+		if (m_UIState.Modal == ModalPasteConfirm)
+		{
+			ShowToast ("PASTE CANCELLED", FALSE);
+		}
+		m_UIState.Modal = ModalNone;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActModalConfirm)
+	{
+		TModalType m = m_UIState.Modal;
+		m_UIState.Modal = ModalNone;
+		if (m == ModalReboot)              m_bRequestReboot = TRUE;
+		else if (m == ModalOverwritePatch) ExecuteSavePatch (m_nPendingDstBank, m_nPendingDstSlot);
+		else if (m == ModalCopyBank)       ExecuteCopyBank (m_UIState.nSrcBank, m_nPendingDstBank);
+		else if (m == ModalCopyRange)      ExecuteCopyRange (m_UIState.nSrcBank, m_nPendingDstBank, m_nPendingRangeFrom, m_nPendingRangeTo);
+		else if (m == ModalRestoreFactory) ExecuteRestoreFactory (m_UIState.nBank, m_UIState.nPatchIdx);
+		else if (m == ModalClearPatch)     ExecuteClearPatch (m_UIState.nBank, m_UIState.nPatchIdx);
+		else if (m == ModalClearBank)      ExecuteClearBank (m_UIState.nBank);
+		else if (m == ModalImportUSBSyx)   LoadSyxBankFromUSB (m_nPendingDstBank);
+		else if (m == ModalPasteConfirm)   ExecutePaste ();
+		else if (m == ModalRecallConfirm)  ExecuteRecallPatch ();
+		else if (m == ModalInstallSD)      InstallEssenceImageToSD ();
+		m_bUIChanged = TRUE;
+	}
+}
+
+TShutdownMode CKernel::Run (void)
+{
+	m_UI.Draw (m_UIState);
+
+	unsigned nTicks = 0;
+	unsigned nPrevStep = m_Seq.GetCurrentStep ();
+	unsigned nLastClockUs = m_Timer.GetClockTicks ();
+
+	while (!m_bRequestReboot)
+	{
+		unsigned nNowUs = m_Timer.GetClockTicks ();
+		unsigned nDeltaUs = nNowUs - nLastClockUs;
+		nLastClockUs = nNowUs;
+		m_nEditClockMs += (nDeltaUs / 1000u);
+
+		if (m_nToastTicks > 0)
+		{
+			m_nToastTicks--;
+			if (m_nToastTicks == 0)
+			{
+				m_UIState.ToastMsg[0] = '\0';
+				m_bUIChanged = TRUE;
+			}
+		}
+
+		if (m_bTouchAvailable && m_pTouchDevice != 0)
+		{
+			m_pTouchDevice->Update ();
+		}
+
+		PollI2CEncoders ();
+		PollDINMIDI ();
+		if ((nTicks % 30) == 0)
+		{
+			PollUSBMIDI ();
+		}
+		ScanPanelMatrix ();
+
+		m_Seq.Update (m_Workers.GetSynth (0), nDeltaUs);
+		if (m_Seq.IsPlaying () && m_Seq.GetCurrentStep () != nPrevStep)
+		{
+			nPrevStep = m_Seq.GetCurrentStep ();
+			if (m_UIState.Page == PageSeq)
+			{
+				m_bUIChanged = TRUE;
+			}
+		}
+
+		if (m_nMIDILedTicks > 0)
+		{
+			m_Pin27.Write (HIGH);
+			m_UIState.bMIDIActivity = TRUE;
+			m_nMIDILedTicks--;
+		}
+		else
+		{
+			m_Pin27.Write (LOW);
+			m_UIState.bMIDIActivity = FALSE;
+		}
+
+		if (!m_bScreenBlanked && m_nScreenSaverMin > 0)
+		{
+			m_nIdleMs += (nDeltaUs / 1000u);
+			if (m_nIdleMs >= m_nScreenSaverMin * 60000u)
+			{
+				m_bScreenBlanked = TRUE;
+				m_Graphics.ClearScreen (COLOR2D (0, 0, 0));
+				m_Graphics.UpdateDisplay ();
+			}
+		}
+
+		if (!m_bScreenBlanked && (m_bUIChanged || (nTicks % 12 == 0)))
+		{
+			m_UIState.bUSBDriveOK = (m_DeviceNameService.GetDevice ("umsd1-1", TRUE) != 0 ||
+						 m_DeviceNameService.GetDevice ("umsd1", TRUE) != 0);
+			m_UIState.DeviceList[0] = '\0';
+			m_DeviceNameService.EnumerateDevices (EnumDevCallback, m_UIState.DeviceList);
+
+			int totalV = 0;
+			unsigned maxCPU = 0;
+			for (unsigned p = 0; p < PERF_PARTS; p++)
+			{
+				m_UIState.Parts[p].nCPU = m_Workers.m_nCoreCPU[p];
+				m_UIState.Parts[p].nVoices = m_Workers.m_nCoreVoices[p];
+				m_UIState.Parts[p].nPeakL = m_Workers.m_nCorePeakL[p];
+				m_UIState.Parts[p].nPeakR = m_Workers.m_nCorePeakR[p];
+				if (m_UIState.Parts[p].bEnabled)
+				{
+					totalV += m_UIState.Parts[p].nVoices;
+					if (m_UIState.Parts[p].nCPU > maxCPU) maxCPU = m_UIState.Parts[p].nCPU;
+				}
+			}
+			m_UIState.nVoicesActive = totalV;
+			m_UIState.nCPUPercent = maxCPU;
+			m_UIState.nPeakL = m_pSound->GetAndResetPeakL ();
+			m_UIState.nPeakR = m_pSound->GetAndResetPeakR ();
+			m_bUIChanged = FALSE;
+			m_UI.Draw (m_UIState);
+		}
+
+		nTicks++;
+		m_Timer.MsDelay (5);
+	}
+
+	// Do NOT call m_pSound->Cancel() here (floating BCLK/LRCLK/DOUT causes 0.1s white noise!)
+	SilenceDACForReboot ();
+	m_Workers.StopWorkers ();
+	return ShutdownReboot;
+}

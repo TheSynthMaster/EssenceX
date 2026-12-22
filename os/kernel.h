@@ -1,0 +1,291 @@
+//
+// kernel.h - EssenceX v0.6 (InfeKt-FM1 Engine + Virus-Style 800x480 Touch UI)
+//
+#ifndef _kernel_h
+#define _kernel_h
+
+#include <circle/actled.h>
+#include <circle/koptions.h>
+#include <circle/devicenameservice.h>
+#include <circle/screen.h>
+#include <circle/2dgraphics.h>
+#include <circle/serial.h>
+#include <circle/exceptionhandler.h>
+#include <circle/interrupt.h>
+#include <circle/timer.h>
+#include <circle/logger.h>
+#include <circle/gpiopin.h>
+#include <circle/i2cmaster.h>
+#include <circle/usb/usbhcidevice.h>
+#include <circle/usb/usbmidi.h>
+#include <circle/input/mouse.h>
+#include <circle/input/rpitouchscreen.h>
+#include <circle/input/touchscreen.h>
+#include <circle/sound/i2ssoundbasedevice.h>
+#include <circle/multicore.h>
+#include <SDCard/emmc.h>
+#include <circle/fs/fat/fatfs.h>
+#include <circle/types.h>
+#include "ui.h"
+#include "seq.h"
+#include "edit_ctx.h"
+
+#define PERF_PARTS	4
+#define EVT_QUEUE_SIZE	64
+
+enum TPartEvtType
+{
+	PartEvtMIDI = 1,
+	PartEvtParam = 2,
+	PartEvtAllNotesOff = 3,
+	PartEvtClock = 4
+};
+
+struct TPartEvt
+{
+	u8	ucType;
+	u8	ucStatus;
+	u8	ucData1;
+	u8	ucData2;
+};
+
+extern "C" {
+#include "synth.h"
+}
+
+enum TShutdownMode
+{
+	ShutdownNone,
+	ShutdownHalt,
+	ShutdownReboot
+};
+
+class CPerfWorkers : public CMultiCoreSupport
+{
+public:
+	CPerfWorkers (CMemorySystem *pMemorySystem);
+
+	void Run (unsigned nCore) override;
+
+	boolean InitPart (unsigned nPart);
+	void RenderPart (unsigned nPart);
+	void DrainEvents (unsigned nPart);
+
+	void PushEvent (unsigned nPart, u8 ucType, u8 ucStatus, u8 ucData1, u8 ucData2);
+	void PushPatch (unsigned nPart, const u8 *pPatch256);
+
+	void RequestBlock (unsigned nSeq);
+	void WaitWorkers (unsigned nSeq);
+	void StopWorkers (void);
+
+	sy_synth *GetSynth (unsigned nPart) { return m_pSynth[nPart & 3]; }
+
+public:
+	sy_synth		*m_pSynth[PERF_PARTS];
+	volatile boolean	 m_bPartEnabled[PERF_PARTS];
+	volatile boolean	 m_bPartSolo[PERF_PARTS];
+	volatile u8		 m_ucPartVol[PERF_PARTS];
+	volatile u8		 m_ucPartPan[PERF_PARTS];
+	volatile u8		 m_ucPartOut[PERF_PARTS];	// 0=1-2, 1=3-4, 2=5-6, 3=7-8
+	volatile u8		 m_ucPartMIDICh[PERF_PARTS];	// 0 = OMNI, 1..16
+	volatile u8		 m_ucPartKeyLo[PERF_PARTS];	// 0..127
+	volatile u8		 m_ucPartKeyHi[PERF_PARTS];	// 0..127
+	volatile s8		 m_cPartTranspose[PERF_PARTS];	// -24..+24
+	volatile boolean	 m_bPendingPatch[PERF_PARTS];
+	u8			 m_PendingPatchData[PERF_PARTS][256];
+
+	float			 m_PartL[PERF_PARTS][SY_BLOCK];
+	float			 m_PartR[PERF_PARTS][SY_BLOCK];
+
+	volatile unsigned	 m_nCoreCPU[PERF_PARTS];
+	volatile int		 m_nCoreVoices[PERF_PARTS];
+	volatile unsigned	 m_nCorePeakL[PERF_PARTS];
+	volatile unsigned	 m_nCorePeakR[PERF_PARTS];
+	volatile u64		 m_nMasterFPCR;
+
+private:
+	volatile unsigned	 m_nJobSeq;
+	volatile unsigned	 m_nDoneSeq[PERF_PARTS];
+	volatile boolean	 m_bStop;
+	volatile boolean	 m_bWorkerReady[PERF_PARTS];
+
+	TPartEvt		 m_EvtQ[PERF_PARTS][EVT_QUEUE_SIZE];
+	volatile unsigned	 m_nQHead[PERF_PARTS];
+	volatile unsigned	 m_nQTail[PERF_PARTS];
+};
+
+class CInfeKtI2S : public CI2SSoundBaseDevice
+{
+public:
+	CInfeKtI2S (CInterruptSystem *pInterrupt, CPerfWorkers *pWorkers,
+		    unsigned nOutSampleRate, unsigned nChunkSize);
+
+	unsigned GetAndResetPeakL (void);
+	unsigned GetAndResetPeakR (void);
+	void SetTDMShift (unsigned nShift) { m_nTDMShift = nShift & 7u; }
+	unsigned GetTDMShift (void) const { return m_nTDMShift; }
+	void SetOutGainPct (unsigned nPct) { m_fOutGain = (float) (nPct > 100u ? 100u : nPct) * 0.01f; }
+	void SetOutCopy4x (boolean bCopy) { m_bOutCopy4x = bCopy; }
+	void ResetBlockPos (void) { m_nBlockPos = SY_BLOCK; }
+	unsigned GetCPUPercent (void) const { return m_nCPUPercent; }
+
+protected:
+	unsigned GetChunk (u32 *pBuffer, unsigned nChunkSize) override;
+
+private:
+	CPerfWorkers	 *m_pWorkers;
+	float		  m_OutL[4][SY_BLOCK];
+	float		  m_OutR[4][SY_BLOCK];
+	unsigned	  m_nBlockPos;
+	unsigned	  m_nSeq;
+	unsigned	  m_nTDMShift;
+	float		  m_fOutGain;
+	boolean		  m_bOutCopy4x;
+	float		  m_fPrevL;
+	float		  m_fPrevR;
+	volatile unsigned m_nPeakL;
+	volatile unsigned m_nPeakR;
+	volatile unsigned m_nCPUPercent;
+};
+
+class CKernel
+{
+public:
+	CKernel (void);
+	~CKernel (void);
+
+	boolean Initialize (void);
+	TShutdownMode Run (void);
+
+	void BroadcastMIDI (u8 ucStatus, u8 ucData1, u8 ucData2);
+	void BroadcastAllNotesOff (void);
+	void SendDINMIDIMsg (u8 ucStatus, u8 ucD1, u8 ucD2);
+	void WakeScreen (void);
+
+private:
+	void InitPanelGPIO (void);
+	void PollI2CEncoders (void);
+	void HandleEncoderDelta (int nIndex, int nDelta);
+	void ScanPanelMatrix (void);
+	void PollDINMIDI (void);
+	void PollUSBMIDI (void);
+	void HandleMIDIByte (u8 ucByte);
+	void HandleMIDIMessage (u8 ucStatus, u8 ucData1, u8 ucData2, const char *pSource);
+	void SendDINMIDINote (boolean bOn, u8 ucNote, u8 ucVelocity);
+	void ApplyPatchDefaults (void);
+	void LoadBankPatch (unsigned nBank, unsigned nIdx);
+	void LoadPartPatch (unsigned nPart, unsigned nBank, unsigned nIdx);
+	void SelectActivePart (unsigned nPart);
+	void OpenModal (TModalType Type, const char *pTitle, const char *pBody);
+	void ExecuteSavePatch (unsigned nDstBank, unsigned nDstSlot);
+	void ExecuteCopyBank (unsigned nSrcBank, unsigned nDstBank);
+	void ExecuteCopyRange (unsigned nSrcBank, unsigned nDstBank, unsigned nFrom, unsigned nTo);
+	void ExecuteRestoreFactory (unsigned nBank, unsigned nIdx);
+	void ExecuteClearPatch (unsigned nBank, unsigned nIdx);
+	void ExecuteClearBank (unsigned nBank);
+	void SetStatusToast (const char *pMsg);
+	boolean LoadBanksFromSD (void);
+	boolean SaveBanksToSD (const char *pSubMsg);
+	boolean LoadPrefsFromSD (void);
+	boolean SavePrefsToSD (void);
+	void ResyncDAC (void);
+	void ApplyBacklight (unsigned nPct);
+	void SilenceDACForReboot (void);
+	boolean LoadSyxBankFromUSB (unsigned nDstBank);
+	boolean InstallEssenceImageToSD (void);
+	void BroadcastParam (int nByte, int nVal);
+	void BroadcastClock (u8 ucByte);
+	void GetEditContext (EEditElemType &outType, int &outIdx) const;
+	void ShowToast (const char *pMsg, boolean bWarn = FALSE);
+	void ApplyPatchSnapshot (unsigned nPart, const u8 pPatch[256]);
+	void ExecuteCopyScope (EClipScope eScope);
+	void ExecutePaste (void);
+	void ExecuteRecallPatch (void);
+	void RecordParamHistory (int nByte, u8 ucOldVal, u8 ucNewVal);
+
+	void OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPosX, unsigned nPosY);
+	static void TouchEventStub (TTouchScreenEvent Event, unsigned nID, unsigned nPosX, unsigned nPosY);
+	static void MouseEventStub (TMouseEvent Event, unsigned nButtons, unsigned nPosX, unsigned nPosY, int nWheelMove);
+	static void USBMIDIPacketStub (unsigned nCable, u8 *pPacket, unsigned nLength);
+
+private:
+	CActLED			m_ActLED;
+	CKernelOptions		m_Options;
+	CDeviceNameService	m_DeviceNameService;
+	CScreenDevice		m_Screen;
+	C2DGraphics		m_Graphics;
+	CSerialDevice		m_Serial;
+	CExceptionHandler	m_ExceptionHandler;
+	CInterruptSystem	m_Interrupt;
+	CTimer			m_Timer;
+	CLogger			m_Logger;
+	CUSBHCIDevice		m_USBHCI;
+	CEMMCDevice		m_EMMC;
+	boolean			m_bSDReady;
+	CRPiTouchScreen		m_TouchScreen;
+	CTouchScreenDevice	*m_pTouchDevice;
+	CMouseDevice		*m_pMouseDevice;
+	CUSBMIDIDevice		*m_pUSBMIDI;
+
+	CPerfWorkers		m_Workers;
+	CInfeKtI2S		*m_pSound;
+	CArpSequencer		m_Seq;
+	CEssenceUI		m_UI;
+	TUIState		m_UIState;
+
+	CGPIOPin		m_RowPins[4];	// 20, 16, 12, 25
+	CGPIOPin		m_ColPins[4];	// 5, 6, 13, 26
+	CGPIOPin		m_Pin22;	// Active-LOW left mode LEDs
+	CGPIOPin		m_Pin24;	// Key backlight LEDs (GPIO 24)
+	CGPIOPin		m_Pin27;	// Active-HIGH MIDI LED
+	CI2CMaster		m_I2C;		// I2C1 (GPIO 2/3) encoder controller @ 0x08
+	boolean			m_bI2COK;
+
+	boolean			m_bMatrixState[4][4];
+	boolean			m_bUIChanged;
+
+	u8			m_ucRunningStatus;
+	u8			m_ucMIDIBuf[2];
+	unsigned		m_nMIDIBufIdx;
+	unsigned		m_nMIDILedTicks;
+
+	boolean			m_bTouchAvailable;
+	boolean			m_bScreenBlanked;
+	unsigned		m_nIdleMs;
+	unsigned		m_nScreenSaverMin;
+	unsigned		m_nTDMShift;
+	unsigned		m_nOutGainPct;
+	unsigned		m_nBacklightPct;
+	unsigned		m_nAngleComp;
+	unsigned		m_nKeyLedLevel;
+	boolean			m_bOutCopy4x;
+	boolean			m_bSoftThru;
+	TUILang			m_Lang;
+	volatile boolean	m_bRequestReboot;
+
+	u8			*m_pBanks;		// 26 * 128 * 256 bytes (A..Z)
+	u8			m_BankUsed[26][128];	// 1 = populated, 0 = empty
+	unsigned		m_nPendingDstBank;
+	unsigned		m_nPendingDstSlot;
+	unsigned		m_nPendingRangeFrom;
+	unsigned		m_nPendingRangeTo;
+
+	// Professional Editing Workflow (v7.5)
+	CEditHistory		m_History;
+	TEditClipboard		m_Clipboard;
+	CCopyDoubleTap		m_CopyTap;
+	unsigned		m_nToastTicks;
+	unsigned		m_nEditClockMs;
+	u8			m_NoteAuditionPart;
+	boolean			m_bNoteAuditionActive;
+	EEditElemType		m_PendingPasteType;
+	int			m_PendingPasteIdx;
+	u8			m_ShadowPatch[256];	// tracks pre-UI-mutation byte values for Undo history
+	u8			m_PartPatch[PERF_PARTS][256];	// true live 256-byte patch per Part
+	TPerfPartUI		m_ClipPartMeta;		// source Part metadata for full Part copy in MULTI
+	boolean			m_bClipHasPartMeta;
+
+	static CKernel		*s_pThis;
+};
+
+#endif

@@ -1,0 +1,296 @@
+//
+// ui.h - EssenceX v3.0 (Virus TI-inspired UI, 800x480 native)
+//        Persistent PART 1..4 selector + Contextual 6-Encoder Strip [1]..[6]
+//
+#ifndef _essence_ui_h
+#define _essence_ui_h
+
+#include <circle/2dgraphics.h>
+#include <circle/types.h>
+#include "seq.h"
+#include "i18n.h"
+
+enum TUIPage
+{
+	PagePerf = 0,	// MULTI (4-Part / 4-Core Console Mixer) - Default boot page!
+	PageHome,	// PATCH (Active part 2x2 live overview dashboard)
+	PagePatch,	// BRWS  (26-Bank A-Z Browser + Save / Copy / Restore)
+	PageOsc,	// OSC   (OSC 1-3 + FM + Sub/Noise)
+	PageFilt,	// FILT  (F1/F2 + Live Response Curve)
+	PageEnv,	// ENV   (AMP/FILT ADSR + Curves)
+	PageLfo,	// LFO   (LFO 1-3 + Waveforms)
+	PageMod,	// MOD   (6-Slot / 9-Assign Modulation Matrix)
+	PageFx,		// FX    (Delay/Rev/Chorus/Phaser/Dist)
+	PageArp,	// ARP   (Mode/Pattern/Groove/Unison)
+	PageSeq,	// SEQ   (16-step Hybrid Sequencer)
+	PageGlo,	// GLO   (System/MIDI/Screensaver/Reboot/I2C1)
+	PageCredits,	// CRED  (Credits & Special Thanks)
+	PageCount
+};
+
+enum TModalType
+{
+	ModalNone = 0,
+	ModalReboot,
+	ModalOverwritePatch,
+	ModalCopyBank,
+	ModalCopyRange,
+	ModalRestoreFactory,
+	ModalImportUSBSyx,
+	ModalClearPatch,
+	ModalClearBank,
+	ModalPasteConfirm,
+	ModalRecallConfirm,
+	ModalCopyScope,
+	ModalInstallSD
+};
+
+struct TKnobDef
+{
+	const char *pLabel;
+	u8	    ucByte;
+	u8	    ucMin;
+	u8	    ucMax;
+	boolean	    bBipolar;
+};
+
+struct TPerfPartUI
+{
+	boolean		bEnabled;
+	boolean		bSolo;
+	unsigned	nBank;
+	unsigned	nPatchIdx;
+	u8		ucVol;
+	u8		ucPan;		// 0..127 (64 = C)
+	u8		ucOutput;	// 0 = 1-2, 1 = 3-4, 2 = 5-6, 3 = 7-8
+	u8		ucMIDICh;	// 0 = OMNI, 1..16
+	u8		ucKeyLo;	// 0..127
+	u8		ucKeyHi;	// 0..127
+	s8		cTranspose;	// -24..+24
+	unsigned	nCPU;
+	int		nVoices;
+	unsigned	nPeakL;		// 0..100 live per-core peak L
+	unsigned	nPeakR;		// 0..100 live per-core peak R
+};
+
+struct TUIState
+{
+	TUIPage		Page;
+	u8		Patch[256];
+	int		nSelectedKnob;	// 0..5 active cell in [1]..[6] strip
+	int		nDragKnob;	// -1 or 0..5 when dragging on strip
+	int		nDragPart;	// -1 or 0..3 when dragging MULTI fader
+	int		nDragBarByte;	// -1 or patch byte when dragging ANY horizontal bar gauge
+	int		nDragBarX;	// left edge X of active bar gauge
+	int		nDragBarW;	// track width of active bar gauge
+	int		nDragBarMin;	// min value of active bar gauge
+	int		nDragBarMax;	// max value of active bar gauge
+	u8		FxSaved[4];	// last non-zero bypass value for DRIVE/PHASER/CHORUS/DRS
+	int		nDragStartY;
+	int		nDragStartVal;
+	int		nModSlot;	// 0..8 selected matrix assignment
+	int		nSelOsc;	// 0=OSC1, 1=OSC2, 2=MIX/SUB/FM
+	int		nSelFilt;	// 0=FILTER 1, 1=FILTER 2/SAT
+	int		nSelEnv;	// 0=AMP ENV, 1=FILT ENV
+	int		nSelLfo;	// 0=LFO 1, 1=LFO 2, 2=LFO 3
+	int		nSelFx;		// 0=D/R/S, 1=CHORUS, 2=PHASER/DRIVE
+	char		ToastMsg[48];	// Global transient editing feedback banner
+	boolean		bToastWarn;	// TRUE = amber/red warning toast
+	boolean		bMouseActive;	// USB mouse connected & moved
+	int		nMouseX;
+	int		nMouseY;
+
+	// Live telemetry
+	int		nVoicesActive;
+	unsigned	nCPUPercent;
+	unsigned	nPeakL;
+	unsigned	nPeakR;
+	boolean		bUSBMIDIOK;
+	boolean		bSoftThru;
+	boolean		bUSBDriveOK;
+	boolean		bMIDIActivity;
+	unsigned	nMIDICount;
+	char		LastMIDI[64];
+	unsigned	nBPM;
+	int		nTranspose;
+	unsigned	nUnisonMode;
+
+	// Patch bank selector (active part, 26 banks A..Z!)
+	unsigned	nBank;		// 0..25 (A..Z)
+	unsigned	nPatchIdx;	// 0..127
+	unsigned	nBrowserTop;	// first visible patch in browser list
+	const char	*(*pGetPatchName)(unsigned nBank, unsigned nIdx, char *pBuf);
+	boolean		(*pIsSlotUsed)(unsigned nBank, unsigned nIdx);
+
+	// Browser Copy / Save / Restore tool state
+	unsigned	nBrwsMode;	// 0 = BROWSE, 1 = SAVE/COPY
+	unsigned	nSrcBank;	// 0..25 (A..Z) source bank for Copy (independent!)
+	unsigned	nDstBank;	// 0..25 (A..Z) target bank for Save/Copy
+	unsigned	nDstSlot;	// 0..127 target slot for Save
+	unsigned	nRangeStart;	// 0..127 (n) for copy range
+	unsigned	nRangeEnd;	// 0..127 (m) for copy range
+	char		StatusMsg[48];	// Short toast feedback on BRWS
+
+	// Modal confirmation dialog
+	TModalType	Modal;
+	char		ModalTitle[40];
+	char		ModalBody[64];
+	char		ModalBtn1[24];
+	char		ModalBtn2[24];
+
+	// Live I2C1 (0x08) encoder diagnostic
+	boolean		bI2COK;
+	int		nI2CLastRet;
+	s8		I2CLastBuf[7];
+	s8		I2CMaxBuf[7];
+	unsigned	nI2CEvents;
+	int		nLastKeyCol;	// Last pressed 4x4 matrix col (-1 = none)
+	int		nLastKeyRow;	// Last pressed 4x4 matrix row (-1 = none)
+	char		DeviceList[96];
+
+	// 4-Part Multi-Core Performance state
+	unsigned	nActivePart;	// 0..3 currently edited part
+	unsigned	nPerfView;	// 0 = MAIN, 1 = SPLIT/MIDI/PAN
+	boolean		bPerfEnc6IsTR;	// Temporary assign of encoder [6] to active part TR
+	unsigned	nScreenSaverMin; // 0 = OFF, 1, 3, 5, 10 minutes
+	unsigned	nTDMShift;	// 0..7 live 32-bit word shift for 192 kHz 4-out TDM alignment
+	boolean		bOutCopy4x;	// A/B test: FALSE = 4-out TDM, TRUE = mirror OUT 1-2 to all 4 slots
+	unsigned	nOutGainPct;	// 0..100% digital master output level (default 60%)
+	unsigned	nBacklightPct;	// 10..100% DSI screen backlight (default 100%)
+	unsigned	nAngleComp;	// 0..6 viewing angle compensation (matches Kodamo)
+	unsigned	nKeyLedLevel;	// Key backlight level (GPIO 24)
+	boolean		bDragOutGain;	// TRUE while dragging OUT GAIN slider on GLO
+	boolean		bDragBacklight;	// TRUE while dragging BACKLIGHT slider on GLO
+	TUILang		Lang;		// UI language (EN/FR/ITA/DE/ES)
+	TPerfPartUI	Parts[4];
+
+	// Sequencer snapshot
+	CArpSequencer	*pSeq;
+};
+
+// Action codes returned by HandleTouchDown / HandleTouchMove / HandleEncoder
+enum TUIAction
+{
+	UIActNone = 0,
+	UIActRedraw = 1,
+	UIActParam = 2,
+	UIActReboot = 3,
+	UIActUnison = 4,
+	UIActSeqPlay = 5,
+	UIActSeqRec = 6,
+	UIActSeqClear = 7,
+	UIActBPM = 8,
+	UIActPatchPrev = 9,
+	UIActPatchNext = 10,
+	UIActBankToggle = 11,
+	UIActPatchSelect = 12,
+	UIActPatchInit = 13,
+	UIActPerfToggle = 14,
+	UIActPerfSelect = 15,
+	UIActPerfPatchPrev = 16,
+	UIActPerfPatchNext = 17,
+	UIActPerfBankToggle = 18,
+	UIActPerfVolDec = 19,
+	UIActPerfVolInc = 20,
+	UIActPerfSolo = 21,
+	UIActPerfChNext = 22,
+	UIActPerfLoDec = 23,
+	UIActPerfLoInc = 24,
+	UIActPerfHiDec = 25,
+	UIActPerfHiInc = 26,
+	UIActPerfTrDec = 27,
+	UIActPerfTrInc = 28,
+	UIActPerfPanDec = 29,
+	UIActPerfPanInc = 30,
+	UIActScreenSaver = 31,
+	UIActAskReboot = 32,
+	UIActSavePatch = 33,
+	UIActCopyBank = 34,
+	UIActCopyRange = 35,
+	UIActRestoreFactory = 36,
+	UIActModalConfirm = 37,
+	UIActModalCancel = 38,
+	UIActBankPrev = 39,
+	UIActBankNext = 40,
+	UIActPerfVolSet = 41,
+	UIActPerfOutNext = 42,
+	UIActLoadUSBSyx = 43,
+	UIActClearPatch = 44,
+	UIActClearBank = 45,
+	UIActLangNext = 46,
+	UIActTDMShiftNext = 47,
+	UIActOutGainSet = 48,
+	UIActOutCopy4xToggle = 49,
+	UIActBacklightSet = 50,
+	UIActAngleCompNext = 51,
+	UIActDACSync = 52,
+	UIActPerfStateNext = 53,
+	UIActPerfPanSet = 54,
+	UIActPerfTrSet = 55,
+	UIActKeyBacklightToggle = 56,
+	UIActCopySingle = 57,
+	UIActCopyAll = 58,
+	UIActSoftThruToggle = 59,
+	UIActInstallSD = 60
+};
+
+class CEssenceUI
+{
+public:
+	CEssenceUI (C2DGraphics *pGraphics);
+
+	void Draw (const TUIState &State);
+	void DrawSavingBanner (const char *pSub, TUILang Lang = LangEN);
+
+	int HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int &outByte, int &outVal);
+	int HandleTouchMove (TUIState &State, unsigned nX, unsigned nY, int &outByte, int &outVal);
+	void HandleTouchUp (TUIState &State);
+
+	// Maps physical I2C1 encoder index 0..5 -> contextual strip [1]..[6]
+	int HandleStripEncoder (TUIState &State, unsigned nEncIdx, int nDelta, int &outByte, int &outVal);
+	boolean NudgeSelectedKnob (TUIState &State, int nDelta, int &outByte, int &outVal);
+
+	static unsigned GetPageKnobCount (TUIPage Page);
+	static const TKnobDef *GetPageKnobs (TUIPage Page);
+
+private:
+	void DrawModal (const TUIState &State);
+	void DrawToast (const TUIState &State);
+	void DrawMouseCursor (const TUIState &State);
+	void DrawSelCard (int x, int y, int w, int h, boolean bSel, T2DColor Accent);
+	void DrawHeader (const TUIState &State);
+	void DrawEncoderStrip (const TUIState &State);
+	void DrawTabBar (const TUIState &State);
+
+	void DrawBadge (int x, int y, unsigned nNum, boolean bActive);
+	void DrawBarGauge (int x, int y, int w, int h, int val, int minV, int maxV,
+			   boolean bBipolar, T2DColor Col);
+	void DrawOscWave (int x, int y, int w, int h, u8 ucShape, u8 ucPW, T2DColor Col);
+	void DrawFilterCurve (int x, int y, int w, int h, u8 ucCut, u8 ucRes, u8 ucMode, T2DColor Col);
+	void DrawADSRCurve (int x, int y, int w, int h, u8 a, u8 d, u8 s, u8 r, T2DColor Col);
+	void DrawLFOWave (int x, int y, int w, int h, u8 ucShape, T2DColor Col);
+	void DrawPillButton (int x, int y, int w, int h, const char *pLabel, boolean bActive, T2DColor Col);
+
+	void DrawHomePage (const TUIState &State);
+	void DrawPerfPage (const TUIState &State);
+	void DrawPatchPage (const TUIState &State);
+	void DrawOscPage (const TUIState &State);
+	void DrawFiltPage (const TUIState &State);
+	void DrawEnvPage (const TUIState &State);
+	void DrawLfoPage (const TUIState &State);
+	void DrawModPage (const TUIState &State);
+	void DrawFxPage (const TUIState &State);
+	void DrawArpPage (const TUIState &State);
+	void DrawSeqPage (const TUIState &State);
+	void DrawGloPage (const TUIState &State);
+	void DrawCreditsPage (const TUIState &State);
+
+	void GetStripItem (const TUIState &State, unsigned idx,
+			   const char *&pLabel, char *pValBuf,
+			   int &val, int &minV, int &maxV, boolean &bBipolar) const;
+
+private:
+	C2DGraphics *m_pG;
+};
+
+#endif

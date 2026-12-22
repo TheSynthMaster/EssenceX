@@ -15,8 +15,8 @@ OBJS	= main.o kernel.o ui.o i18n.o edit_ctx.o seq.o \
 	  $(INFEKT_ENG)/sy_hyb_lfow.o \
 	  $(INFEKT_ENG)/sy_cln_rv.o
 
-CFLAGS += -I$(INFEKT_ENG) -I../external/InfeKt-FM1/firmware/cleaner/fm1 -DSY_MAX_VOICES=40 -ffp-contract=off
-CPPFLAGS += -I$(INFEKT_ENG) -I../external/InfeKt-FM1/firmware/cleaner/fm1 -DSY_MAX_VOICES=40 -ffp-contract=off
+CFLAGS += -I$(INFEKT_ENG) -I../external/InfeKt-FM1/firmware/cleaner/fm1 -DSY_MAX_VOICES=40 -DPOLY_LOAD=0 -ffp-contract=off
+CPPFLAGS += -I$(INFEKT_ENG) -I../external/InfeKt-FM1/firmware/cleaner/fm1 -DSY_MAX_VOICES=40 -DPOLY_LOAD=0 -ffp-contract=off
 LDFLAGS += --wrap=_ZN17CUSBDeviceFactory9GetDeviceEP12CUSBFunctionP7CString
 
 LIBS	= $(CIRCLEHOME)/lib/sound/libsound.a \

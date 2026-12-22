@@ -31,7 +31,7 @@
 #include "edit_ctx.h"
 
 #define PERF_PARTS	4
-#define EVT_QUEUE_SIZE	64
+#define EVT_QUEUE_SIZE	256
 
 enum TPartEvtType
 {

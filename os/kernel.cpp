@@ -672,8 +672,10 @@ void CKernel::BroadcastMIDI (u8 ucStatus, u8 ucData1, u8 ucData2)
 		}
 		else
 		{
-			if (!m_Workers.m_bPartEnabled[p]) continue;
-			if (pCh != 0 && pCh != ucCh) continue;
+			boolean bSafeCC = (ucType == 0xB0 && (ucData1 == 64 || ucData1 == 120 || ucData1 == 123));
+			if (!bSafeCC && !m_Workers.m_bPartEnabled[p]) continue;
+			if (!bSafeCC && pCh != 0 && pCh != ucCh) continue;
+			if (bSafeCC && !m_Workers.m_bPartEnabled[p] && pCh != 0 && pCh != ucCh) continue;
 			m_Workers.PushEvent (p, PartEvtMIDI, ucStatus, ucData1, ucData2);
 		}
 	}

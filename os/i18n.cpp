@@ -58,7 +58,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Connected (umidi1)", "Not attached", "(waiting)", "(none)",
 		"LANG", "SAVER", "REBOOT", "Last", "Wheel",
 		// cred.*
-		"ESSENCEX v8.7  -  CREDITS",
+		"ESSENCEX v9.0  -  CREDITS",
 		"Open-source bare-metal firmware for Kodamo EssenceFM MK1  |  GPL v3",
 		"LEAD DEVELOPER & PORT", "EssenceFM HAL, 4-Core Performance & UI", "26 Banks, SD Save, .SYX & Dual-Boot",
 		"INFEKT-FM1 SYNTH ENGINE", "Virtual Analog / Virus-compat DSP", "Circle bare-metal lib by R. Stange",
@@ -79,7 +79,14 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Saved in RAM (SD not ready)", "SD Error: partition failed", "SD Error: device not found", "SD Error: mount failed",
 		"SD Error: cannot create file", "SD Error: write failed!", "Loaded banks from SD:/ESSOSBNK.BIN",
 		"No USB drive found (umsd1)", "USB mount failed", "No .SYX file on USB:/",
-		"Cannot open .SYX file", "Out of memory", "No Virus patches in .SYX"
+		"Cannot open .SYX file", "Out of memory", "No Virus patches in .SYX",
+		// v8.3..v8.7
+		"CLOSE", "APPLY", "RENAME", "LOAD", "CLEAR", "COPY", "ALL",
+		"PERFORMANCE BANK (32)", "(empty slot)", "COPY", "Saves automatically to SD:/ESSOSPRF.BIN (keeps Kodamo safe)",
+		"SELECT PATCH",
+		"SWIPE TO SELECT", "FULL 88", "LOW HALF", "UP HALF",
+		"RENAME PERFORMANCE", "RENAME PATCH (10 CHARS)", "SPACE", "BACK", "CLR",
+		"MIDI NO-SAVER: ON", "MIDI NO-SAVER: OFF"
 	},
 	// =========================================================================
 	// FR - Francais
@@ -131,7 +138,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Connecte (umidi1)", "Non connecte", "(attente)", "(aucun)",
 		"LANG", "VEILLE", "REDEM.", "Dern", "Molet",
 		// cred.*
-		"ESSENCEX v8.7  -  CREDITS",
+		"ESSENCEX v9.0  -  CREDITS",
 		"Firmware bare-metal open-source pour Kodamo EssenceFM MK1  |  GPL v3",
 		"DEVELOPPEUR PRINCIPAL & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Bancs, SD, .SYX & Dual-Boot",
 		"MOTEUR SYNTH INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle par R. Stange",
@@ -152,7 +159,14 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Sauve en RAM (SD non prete)", "Err SD: partition echouee", "Err SD: periph. introuvable", "Err SD: montage echoue",
 		"Err SD: creation impossible", "Err SD: ecriture echouee!", "Bancs charges depuis SD:/ESSOSBNK.BIN",
 		"Aucune cle USB (umsd1)", "Montage USB echoue", "Aucun .SYX sur USB:/",
-		"Ouverture .SYX impossible", "Memoire insuffisante", "Aucun patch Virus dans .SYX"
+		"Ouverture .SYX impossible", "Memoire insuffisante", "Aucun patch Virus dans .SYX",
+		// v8.3..v8.7
+		"FERMER", "APPLIQUER", "RENOMMER", "CHARGER", "EFFACER", "COPIER", "TOUT",
+		"BANQUE PERF (32)", "(slot vide)", "COPIER", "Sauvegarde auto sur SD:/ESSOSPRF.BIN (Kodamo intact)",
+		"CHOISIR PATCH",
+		"GLISSER POUR CHOISIR", "88 TOUCHES", "MOITIE BAS", "MOITIE HAUT",
+		"RENOMMER PERFORMANCE", "RENOMMER PATCH (10 CAR.)", "ESPACE", "EFF", "VID",
+		"VEILLE MIDI: NON", "VEILLE MIDI: OUI"
 	},
 	// =========================================================================
 	// ITA - Italiano
@@ -204,7 +218,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Connesso (umidi1)", "Non collegato", "(attesa)", "(nessuno)",
 		"LING", "SAVER", "RIAVVIA", "Ult.", "Ruota",
 		// cred.*
-		"ESSENCEX v8.7  -  CREDITI",
+		"ESSENCEX v9.0  -  CREDITI",
 		"Firmware bare-metal open-source per Kodamo EssenceFM MK1  |  GPL v3",
 		"SVILUPPATORE PRINCIPALE & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Banchi, SD, .SYX & Dual-Boot",
 		"MOTORE SINT INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle di R. Stange",
@@ -225,7 +239,14 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Salvato in RAM (SD non pronta)", "Err SD: partizione fallita", "Err SD: dispos. non trovato", "Err SD: mount fallito",
 		"Err SD: creazione file fallita", "Err SD: scrittura fallita!", "Banchi caricati da SD:/ESSOSBNK.BIN",
 		"Nessuna chiav. USB (umsd1)", "Mount USB fallito", "Nessun .SYX su USB:/",
-		"Impossibile aprire .SYX", "Memoria esaurita", "Nessuna patch Virus nel .SYX"
+		"Impossibile aprire .SYX", "Memoria esaurita", "Nessuna patch Virus nel .SYX",
+		// v8.3..v8.7
+		"CHIUDI", "APPLICA", "RINOMINA", "CARICA", "SVUOTA", "COPIA", "TUTTE",
+		"BANCO PERFORMANCE (32)", "(slot vuoto)", "COPIA", "Salva in auto su SD:/ESSOSPRF.BIN (Kodamo sicuro)",
+		"SCEGLI PATCH",
+		"SCORRI PER SCEGLIERE", "88 TASTI", "META BASSA", "META ALTA",
+		"RINOMINA PERFORMANCE", "RINOMINA PATCH (10 CAR.)", "SPAZIO", "CANC", "AZZ",
+		"MIDI NO-SAVER: ON", "MIDI NO-SAVER: OFF"
 	},
 	// =========================================================================
 	// DE - Deutsch
@@ -277,7 +298,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Verbunden (umidi1)", "Nicht verb.", "(warten)", "(keine)",
 		"SPR", "SCHON.", "NEUST.", "Ltz.", "Rad",
 		// cred.*
-		"ESSENCEX v8.7  -  CREDITS",
+		"ESSENCEX v9.0  -  CREDITS",
 		"Open-source Bare-Metal-Firmware fuer Kodamo EssenceFM MK1  |  GPL v3",
 		"HAUPTENTWICKLER & PORT", "EssenceFM HAL, 4-Core & UI", "26 Baenke, SD, .SYX & Dual-Boot",
 		"INFEKT-FM1 SYNTH ENGINE", "Virtual Analog / Virus-komp. DSP", "Circle Bare-Metal-Lib v. R. Stange",
@@ -298,7 +319,14 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Im RAM gesp. (SD nicht ber.)", "SD-Fehler: Partition", "SD-Fehler: Geraet fehlt", "SD-Fehler: Mount",
 		"SD-Fehler: Datei erstellen", "SD-Fehler: Schreiben!", "Baenke geladen: SD:/ESSOSBNK.BIN",
 		"Kein USB-Stick (umsd1)", "USB-Mount fehlgeschlagen", "Keine .SYX auf USB:/",
-		".SYX nicht oeffenbar", "Zu wenig Speicher", "Keine Virus-Patches in .SYX"
+		".SYX nicht oeffenbar", "Zu wenig Speicher", "Keine Virus-Patches in .SYX",
+		// v8.3..v8.7
+		"SCHLIESS", "UEBERNEHM", "UMBENENN", "LADEN", "LOESCHEN", "KOPIEREN", "ALLE",
+		"PERFORMANCE BANK (32)", "(leerer Slot)", "KOPIEREN", "Auto-Speicher auf SD:/ESSOSPRF.BIN (Kodamo sicher)",
+		"PATCH WAEHLEN",
+		"WISCHEN ZUR AUSWAHL", "88 TASTEN", "UNTERE", "OBERE",
+		"PERF UMBENENNEN", "PATCH UMBENENNEN (10)", "LEER", "RUECK", "CLR",
+		"MIDI WACH: AN", "MIDI WACH: AUS"
 	},
 	// =========================================================================
 	// ES - Espanol
@@ -350,7 +378,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Conectado (umidi1)", "No conectado", "(espera)", "(ninguno)",
 		"IDIO", "AHORRO", "REINIC.", "Ult.", "Rueda",
 		// cred.*
-		"ESSENCEX v8.7  -  CREDITOS",
+		"ESSENCEX v9.0  -  CREDITOS",
 		"Firmware bare-metal open-source para Kodamo EssenceFM MK1  |  GPL v3",
 		"DESARROLLADOR PRINCIPAL & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Bancos, SD, .SYX & Dual-Boot",
 		"MOTOR SINT INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle de R. Stange",
@@ -371,7 +399,14 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Guardado en RAM (SD no lista)", "Err SD: fallo particion", "Err SD: dispos. no hallado", "Err SD: fallo montaje",
 		"Err SD: no se pudo crear", "Err SD: fallo escritura!", "Bancos cargados de SD:/ESSOSBNK.BIN",
 		"Sin unidad USB (umsd1)", "Fallo montaje USB", "Sin .SYX en USB:/",
-		"No se puede abrir .SYX", "Sin memoria", "Sin patches Virus en .SYX"
+		"No se puede abrir .SYX", "Sin memoria", "Sin patches Virus en .SYX",
+		// v8.3..v8.7
+		"CERRAR", "APLICAR", "RENOMBRAR", "CARGAR", "BORRAR", "COPIAR", "TODAS",
+		"BANCO PERF (32)", "(vacio)", "COPIAR", "Guarda auto en SD:/ESSOSPRF.BIN (Kodamo seguro)",
+		"ELEGIR PATCH",
+		"DESLIZA PARA ELEGIR", "88 TECLAS", "MITAD BAJA", "MITAD ALTA",
+		"RENOMBRAR PERF", "RENOMBRAR PATCH (10)", "ESPACIO", "ATR", "CLR",
+		"MIDI NO-SAVER: ON", "MIDI NO-SAVER: OFF"
 	}
 };
 

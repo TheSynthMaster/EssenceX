@@ -2741,6 +2741,7 @@ boolean CKernel::Initialize (void)
 		m_UIState.nBacklightPct = m_nBacklightPct;
 		m_UIState.nAngleComp = m_nAngleComp;
 		m_UIState.nKeyLedLevel = m_nKeyLedLevel;
+		m_UIState.Modal = ModalBootSync;
 		ApplyBacklight (m_nBacklightPct);
 
 		InitPanelGPIO ();
@@ -2899,7 +2900,7 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 		unsigned p = (unsigned) outByte & 3u;
 		unsigned bk = (unsigned) ((outVal >> 8) & 0xFFu) % 26u;
 		unsigned idx = (unsigned) (outVal & 0x7Fu);
-		m_UIState.Modal = ModalNone;
+		// Keep ModalPatchPicker open so user can audition patches on single tap!
 		SelectActivePart (p);
 		LoadPartPatch (p, bk, idx);
 		m_bUIChanged = TRUE;

@@ -931,7 +931,7 @@ void CEssenceUI::DrawPatchPage (const TUIState &State)
 			     State.nBank < 2 ? T (K_FACT) : "",
 			     State.nBank < 2 ? "]" : "");
 		m_pG->DrawText (296, 100, COL_CYAN, (const char *) code);
-		DrawPillButton (676, 94, 94, 26, "RENAME", FALSE, COL_AMBER);
+		DrawPillButton (676, 94, 94, 26, T (K_RENAME), FALSE, COL_AMBER);
 
 		DrawOscWave (296, 126, 228, 84, State.Patch[17], State.Patch[18], COL_CYAN);
 		DrawFilterCurve (540, 126, 230, 84, State.Patch[40], State.Patch[42], State.Patch[51], COL_GREEN);
@@ -988,7 +988,7 @@ void CEssenceUI::DrawPatchPage (const TUIState &State)
 		DrawPillButton (608, 282, 166, 34, T (K_BRWS_COPY_RANGE), TRUE, COL_AMBER);
 
 		// Toast status message + RENAME + USB .SYX bank importer
-		DrawPillButton (294, 326, 96, 30, "RENAME", FALSE, COL_AMBER);
+		DrawPillButton (294, 326, 96, 30, T (K_RENAME), FALSE, COL_AMBER);
 		if (State.StatusMsg[0])
 		{
 			m_pG->DrawText (398, 334, COL_GREEN, State.StatusMsg);
@@ -1236,15 +1236,16 @@ void CEssenceUI::DrawFxPage (const TUIState &State)
 	u8 drive  = State.Patch[36];
 
 	// =========================================================================
-	// Top Signal-Chain Strip (live active stage indicators)
+	// Top Signal-Chain Strip (matches REAL InfeKt-FM1 DSP order in sy_fx.c!)
+	//   DRIVE -> CHORUS -> DLY/REV -> PHASER -> OUT
 	// =========================================================================
 	m_pG->DrawRect (10, 48, 780, 28, COL_HDR_BG);
 	m_pG->DrawRectOutline (10, 48, 780, 28, COL_BORDER);
 	struct { const char *pName; boolean bOn; T2DColor Col; } stages[5] = {
 		{ "DRIVE",  drive > 0,  COL_RED   },
-		{ "PHASER", phMix > 0,  COL_AMBER },
 		{ "CHORUS", chMix > 0,  COL_GREEN },
 		{ s_DrMode[drMode], drMode != 0 && drSend > 0, COL_CYAN },
+		{ "PHASER", phMix > 0,  COL_AMBER },
 		{ "OUT",    TRUE,       COL_TXT   }
 	};
 	for (unsigned i = 0; i < 5; i++)
@@ -1264,83 +1265,42 @@ void CEssenceUI::DrawFxPage (const TUIState &State)
 	CString s;
 
 	// =========================================================================
-	// Column 1: DELAY / REVERB / SHIMMER
+	// Column 1 (x=10, w=134): DRIVE (Stage 1)
 	// =========================================================================
-	DrawSelCard (10, 82, 252, 282, State.nSelFx == 0, COL_CYAN);
-	m_pG->DrawText (22, 92, COL_CYAN, T (K_FX_DRS_TITLE));
+	DrawSelCard (10, 82, 134, 282, State.nSelFx == 2, COL_RED);
+	m_pG->DrawText (20, 92, COL_RED, T (K_FX_DRIVE));
 
-	// 5 Interactive Mode Pills (OFF, REV, DLY, D+R, SHM)
-	for (unsigned m = 0; m < 5; m++)
+	int sx0 = 20, sy0 = 114, sw = 114, sh = 148;
+	m_pG->DrawRect (sx0, sy0, sw, sh, COL_BG);
+	m_pG->DrawRectOutline (sx0, sy0, sw, sh, COL_BORDER);
+	m_pG->DrawLine (sx0 + 2, sy0 + sh / 2, sx0 + sw - 2, sy0 + sh / 2, COLOR2D (26, 36, 48));
+	m_pG->DrawLine (sx0 + sw / 2, sy0 + 2, sx0 + sw / 2, sy0 + sh - 2, COLOR2D (26, 36, 48));
+	float k = 1.0f + ((float) drive / 127.0f) * 6.0f;
+	int prevDY = sy0 + sh / 2;
+	for (int x = 0; x < sw - 4; x += 3)
 	{
-		DrawPillButton (20 + m * 47, 112, 43, 24, s_DrMode[m], drMode == m, m == 0 ? COL_RED : COL_CYAN);
+		float in = ((float) x / (float) (sw - 4)) * 2.0f - 1.0f;
+		float v = in * k;
+		float out = v / (1.0f + (v < 0.0f ? -v : v));
+		int yy = sy0 + sh / 2 - (int) (out * (float) (sh / 2 - 8));
+		if (x > 0) m_pG->DrawLine (sx0 + x - 3, prevDY, sx0 + x, yy, drive > 20 ? COL_RED : COL_AMBER);
+		prevDY = yy;
 	}
 
-	// Echo / Reverb Tail Visualizer
-	int dx = 22, dy = 144, dw = 228, dh = 62;
-	m_pG->DrawRect (dx, dy, dw, dh, COL_BG);
-	m_pG->DrawRectOutline (dx, dy, dw, dh, COL_BORDER);
-	if (drMode == 0)
-	{
-		m_pG->DrawLine (dx + 12, dy + dh / 2, dx + dw - 12, dy + dh / 2, COL_BORDER);
-		m_pG->DrawText (dx + dw / 2, dy + dh / 2 - 7, COL_TXT_DIM, "BYPASS", C2DGraphics::AlignCenter);
-	}
-	else if (drMode == 2 || drMode == 3) // DLY or D+R: echo taps
-	{
-		int gap = 16 + ((int) drTime * 28) / 127;
-		float decay = 0.25f + ((float) drFdbk / 127.0f) * 0.65f;
-		float amp = 1.0f;
-		for (int x = dx + 12; x < dx + dw - 8; x += gap)
-		{
-			int bh = (int) (amp * (float) (dh - 14));
-			if (bh < 3) bh = 3;
-			m_pG->DrawRect (x, dy + dh - 6 - bh, 8, bh, (x == dx + 12) ? COL_AMBER : COL_CYAN);
-			if (drMode == 3 && bh > 8)
-			{
-				m_pG->DrawRect (x + 10, dy + dh - 6 - bh / 2, 4, bh / 2, COL_CYAN_DIM);
-			}
-			amp *= decay;
-		}
-	}
-	else // REV or SHM: exponential tail
-	{
-		int tailW = 40 + ((int) drFdbk * (dw - 56)) / 127;
-		for (int px = 0; px < tailW; px += 4)
-		{
-			float env = (1.0f - (float) px / (float) tailW);
-			env = env * env;
-			int bh = 3 + (int) (env * (float) (dh - 14) * (0.35f + 0.65f * ((float) drSend / 127.0f)));
-			T2DColor tc = (drMode == 4 && ((px & 8) != 0)) ? COLOR2D (180, 120, 255) : COL_CYAN;
-			m_pG->DrawRect (dx + 8 + px, dy + dh - 6 - bh, 3, bh, tc);
-		}
-	}
-
-	// [1] SEND, [2] TIME, [3] FDBK
-	DrawBadge (22, 216, 0, TRUE);
-	s.Format ("%s: %u", T (K_FX_SEND), (unsigned) drSend);
-	m_pG->DrawText (46, 217, COL_TXT, (const char *) s);
-	DrawBarGauge (22, 236, 228, 11, (int) drSend, 0, 127, FALSE, COL_CYAN);
-
-	DrawBadge (22, 258, 1, TRUE);
-	s.Format ("%s: %u", T (K_FX_TIME), (unsigned) drTime);
-	m_pG->DrawText (46, 259, COL_TXT, (const char *) s);
-	DrawBarGauge (22, 278, 228, 11, (int) drTime, 0, 127, FALSE, COL_CYAN);
-
-	DrawBadge (22, 300, 2, TRUE);
-	s.Format ("%s: %u", T (K_FX_FDBK), (unsigned) drFdbk);
-	m_pG->DrawText (46, 301, COL_TXT, (const char *) s);
-	DrawBarGauge (22, 320, 228, 11, (int) drFdbk, 0, 127, FALSE, COL_GREEN);
+	s.Format ("%s: %u", T (K_FX_DRIVE), (unsigned) drive);
+	m_pG->DrawText (20, 294, COL_RED, (const char *) s);
+	DrawBarGauge (20, 318, 114, 14, (int) drive, 0, 127, FALSE, COL_RED);
 
 	// =========================================================================
-	// Column 2: CHORUS (Dual-Phase Stereo Modulation Display)
+	// Column 2 (x=152, w=206): CHORUS (Stage 2)
 	// =========================================================================
-	DrawSelCard (274, 82, 252, 282, State.nSelFx == 1, COL_GREEN);
-	m_pG->DrawText (286, 92, COL_GREEN, T (K_FX_CHORUS));
+	DrawSelCard (152, 82, 206, 282, State.nSelFx == 1, COL_GREEN);
+	m_pG->DrawText (162, 92, COL_GREEN, T (K_FX_CHORUS));
 
-	int cx = 286, cy = 114, cw = 228, ch = 92;
+	int cx = 162, cy = 114, cw = 186, ch = 92;
 	m_pG->DrawRect (cx, cy, cw, ch, COL_BG);
 	m_pG->DrawRectOutline (cx, cy, cw, ch, COL_BORDER);
 	m_pG->DrawLine (cx + 2, cy + ch / 2, cx + cw - 2, cy + ch / 2, COLOR2D (26, 36, 48));
-	// Draw dual triangle/sine-like L/R chorus waves
 	int cycles = 1 + ((int) chRate * 4) / 127;
 	int ampC = 6 + ((int) chDep * (ch / 2 - 10)) / 127;
 	int prevLY = cy + ch / 2, prevRY = cy + ch / 2;
@@ -1362,81 +1322,120 @@ void CEssenceUI::DrawFxPage (const TUIState &State)
 		prevRY = yR;
 	}
 
-	// [4] MIX, RATE, [6] DEPTH, FDBK
-	DrawBadge (286, 216, 3, TRUE);
+	DrawBadge (162, 216, 3, TRUE);
 	s.Format ("%s: %u", T (K_FX_MIX), (unsigned) chMix);
-	m_pG->DrawText (310, 217, COL_TXT, (const char *) s);
-	DrawBarGauge (286, 236, 228, 11, (int) chMix, 0, 127, FALSE, COL_GREEN);
+	m_pG->DrawText (186, 217, COL_TXT, (const char *) s);
+	DrawBarGauge (162, 236, 186, 11, (int) chMix, 0, 127, FALSE, COL_GREEN);
 
 	s.Format ("%s: %u", T (K_FX_RATE), (unsigned) chRate);
-	m_pG->DrawText (286, 258, COL_TXT_DIM, (const char *) s);
-	DrawBarGauge (286, 274, 228, 9, (int) chRate, 0, 127, FALSE, COL_CYAN);
+	m_pG->DrawText (162, 258, COL_TXT_DIM, (const char *) s);
+	DrawBarGauge (162, 274, 186, 9, (int) chRate, 0, 127, FALSE, COL_CYAN);
 
-	DrawBadge (286, 290, 5, TRUE);
+	DrawBadge (162, 290, 5, TRUE);
 	s.Format ("%s: %u", T (K_FX_DEPTH), (unsigned) chDep);
-	m_pG->DrawText (310, 291, COL_TXT, (const char *) s);
-	DrawBarGauge (286, 310, 228, 11, (int) chDep, 0, 127, FALSE, COL_GREEN);
+	m_pG->DrawText (186, 291, COL_TXT, (const char *) s);
+	DrawBarGauge (162, 310, 186, 11, (int) chDep, 0, 127, FALSE, COL_GREEN);
 
 	s.Format ("%s: %d", T (K_FX_FDBK), (int) chFdbk - 64);
-	m_pG->DrawText (286, 330, COL_TXT_DIM, (const char *) s);
-	DrawBarGauge (286, 346, 228, 9, (int) chFdbk, 0, 127, TRUE, COL_AMBER);
+	m_pG->DrawText (162, 330, COL_TXT_DIM, (const char *) s);
+	DrawBarGauge (162, 346, 186, 9, (int) chFdbk, 0, 127, TRUE, COL_AMBER);
 
 	// =========================================================================
-	// Column 3: PHASER / DRIVE (Notch Comb + Saturation Waveshaper Display)
+	// Column 3 (x=366, w=220): DELAY / REVERB / SHIMMER (Stage 3)
 	// =========================================================================
-	DrawSelCard (538, 82, 252, 282, State.nSelFx == 2, COL_AMBER);
-	m_pG->DrawText (550, 92, COL_AMBER, T (K_FX_PHASER_DRV));
+	DrawSelCard (366, 82, 220, 282, State.nSelFx == 0, COL_CYAN);
+	m_pG->DrawText (376, 92, COL_CYAN, T (K_FX_DRS_TITLE));
 
-	// Phaser notch visualizer (top half)
-	int px0 = 550, py0 = 114, pw = 228, ph = 42;
+	for (unsigned m = 0; m < 5; m++)
+	{
+		DrawPillButton (374 + m * 41, 112, 38, 24, s_DrMode[m], drMode == m, m == 0 ? COL_RED : COL_CYAN);
+	}
+
+	int dx = 376, dy = 144, dw = 200, dh = 62;
+	m_pG->DrawRect (dx, dy, dw, dh, COL_BG);
+	m_pG->DrawRectOutline (dx, dy, dw, dh, COL_BORDER);
+	if (drMode == 0)
+	{
+		m_pG->DrawLine (dx + 10, dy + dh / 2, dx + dw - 10, dy + dh / 2, COL_BORDER);
+		m_pG->DrawText (dx + dw / 2, dy + dh / 2 - 7, COL_TXT_DIM, "BYPASS", C2DGraphics::AlignCenter);
+	}
+	else if (drMode == 2 || drMode == 3)
+	{
+		int gap = 14 + ((int) drTime * 26) / 127;
+		float decay = 0.25f + ((float) drFdbk / 127.0f) * 0.65f;
+		float amp = 1.0f;
+		for (int x = dx + 10; x < dx + dw - 8; x += gap)
+		{
+			int bh = (int) (amp * (float) (dh - 14));
+			if (bh < 3) bh = 3;
+			m_pG->DrawRect (x, dy + dh - 6 - bh, 7, bh, (x == dx + 10) ? COL_AMBER : COL_CYAN);
+			if (drMode == 3 && bh > 8)
+			{
+				m_pG->DrawRect (x + 9, dy + dh - 6 - bh / 2, 4, bh / 2, COL_CYAN_DIM);
+			}
+			amp *= decay;
+		}
+	}
+	else
+	{
+		int tailW = 36 + ((int) drFdbk * (dw - 50)) / 127;
+		for (int px = 0; px < tailW; px += 4)
+		{
+			float env = (1.0f - (float) px / (float) tailW);
+			env = env * env;
+			int bh = 3 + (int) (env * (float) (dh - 14) * (0.35f + 0.65f * ((float) drSend / 127.0f)));
+			T2DColor tc = (drMode == 4 && ((px & 8) != 0)) ? COLOR2D (180, 120, 255) : COL_CYAN;
+			m_pG->DrawRect (dx + 8 + px, dy + dh - 6 - bh, 3, bh, tc);
+		}
+	}
+
+	DrawBadge (376, 216, 0, TRUE);
+	s.Format ("%s: %u", T (K_FX_SEND), (unsigned) drSend);
+	m_pG->DrawText (400, 217, COL_TXT, (const char *) s);
+	DrawBarGauge (376, 236, 200, 11, (int) drSend, 0, 127, FALSE, COL_CYAN);
+
+	DrawBadge (376, 258, 1, TRUE);
+	s.Format ("%s: %u", T (K_FX_TIME), (unsigned) drTime);
+	m_pG->DrawText (400, 259, COL_TXT, (const char *) s);
+	DrawBarGauge (376, 278, 200, 11, (int) drTime, 0, 127, FALSE, COL_CYAN);
+
+	DrawBadge (376, 300, 2, TRUE);
+	s.Format ("%s: %u", T (K_FX_FDBK), (unsigned) drFdbk);
+	m_pG->DrawText (400, 301, COL_TXT, (const char *) s);
+	DrawBarGauge (376, 320, 200, 11, (int) drFdbk, 0, 127, FALSE, COL_GREEN);
+
+	// =========================================================================
+	// Column 4 (x=594, w=196): PHASER (Stage 4)
+	// =========================================================================
+	DrawSelCard (594, 82, 196, 282, State.nSelFx == 2, COL_AMBER);
+	m_pG->DrawText (604, 92, COL_AMBER, "PHASER");
+
+	int px0 = 604, py0 = 114, pw = 176, ph = 92;
 	m_pG->DrawRect (px0, py0, pw, ph, COL_BG);
 	m_pG->DrawRectOutline (px0, py0, pw, ph, COL_BORDER);
 	int shift = ((int) phRate * 28) / 127;
-	int notchD = 6 + ((int) phDep * (ph - 12)) / 127;
+	int notchD = 12 + ((int) phDep * (ph - 24)) / 127;
 	for (int x = 0; x < pw - 2; x += 2)
 	{
-		int m = (x + shift) % 56;
-		int dist = (m > 28) ? (56 - m) : m;
+		int m = (x + shift) % 52;
+		int dist = (m > 26) ? (52 - m) : m;
 		int dip = (dist < 10) ? ((10 - dist) * notchD) / 10 : 0;
-		int yy = py0 + 8 + dip;
-		m_pG->DrawLine (px0 + 1 + x, py0 + 8, px0 + 1 + x, yy, COL_AMBER);
+		int yy = py0 + 14 + dip;
+		m_pG->DrawLine (px0 + 1 + x, py0 + 14, px0 + 1 + x, yy, COL_AMBER);
 	}
 
-	// Drive soft-clip transfer curve (bottom half)
-	int sx0 = 550, sy0 = 162, sw = 228, sh = 44;
-	m_pG->DrawRect (sx0, sy0, sw, sh, COL_BG);
-	m_pG->DrawRectOutline (sx0, sy0, sw, sh, COL_BORDER);
-	m_pG->DrawLine (sx0 + 2, sy0 + sh / 2, sx0 + sw - 2, sy0 + sh / 2, COLOR2D (26, 36, 48));
-	m_pG->DrawLine (sx0 + sw / 2, sy0 + 2, sx0 + sw / 2, sy0 + sh - 2, COLOR2D (26, 36, 48));
-	float k = 1.0f + ((float) drive / 127.0f) * 6.0f;
-	int prevDY = sy0 + sh / 2;
-	for (int x = 0; x < sw - 4; x += 4)
-	{
-		float in = ((float) x / (float) (sw - 4)) * 2.0f - 1.0f;
-		float v = in * k;
-		float out = v / (1.0f + (v < 0.0f ? -v : v)); // crisp fast soft-clip curve
-		int yy = sy0 + sh / 2 - (int) (out * (float) (sh / 2 - 4));
-		if (x > 0) m_pG->DrawLine (sx0 + x - 2, prevDY, sx0 + x + 2, yy, drive > 20 ? COL_RED : COL_AMBER);
-		prevDY = yy;
-	}
-
-	// [5] PH MIX, PH RATE, PH DEPTH, DRIVE
-	DrawBadge (550, 216, 4, TRUE);
+	DrawBadge (604, 216, 4, TRUE);
 	s.Format ("PH %s: %u", T (K_FX_MIX), (unsigned) phMix);
-	m_pG->DrawText (574, 217, COL_TXT, (const char *) s);
-	DrawBarGauge (550, 236, 228, 11, (int) phMix, 0, 127, FALSE, COL_AMBER);
+	m_pG->DrawText (628, 217, COL_TXT, (const char *) s);
+	DrawBarGauge (604, 236, 176, 11, (int) phMix, 0, 127, FALSE, COL_AMBER);
 
 	s.Format ("PH %s: %u", T (K_FX_RATE), (unsigned) phRate);
-	m_pG->DrawText (550, 258, COL_TXT_DIM, (const char *) s);
-	DrawBarGauge (550, 274, 228, 9, (int) phRate, 0, 127, FALSE, COL_AMBER);
+	m_pG->DrawText (604, 258, COL_TXT_DIM, (const char *) s);
+	DrawBarGauge (604, 278, 176, 11, (int) phRate, 0, 127, FALSE, COL_AMBER);
 
 	s.Format ("PH %s: %u", T (K_FX_DEPTH), (unsigned) phDep);
-	m_pG->DrawText (550, 290, COL_TXT_DIM, (const char *) s);
-	DrawBarGauge (550, 306, 228, 9, (int) phDep, 0, 127, FALSE, COL_AMBER);
-
-	s.Format ("%s: %u", T (K_FX_DRIVE), (unsigned) drive);
-	m_pG->DrawText (550, 324, COL_RED, (const char *) s);
-	DrawBarGauge (550, 344, 228, 11, (int) drive, 0, 127, FALSE, COL_RED);
+	m_pG->DrawText (604, 300, COL_TXT_DIM, (const char *) s);
+	DrawBarGauge (604, 320, 176, 11, (int) phDep, 0, 127, FALSE, COL_AMBER);
 }
 
 void CEssenceUI::DrawArpPage (const TUIState &State)
@@ -1685,7 +1684,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	}
 	// Right side of Row 1 (MIDI IN): Prevent screensaver on incoming DIN/USB MIDI
 	DrawPillButton (568, 96, 212, 28,
-			State.bMidiPreventSaver ? "MIDI NO-SAVER: ON" : "MIDI NO-SAVER: OFF",
+			State.bMidiPreventSaver ? T (K_GLO_MIDI_NOSAVER_ON) : T (K_GLO_MIDI_NOSAVER_OFF),
 			State.bMidiPreventSaver, State.bMidiPreventSaver ? COL_GREEN : COL_CYAN);
 	// Right side of Row 2 (USB MIDI): SOFT THRU toggle pill
 	DrawPillButton (568, 138, 212, 28,
@@ -1734,7 +1733,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v8.7");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.0");
 
 	DrawPillButton (254, y4, 122, 52, "OS -> SD", TRUE, COL_GREEN);
 
@@ -1927,9 +1926,9 @@ void CEssenceUI::DrawKeyRangeModal (const TUIState &State)
 	FormatNoteName (State.ucKeyRangeLo, loBuf);
 	FormatNoteName (State.ucKeyRangeHi, hiBuf);
 	CString hdr;
-	hdr.Format ("PART %u KEY RANGE  |  SWIPE TO SELECT  |  %s  -->  %s  (MIDI %u..%u)",
-		    State.nKeyRangePart + 1, loBuf, hiBuf,
-		    (unsigned) State.ucKeyRangeLo, (unsigned) State.ucKeyRangeHi);
+	hdr.Format ("%s %u KEY  |  %s  |  %s  -->  %s  (%u..%u)",
+		    T (K_PART), State.nKeyRangePart + 1, T (K_KEY_SWIPE_HDR),
+		    loBuf, hiBuf, (unsigned) State.ucKeyRangeLo, (unsigned) State.ucKeyRangeHi);
 	m_pG->DrawText (400, 86, COL_AMBER, (const char *) hdr, C2DGraphics::AlignCenter);
 
 	// Small octave markers above the keyboard
@@ -1983,11 +1982,11 @@ void CEssenceUI::DrawKeyRangeModal (const TUIState &State)
 	}
 
 	// Bottom quick-preset & confirmation buttons
-	DrawPillButton (16,  322, 118, 44, "FULL 88", FALSE, COL_CYAN);
-	DrawPillButton (144, 322, 118, 44, "LOW HALF", FALSE, COL_CYAN);
-	DrawPillButton (272, 322, 118, 44, "UP HALF", FALSE, COL_CYAN);
+	DrawPillButton (16,  322, 118, 44, T (K_KEY_FULL88), FALSE, COL_CYAN);
+	DrawPillButton (144, 322, 118, 44, T (K_KEY_LOW_HALF), FALSE, COL_CYAN);
+	DrawPillButton (272, 322, 118, 44, T (K_KEY_UP_HALF), FALSE, COL_CYAN);
 	DrawPillButton (526, 322, 124, 44, T (K_MODAL_CANCEL), FALSE, COL_RED);
-	DrawPillButton (660, 322, 124, 44, "APPLY", TRUE, COL_GREEN);
+	DrawPillButton (660, 322, 124, 44, T (K_APPLY), TRUE, COL_GREEN);
 }
 
 // ============================================================================
@@ -2013,7 +2012,7 @@ void CEssenceUI::DrawRenameModal (const TUIState &State)
 	m_pG->DrawRect (28, 48, 744, 4, COL_AMBER);
 
 	const char *pTitle = (State.RenameTarget == RenamePerf)
-		? "RENAME PERFORMANCE" : "RENAME PATCH (10 CHARS)";
+		? T (K_KBD_RENAME_PERF) : T (K_KBD_RENAME_PATCH);
 	m_pG->DrawText (400, 62, COL_AMBER, pTitle, C2DGraphics::AlignCenter);
 
 	// Input text box
@@ -2047,9 +2046,9 @@ void CEssenceUI::DrawRenameModal (const TUIState &State)
 	// Bottom action row
 	int by = 148 + 4 * (kh + kg) + 6;
 	DrawPillButton (60,  by, 96,  44, State.bRenameShift ? "CAPS" : "shift", State.bRenameShift, COL_CYAN);
-	DrawPillButton (164, by, 184, 44, "SPACE", FALSE, COL_CYAN);
-	DrawPillButton (356, by, 92,  44, "BACK", FALSE, COL_AMBER);
-	DrawPillButton (456, by, 80,  44, "CLR", FALSE, COL_RED);
+	DrawPillButton (164, by, 184, 44, T (K_KBD_SPACE), FALSE, COL_CYAN);
+	DrawPillButton (356, by, 92,  44, T (K_KBD_BACK), FALSE, COL_AMBER);
+	DrawPillButton (456, by, 80,  44, T (K_KBD_CLR), FALSE, COL_RED);
 	DrawPillButton (544, by, 94,  44, T (K_MODAL_CANCEL), FALSE, COL_RED);
 	DrawPillButton (646, by, 94,  44, "OK", TRUE, COL_GREEN);
 }
@@ -2062,7 +2061,7 @@ void CEssenceUI::DrawPerfMgrPage (const TUIState &State)
 	// Left column: scrollable list of 32 Performances
 	m_pG->DrawRect (10, 50, 268, 316, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, 50, 268, 316, COL_BORDER);
-	m_pG->DrawText (20, 58, COL_AMBER, "PERFORMANCE BANK (32)");
+	m_pG->DrawText (20, 58, COL_AMBER, T (K_PERF_BANK_HDR));
 
 	unsigned top = State.nPerfTop;
 	if (top > PERF_BANK_COUNT - 8) top = PERF_BANK_COUNT - 8;
@@ -2118,22 +2117,22 @@ void CEssenceUI::DrawPerfMgrPage (const TUIState &State)
 		}
 		else
 		{
-			CString row; row.Format ("P%u  (empty slot)", p + 1);
+			CString row; row.Format ("P%u  %s", p + 1, T (K_PERF_EMPTY_SLOT));
 			m_pG->DrawText (308, ry + 4, COL_TXT_DIM, (const char *) row);
 		}
 	}
 
 	// Primary action buttons
-	DrawPillButton (300, 200, 112, 38, "LOAD",   TRUE,  COL_CYAN);
-	DrawPillButton (422, 200, 112, 38, "SAVE",   TRUE,  COL_GREEN);
-	DrawPillButton (544, 200, 112, 38, "RENAME", FALSE, COL_AMBER);
-	DrawPillButton (666, 200, 112, 38, "CLEAR",  FALSE, COL_RED);
+	DrawPillButton (300, 200, 112, 38, T (K_LOAD),      TRUE,  COL_CYAN);
+	DrawPillButton (422, 200, 112, 38, T (K_BRWS_SAVE), TRUE,  COL_GREEN);
+	DrawPillButton (544, 200, 112, 38, T (K_RENAME),    FALSE, COL_AMBER);
+	DrawPillButton (666, 200, 112, 38, T (K_CLEAR),     FALSE, COL_RED);
 
 	// Selective Copy section
 	m_pG->DrawLine (300, 250, 778, 250, COL_BORDER);
 	CString cpHdr;
-	cpHdr.Format ("COPY  P%02u  -->  DST P%02u  (SELECT PARTS)",
-		      State.nPerfSlot + 1, State.nPerfDstSlot + 1);
+	cpHdr.Format ("%s  P%02u  -->  %s P%02u",
+		      T (K_PERF_COPY_HDR), State.nPerfSlot + 1, T (K_BRWS_DST), State.nPerfDstSlot + 1);
 	m_pG->DrawText (300, 259, COL_CYAN, (const char *) cpHdr);
 
 	// DST selector
@@ -2150,10 +2149,10 @@ void CEssenceUI::DrawPerfMgrPage (const TUIState &State)
 		DrawPillButton (446 + p * 48, 282, 44, 34, lbl, bOn, COL_AMBER);
 	}
 	boolean bAll = ((State.nPerfCopyMask & 0x0Fu) == 0x0Fu);
-	DrawPillButton (638, 282, 52, 34, "ALL", bAll, COL_CYAN);
-	DrawPillButton (696, 282, 82, 34, "COPY", TRUE, COL_GREEN);
+	DrawPillButton (638, 282, 52, 34, T (K_ALL), bAll, COL_CYAN);
+	DrawPillButton (696, 282, 82, 34, T (K_COPY), TRUE, COL_GREEN);
 
-	m_pG->DrawText (300, 332, COL_TXT_DIM, "Saves automatically to SD:/ESSOSPRF.BIN (keeps Kodamo safe)");
+	m_pG->DrawText (300, 332, COL_TXT_DIM, T (K_PERF_SD_HINT));
 }
 
 // ============================================================================
@@ -2166,13 +2165,13 @@ void CEssenceUI::DrawPatchPickerModal (const TUIState &State)
 	m_pG->DrawRect (28, 38, 744, 4, COL_AMBER);
 
 	CString title;
-	title.Format ("PART %u  -  SELECT PATCH", (State.nPickPart & 3u) + 1);
+	title.Format ("%s %u  -  %s", T (K_PART), (State.nPickPart & 3u) + 1, T (K_PICK_TITLE));
 	m_pG->DrawText (44, 54, COL_AMBER, (const char *) title);
 
 	// Bank selector (< BANK A..Z >) & page buttons (< PG / PG >)
 	unsigned bk = State.nPickBank % 26u;
 	DrawPillButton (268, 48, 40, 32, "<", FALSE, COL_CYAN);
-	CString bl; bl.Format ("BANK %c", (char) ('A' + bk));
+	CString bl; bl.Format ("%s %c", T (K_BRWS_BNK), (char) ('A' + bk));
 	m_pG->DrawRect (314, 48, 92, 32, COL_BG);
 	m_pG->DrawRectOutline (314, 48, 92, 32, COL_CYAN);
 	m_pG->DrawText (360, 56, COL_CYAN, (const char *) bl, C2DGraphics::AlignCenter);
@@ -2207,7 +2206,7 @@ void CEssenceUI::DrawPatchPickerModal (const TUIState &State)
 
 	// Bottom confirmation row
 	DrawPillButton (46,  380, 180, 44, T (K_MODAL_CANCEL), FALSE, COL_RED);
-	DrawPillButton (554, 380, 200, 44, "LOAD PATCH", TRUE, COL_GREEN);
+	DrawPillButton (554, 380, 200, 44, T (K_CLOSE), TRUE, COL_GREEN);
 }
 
 void CEssenceUI::DrawSavingBanner (const char *pSub, TUILang Lang)
@@ -2526,19 +2525,16 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 				if (nX >= px && nX <= px + 348 && nY >= py && nY <= py + 30)
 				{
 					State.nPickIdx = top + i;
-					return UIActRedraw;
-				}
-			}
-			// Bottom buttons
-			if (nY >= 380 && nY <= 424)
-			{
-				if (nX >= 46 && nX <= 226) return UIActModalCancel;
-				if (nX >= 554 && nX <= 754)
-				{
 					outByte = (int) (State.nPickPart & 3u);
 					outVal = ((int) (State.nPickBank % 26u) << 8) | (int) (State.nPickIdx & 127u);
 					return UIActPerfPickPatchApply;
 				}
+			}
+			// Bottom buttons: CANCEL or CLOSE (keep modal's currently loaded patch)
+			if (nY >= 380 && nY <= 424)
+			{
+				if (nX >= 46 && nX <= 226) return UIActModalCancel;
+				if (nX >= 554 && nX <= 754) return UIActModalCancel;
 			}
 			return UIActNone;
 		}
@@ -2808,11 +2804,16 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			unsigned w = 188;
 			if (nX >= x && nX <= x + w && nY >= y && nY <= y + 318)
 			{
+				boolean bWasActive = (State.nActivePart == p);
 				State.nActivePart = p;
 				outByte = (int) p;
-				// Patch box -> open Bank + Patch Picker modal!
+				// Patch box -> select part on first tap; open picker only if already active!
 				if (nY >= y + 30 && nY <= y + 62)
 				{
+					if (!bWasActive)
+					{
+						return UIActPerfSelect;
+					}
 					State.nPickPart = p;
 					State.nPickBank = State.Parts[p].nBank % 26u;
 					State.nPickIdx  = State.Parts[p].nPatchIdx & 127u;
@@ -3082,18 +3083,19 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 
 	if (State.Page == PageFx)
 	{
-		// Touch anywhere in FX column 0/1/2 selects that FX unit (for COPY/DECK/INC)
+		// Touch anywhere in FX columns matching REAL DSP order: DRIVE | CHORUS | D/R/S | PHASER
 		boolean bFxSelChanged = FALSE;
 		if (nY >= 82 && nY <= 364)
 		{
 			int newFx = State.nSelFx;
-			if      (nX >= 10  && nX <= 262) newFx = 0; // D/R/S
-			else if (nX >= 274 && nX <= 526) newFx = 1; // CHORUS
-			else if (nX >= 538 && nX <= 790) newFx = 2; // PHASER/DRIVE
+			if      (nX >= 10  && nX <= 144) newFx = 2; // DRIVE
+			else if (nX >= 152 && nX <= 358) newFx = 1; // CHORUS
+			else if (nX >= 366 && nX <= 586) newFx = 0; // D/R/S
+			else if (nX >= 594 && nX <= 790) newFx = 2; // PHASER
 			if (newFx != State.nSelFx) { State.nSelFx = newFx; bFxSelChanged = TRUE; }
 		}
 
-		// Top Signal-Chain on/off toggles (DRIVE, PHASER, CHORUS, D/R/S)
+		// Top Signal-Chain on/off toggles (DRIVE, CHORUS, D/R/S, PHASER)
 		if (nY >= 46 && nY <= 78)
 		{
 			if (nX >= 20 && nX <= 146) // DRIVE (byte 36)
@@ -3103,36 +3105,36 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 				outByte = 36; outVal = (int) State.Patch[36];
 				return UIActParam;
 			}
-			if (nX >= 174 && nX <= 300) // PHASER (byte 212)
-			{
-				if (State.Patch[212] > 0) { State.FxSaved[1] = State.Patch[212]; State.Patch[212] = 0; }
-				else State.Patch[212] = State.FxSaved[1] ? State.FxSaved[1] : 64;
-				outByte = 212; outVal = (int) State.Patch[212];
-				return UIActParam;
-			}
-			if (nX >= 328 && nX <= 454) // CHORUS (byte 105)
+			if (nX >= 174 && nX <= 300) // CHORUS (byte 105)
 			{
 				if (State.Patch[105] > 0) { State.FxSaved[2] = State.Patch[105]; State.Patch[105] = 0; }
 				else State.Patch[105] = State.FxSaved[2] ? State.FxSaved[2] : 64;
 				outByte = 105; outVal = (int) State.Patch[105];
 				return UIActParam;
 			}
-			if (nX >= 482 && nX <= 608) // D/R/S mode (byte 112)
+			if (nX >= 328 && nX <= 454) // D/R/S mode (byte 112)
 			{
 				if ((State.Patch[112] % 5) != 0) { State.FxSaved[3] = State.Patch[112] % 5; State.Patch[112] = 0; }
 				else State.Patch[112] = (State.FxSaved[3] && State.FxSaved[3] < 5) ? State.FxSaved[3] : 3;
 				outByte = 112; outVal = (int) State.Patch[112];
 				return UIActParam;
 			}
+			if (nX >= 482 && nX <= 608) // PHASER (byte 212)
+			{
+				if (State.Patch[212] > 0) { State.FxSaved[1] = State.Patch[212]; State.Patch[212] = 0; }
+				else State.Patch[212] = State.FxSaved[1] ? State.FxSaved[1] : 64;
+				outByte = 212; outVal = (int) State.Patch[212];
+				return UIActParam;
+			}
 		}
 
 		// 5 Delay/Reverb/Shimmer mode pills (OFF, REV, DLY, D+R, SHM)
-		if (nY >= 110 && nY <= 138 && nX >= 18 && nX <= 258)
+		if (nY >= 110 && nY <= 138 && nX >= 372 && nX <= 582)
 		{
 			for (unsigned m = 0; m < 5; m++)
 			{
-				unsigned px = 20 + m * 47;
-				if (nX >= px && nX <= px + 43)
+				unsigned px = 374 + m * 41;
+				if (nX >= px && nX <= px + 38)
 				{
 					State.Patch[112] = (u8) m;
 					outByte = 112;
@@ -3143,34 +3145,39 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		}
 
 		// Direct horizontal tap & drag on ALL FX bar gauges!
-		int fByte = -1, fX = 0;
-		if (nX >= 18 && nX <= 254)
+		int fByte = -1, fX = 0, fW = 186;
+		if (nX >= 14 && nX <= 140)
 		{
-			fX = 22;
-			if      (nY >= 214 && nY <= 252) fByte = 113; // SEND
-			else if (nY >= 254 && nY <= 294) fByte = 114; // TIME
-			else if (nY >= 296 && nY <= 340) fByte = 115; // FDBK
+			fX = 20; fW = 114;
+			if (nY >= 290 && nY <= 344) fByte = 36; // DRIVE
 		}
-		else if (nX >= 282 && nX <= 518)
+		else if (nX >= 156 && nX <= 354)
 		{
-			fX = 286;
+			fX = 162; fW = 186;
 			if      (nY >= 214 && nY <= 252) fByte = 105; // CH MIX
 			else if (nY >= 254 && nY <= 286) fByte = 106; // CH RATE
 			else if (nY >= 287 && nY <= 324) fByte = 107; // CH DEPTH
 			else if (nY >= 325 && nY <= 362) fByte = 109; // CH FDBK
 		}
-		else if (nX >= 546 && nX <= 782)
+		else if (nX >= 370 && nX <= 582)
 		{
-			fX = 550;
+			fX = 376; fW = 200;
+			if      (nY >= 214 && nY <= 252) fByte = 113; // SEND
+			else if (nY >= 254 && nY <= 294) fByte = 114; // TIME
+			else if (nY >= 296 && nY <= 340) fByte = 115; // FDBK
+		}
+		else if (nX >= 598 && nX <= 786)
+		{
+			fX = 604; fW = 176;
 			if      (nY >= 214 && nY <= 252) fByte = 212; // PH MIX
-			else if (nY >= 254 && nY <= 286) fByte = 214; // PH RATE
-			else if (nY >= 287 && nY <= 320) fByte = 215; // PH DEPTH
-			else if (nY >= 321 && nY <= 362) fByte = 36;  // DRIVE
+			else if (nY >= 254 && nY <= 294) fByte = 214; // PH RATE
+			else if (nY >= 296 && nY <= 340) fByte = 215; // PH DEPTH
 		}
 		if (fByte >= 0)
 		{
 			State.nDragBarByte = fByte;
 			State.nDragBarX = fX;
+			State.nDragBarW = fW;
 			State.nDragBarW = 228;
 			State.nDragBarMin = 0;
 			State.nDragBarMax = 127;

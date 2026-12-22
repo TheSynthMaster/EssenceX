@@ -2905,6 +2905,16 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 		// Keep ModalPatchPicker open so user can audition patches on single tap!
 		SelectActivePart (p);
 		LoadPartPatch (p, bk, idx);
+		if (m_UIState.Page == PagePerfMgr && m_pPerfs != 0)
+		{
+			unsigned slot = m_UIState.nPerfSlot;
+			if (slot < PERF_BANK_COUNT && m_pPerfs[slot].ucUsed)
+			{
+				m_pPerfs[slot].Parts[p].nBank = bk;
+				m_pPerfs[slot].Parts[p].nPatchIdx = idx;
+				memcpy (m_pPerfs[slot].Patch[p], GetBankPtr (bk, idx), 256);
+			}
+		}
 		m_bUIChanged = TRUE;
 	}
 	else if (nRes == UIActPerfToggle)

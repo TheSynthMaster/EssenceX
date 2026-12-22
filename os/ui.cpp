@@ -1913,7 +1913,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.5");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.6");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -3635,8 +3635,12 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			unsigned y = 76 + i * 32;
 			if (nY >= y && nY <= y + 29)
 			{
-				State.nModSlot = (int) i;
-				// Direct horizontal tap/drag on the slot AMT bar!
+				if (State.nModSlot != (int) i)
+				{
+					State.nModSlot = (int) i;
+					return UIActRedraw;
+				}
+				// Direct horizontal tap/drag on the active slot AMT bar!
 				if (nX >= 376 && nX <= 664)
 				{
 					u8 byte = s_ModSlots[i].ucAmt;

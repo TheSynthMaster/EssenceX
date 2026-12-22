@@ -4,7 +4,7 @@
 
 It transforms the EssenceFM into a **4-part multitimbral virtual analog powerhouse** while keeping your original Kodamo firmware completely safe via dual-boot.
 
-> **Status:** Active development (**v9.1**). Tested live on Kodamo EssenceFM MK1 hardware.
+> **Status:** Active development (**v9.2**). Tested live on Kodamo EssenceFM MK1 hardware.
 
 ---
 
@@ -64,7 +64,7 @@ Our **EssenceX** code is kept cleanly separated from the upstream **InfeKt-FM1**
 ## Getting Started (Installation & Boot Guide)
 
 ### 1. Download the Latest Release
-Go to the **Releases** page on GitHub and download both files from the latest release (currently **`v9.1`**):
+Go to the **Releases** page on GitHub and download both files from the latest release (currently **`v9.2`**):
 - **`BOOT.IMG`** — the EssenceX dual-boot bootloader
 - **`ESSENCE.IMG`** — the EssenceX firmware image
 

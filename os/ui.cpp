@@ -107,41 +107,111 @@ static const TKnobDef s_HomeEnc[6] = {
 	{ "REV/DLY", 113, 0, 127, FALSE }
 };
 
-static const TKnobDef s_OscEnc[6] = {
+static const TKnobDef s_Osc1Enc[6] = {
 	{ "O1 SHP",   17, 0, 127, FALSE },
 	{ "O1 PW",    18, 0, 127, FALSE },
-	{ "O2 SHP",   22, 0, 127, FALSE },
-	{ "O2 DET",   26, 0, 127, FALSE },
-	{ "SUB LVL",  34, 0, 127, FALSE },
-	{ "FM AMT",   27, 0, 127, FALSE }
+	{ "O1 WAV",   19, 0, 127, FALSE },
+	{ "O1 SEM",   20, 0, 127, TRUE  },
+	{ "",          0, 0,   0, FALSE },
+	{ "",          0, 0,   0, FALSE }
 };
 
-static const TKnobDef s_FiltEnc[6] = {
+static const TKnobDef s_Osc2Enc[6] = {
+	{ "O2 SHP",   22, 0, 127, FALSE },
+	{ "O2 PW",    23, 0, 127, FALSE },
+	{ "O2 DET",   26, 0, 127, FALSE },
+	{ "FM AMT",   27, 0, 127, FALSE },
+	{ "",          0, 0,   0, FALSE },
+	{ "",          0, 0,   0, FALSE }
+};
+
+static const TKnobDef s_OscMixEnc[6] = {
+	{ "BAL",      33, 0, 127, TRUE  },
+	{ "SUB LVL",  34, 0, 127, FALSE },
+	{ "NOISE",    37, 0, 127, FALSE },
+	{ "DRIVE",    36, 0, 127, FALSE },
+	{ "FM AMT",   27, 0, 127, FALSE },
+	{ "",          0, 0,   0, FALSE }
+};
+
+static const TKnobDef *GetOscKnobs (int nSelOsc)
+{
+	if (nSelOsc == 1) return s_Osc2Enc;
+	if (nSelOsc == 2) return s_OscMixEnc;
+	return s_Osc1Enc;
+}
+
+static const TKnobDef s_Filt1Enc[6] = {
 	{ "F1 CUT",   40, 0, 127, FALSE },
 	{ "F1 RES",   42, 0, 127, FALSE },
-	{ "F2 CUT",   41, 0, 127, TRUE  },
-	{ "F2 RES",   43, 0, 127, FALSE },
 	{ "F1 ENV",   44, 0, 127, FALSE },
-	{ "DRIVE",    36, 0, 127, FALSE }
+	{ "KEY TRK",  46, 0, 127, TRUE  },
+	{ "F1 MODE",  51, 0,   3, FALSE },
+	{ "ROUTING",  53, 0,   3, FALSE }
 };
 
-static const TKnobDef s_EnvEnc[6] = {
+static const TKnobDef s_Filt2Enc[6] = {
+	{ "F2 CUT",   41, 0, 127, TRUE  },
+	{ "F2 RES",   43, 0, 127, FALSE },
+	{ "F BAL",    48, 0, 127, TRUE  },
+	{ "DRIVE",    36, 0, 127, FALSE },
+	{ "F2 MODE",  52, 0,   3, FALSE },
+	{ "ROUTING",  53, 0,   3, FALSE }
+};
+
+static const TKnobDef s_EnvAmpEnc[6] = {
 	{ "A ATK",    59, 0, 127, FALSE },
 	{ "A DEC",    60, 0, 127, FALSE },
 	{ "A SUS",    61, 0, 127, FALSE },
 	{ "A REL",    63, 0, 127, FALSE },
-	{ "F ATK",    54, 0, 127, FALSE },
-	{ "F REL",    58, 0, 127, FALSE }
+	{ "",          0, 0,   0, FALSE },
+	{ "",          0, 0,   0, FALSE }
 };
 
-static const TKnobDef s_LfoEnc[6] = {
-	{ "L1 RATE",  67, 0, 127, FALSE },
-	{ "L1 AMT",   74, 0, 127, TRUE  },
-	{ "L2 RATE",  79, 0, 127, FALSE },
-	{ "L2 AMT",   86, 0, 127, TRUE  },
-	{ "L3 RATE", 135, 0, 127, FALSE },
-	{ "L3 AMT",  140, 0, 127, FALSE }
+static const TKnobDef s_EnvFltEnc[6] = {
+	{ "F ATK",    54, 0, 127, FALSE },
+	{ "F DEC",    55, 0, 127, FALSE },
+	{ "F SUS",    56, 0, 127, FALSE },
+	{ "F REL",    58, 0, 127, FALSE },
+	{ "",          0, 0,   0, FALSE },
+	{ "",          0, 0,   0, FALSE }
 };
+
+static const TKnobDef s_Lfo1Enc[6] = {
+	{ "L1 RATE",  67, 0, 127, FALSE },
+	{ "L1 SHP",   68, 0,   5, FALSE },
+	{ "L1 SYM",   71, 0, 127, FALSE },
+	{ "L1 AMT",   74, 0, 127, TRUE  },
+	{ "",          0, 0,   0, FALSE },
+	{ "",          0, 0,   0, FALSE }
+};
+
+static const TKnobDef s_Lfo2Enc[6] = {
+	{ "L2 RATE",  79, 0, 127, FALSE },
+	{ "L2 SHP",   80, 0,   5, FALSE },
+	{ "L2 SYM",   83, 0, 127, FALSE },
+	{ "L2 AMT",   86, 0, 127, TRUE  },
+	{ "",          0, 0,   0, FALSE },
+	{ "",          0, 0,   0, FALSE }
+};
+
+static const TKnobDef s_Lfo3Enc[6] = {
+	{ "L3 RATE", 135, 0, 127, FALSE },
+	{ "L3 SHP",  136, 0,   5, FALSE },
+	{ "L3 DST",  139, 0, 127, FALSE },
+	{ "L3 AMT",  140, 0, 127, FALSE },
+	{ "",          0, 0,   0, FALSE },
+	{ "",          0, 0,   0, FALSE }
+};
+
+static const TKnobDef *GetCtxKnobs (const TUIState &State)
+{
+	if (State.Page == PageOsc)  return GetOscKnobs (State.nSelOsc);
+	if (State.Page == PageFilt) return (State.nSelFilt == 1) ? s_Filt2Enc : s_Filt1Enc;
+	if (State.Page == PageEnv)  return (State.nSelEnv  == 1) ? s_EnvFltEnc : s_EnvAmpEnc;
+	if (State.Page == PageLfo)  return (State.nSelLfo  == 1) ? s_Lfo2Enc : (State.nSelLfo == 2 ? s_Lfo3Enc : s_Lfo1Enc);
+	return 0;
+}
 
 static const TKnobDef s_FxEnc[6] = {
 	{ "D/R SND", 113, 0, 127, FALSE },
@@ -234,10 +304,10 @@ const TKnobDef *CEssenceUI::GetPageKnobs (TUIPage Page)
 	switch (Page)
 	{
 	case PageHome: return s_HomeEnc;
-	case PageOsc:  return s_OscEnc;
-	case PageFilt: return s_FiltEnc;
-	case PageEnv:  return s_EnvEnc;
-	case PageLfo:  return s_LfoEnc;
+	case PageOsc:  return s_Osc1Enc;
+	case PageFilt: return s_Filt1Enc;
+	case PageEnv:  return s_EnvAmpEnc;
+	case PageLfo:  return s_Lfo1Enc;
 	case PageFx:   return s_FxEnc;
 	case PageArp:  return s_ArpEnc;
 	default:       return 0;
@@ -252,17 +322,29 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 	pValBuf[0] = '\0';
 	val = 0; minV = 0; maxV = 127; bBipolar = FALSE;
 
-	const TKnobDef *pK = GetPageKnobs (State.Page);
+	const TKnobDef *pCtx = GetCtxKnobs (State);
+	const TKnobDef *pK = pCtx ? pCtx : GetPageKnobs (State.Page);
 	if (pK != 0 && idx < 6)
 	{
 		const TKnobDef &d = pK[idx];
+		if (d.pLabel[0] == '\0')
+		{
+			pLabel = ""; pValBuf[0] = '\0'; val = 0; minV = 0; maxV = 127; bBipolar = FALSE;
+			return;
+		}
 		pLabel = d.pLabel;
 		val = (int) State.Patch[d.ucByte];
 		minV = (int) d.ucMin;
 		maxV = (int) d.ucMax;
 		bBipolar = d.bBipolar;
 
-		if (State.Page == PageArp && idx == 0)
+		if (State.Page == PageFilt && idx == 4)
+			CopyStr (pValBuf, s_FltModes[val & 3], 16);
+		else if (State.Page == PageFilt && idx == 5)
+			CopyStr (pValBuf, s_FltRout[val & 3], 16);
+		else if (State.Page == PageLfo && idx == 1)
+			CopyStr (pValBuf, s_LfoShp[val % 6], 16);
+		else if (State.Page == PageArp && idx == 0)
 			CopyStr (pValBuf, s_ArpMode[val % 7], 16);
 		else if (State.Page == PageArp && idx == 2)
 		{
@@ -1055,30 +1137,44 @@ void CEssenceUI::DrawMouseCursor (const TUIState &State)
 void CEssenceUI::DrawOscPage (const TUIState &State)
 {
 	CString s;
-	// OSC 1 (selectable)
+	// OSC 1 (selectable — ALL 4 parameters touch-draggable + dynamic encoders [1..4]!)
 	DrawSelCard (10, 50, 252, 314, State.nSelOsc == 0, COL_CYAN);
 	m_pG->DrawText (22, 60, State.nSelOsc == 0 ? COL_AMBER : COL_CYAN, "OSC 1");
-	DrawOscWave (22, 82, 228, 96, State.Patch[17], State.Patch[18], COL_CYAN);
-	s.Format ("%s: %u", T (K_OSC_SHAPE), State.Patch[17]); m_pG->DrawText (22, 198, COL_TXT, (const char *) s);
-	s.Format ("%s: %u", T (K_OSC_PW), State.Patch[18]); m_pG->DrawText (22, 222, COL_TXT, (const char *) s);
-	s.Format ("%s: %u", T (K_OSC_WAVE), State.Patch[19]); m_pG->DrawText (22, 246, COL_TXT, (const char *) s);
-	char tb[12]; FormatSigned ((int) State.Patch[20] - 64, tb, 12);
-	s.Format ("%s: %s", T (K_OSC_SEMI), tb); m_pG->DrawText (22, 270, COL_TXT_DIM, (const char *) s);
-	DrawBarGauge (22, 304, 228, 12, (int) State.Patch[17], 0, 127, FALSE, COL_CYAN);
-	m_pG->DrawText (22, 328, COL_TXT_DIM, "[1] SHP   [2] PW");
+	DrawOscWave (22, 82, 228, 76, State.Patch[17], State.Patch[18], COL_CYAN);
 
-	// OSC 2 (selectable)
+	s.Format ("%s: %u", T (K_OSC_SHAPE), State.Patch[17]); m_pG->DrawText (22, 168, COL_TXT, (const char *) s);
+	DrawBarGauge (22, 186, 228, 10, (int) State.Patch[17], 0, 127, FALSE, COL_CYAN);
+
+	s.Format ("%s: %u", T (K_OSC_PW), State.Patch[18]); m_pG->DrawText (22, 206, COL_TXT, (const char *) s);
+	DrawBarGauge (22, 224, 228, 10, (int) State.Patch[18], 0, 127, FALSE, COL_CYAN);
+
+	s.Format ("%s: %u", T (K_OSC_WAVE), State.Patch[19]); m_pG->DrawText (22, 244, COL_TXT, (const char *) s);
+	DrawBarGauge (22, 262, 228, 10, (int) State.Patch[19], 0, 127, FALSE, COL_GREEN);
+
+	char tb[12]; FormatSigned ((int) State.Patch[20] - 64, tb, 12);
+	s.Format ("%s: %s", T (K_OSC_SEMI), tb); m_pG->DrawText (22, 282, COL_TXT, (const char *) s);
+	DrawBarGauge (22, 300, 228, 10, (int) State.Patch[20], 0, 127, TRUE, COL_AMBER);
+	if (State.nSelOsc == 0) m_pG->DrawText (22, 328, COL_AMBER, "[1]SHP [2]PW [3]WAV [4]SEM");
+
+	// OSC 2 (selectable — ALL 4 parameters touch-draggable + dynamic encoders [1..4]!)
 	DrawSelCard (274, 50, 252, 314, State.nSelOsc == 1, COL_GREEN);
 	m_pG->DrawText (286, 60, State.nSelOsc == 1 ? COL_AMBER : COL_GREEN, "OSC 2");
-	DrawOscWave (286, 82, 228, 96, State.Patch[22], State.Patch[23], COL_GREEN);
-	s.Format ("%s: %u", T (K_OSC_SHAPE), State.Patch[22]); m_pG->DrawText (286, 198, COL_TXT, (const char *) s);
-	s.Format ("%s: %u", T (K_OSC_PW), State.Patch[23]); m_pG->DrawText (286, 222, COL_TXT, (const char *) s);
-	s.Format ("%s: %u", T (K_OSC_DETUNE), State.Patch[26]); m_pG->DrawText (286, 246, COL_TXT, (const char *) s);
-	s.Format ("%s: %u", T (K_OSC_FM_AMT), State.Patch[27]); m_pG->DrawText (286, 270, COL_CYAN, (const char *) s);
-	DrawBarGauge (286, 304, 228, 12, (int) State.Patch[27], 0, 127, FALSE, COL_GREEN);
-	m_pG->DrawText (286, 328, COL_TXT_DIM, "[3] SHP   [4] DET   [6] FM");
+	DrawOscWave (286, 82, 228, 76, State.Patch[22], State.Patch[23], COL_GREEN);
 
-	// MIX / SUB / NOISE / DRIVE (selectable)
+	s.Format ("%s: %u", T (K_OSC_SHAPE), State.Patch[22]); m_pG->DrawText (286, 168, COL_TXT, (const char *) s);
+	DrawBarGauge (286, 186, 228, 10, (int) State.Patch[22], 0, 127, FALSE, COL_GREEN);
+
+	s.Format ("%s: %u", T (K_OSC_PW), State.Patch[23]); m_pG->DrawText (286, 206, COL_TXT, (const char *) s);
+	DrawBarGauge (286, 224, 228, 10, (int) State.Patch[23], 0, 127, FALSE, COL_GREEN);
+
+	s.Format ("%s: %u", T (K_OSC_DETUNE), State.Patch[26]); m_pG->DrawText (286, 244, COL_TXT, (const char *) s);
+	DrawBarGauge (286, 262, 228, 10, (int) State.Patch[26], 0, 127, FALSE, COL_CYAN);
+
+	s.Format ("%s: %u", T (K_OSC_FM_AMT), State.Patch[27]); m_pG->DrawText (286, 282, COL_CYAN, (const char *) s);
+	DrawBarGauge (286, 300, 228, 10, (int) State.Patch[27], 0, 127, FALSE, COL_AMBER);
+	if (State.nSelOsc == 1) m_pG->DrawText (286, 328, COL_AMBER, "[1]SHP [2]PW [3]DET [4]FM");
+
+	// MIX / SUB / NOISE / DRIVE (selectable — ALL 4 parameters touch-draggable + dynamic encoders [1..5]!)
 	DrawSelCard (538, 50, 252, 314, State.nSelOsc == 2, COL_CYAN_DIM);
 	m_pG->DrawText (550, 60, COL_AMBER, T (K_OSC_MIX_SUB_FM));
 	m_pG->DrawRect (550, 88, 228, 44, COL_BG);
@@ -1086,14 +1182,18 @@ void CEssenceUI::DrawOscPage (const TUIState &State)
 	m_pG->DrawText (664, 102, COL_CYAN, "OSC1 -> FM -> OSC2", C2DGraphics::AlignCenter);
 
 	char bb[12]; FormatSigned ((int) State.Patch[33] - 64, bb, 12);
-	s.Format ("%s: %s", T (K_OSC_BAL), bb); m_pG->DrawText (550, 152, COL_TXT, (const char *) s);
-	DrawBarGauge (550, 174, 228, 10, (int) State.Patch[33], 0, 127, TRUE, COL_CYAN);
-	s.Format ("%s: %u", T (K_OSC_SUB_LVL), State.Patch[34]); m_pG->DrawText (550, 198, COL_TXT, (const char *) s);
-	DrawBarGauge (550, 220, 228, 10, (int) State.Patch[34], 0, 127, FALSE, COL_AMBER);
-	s.Format ("%s: %u", T (K_OSC_NOISE), State.Patch[37]); m_pG->DrawText (550, 244, COL_TXT_DIM, (const char *) s);
-	s.Format ("%s: %u", T (K_OSC_DRIVE), State.Patch[36]); m_pG->DrawText (550, 268, COL_RED, (const char *) s);
-	DrawBarGauge (550, 290, 228, 10, (int) State.Patch[36], 0, 127, FALSE, COL_RED);
-	m_pG->DrawText (550, 328, COL_TXT_DIM, "[5] SUB LVL");
+	s.Format ("%s: %s", T (K_OSC_BAL), bb); m_pG->DrawText (550, 168, COL_TXT, (const char *) s);
+	DrawBarGauge (550, 186, 228, 10, (int) State.Patch[33], 0, 127, TRUE, COL_CYAN);
+
+	s.Format ("%s: %u", T (K_OSC_SUB_LVL), State.Patch[34]); m_pG->DrawText (550, 206, COL_TXT, (const char *) s);
+	DrawBarGauge (550, 224, 228, 10, (int) State.Patch[34], 0, 127, FALSE, COL_AMBER);
+
+	s.Format ("%s: %u", T (K_OSC_NOISE), State.Patch[37]); m_pG->DrawText (550, 244, COL_TXT, (const char *) s);
+	DrawBarGauge (550, 262, 228, 10, (int) State.Patch[37], 0, 127, FALSE, COL_GREEN);
+
+	s.Format ("%s: %u", T (K_OSC_DRIVE), State.Patch[36]); m_pG->DrawText (550, 282, COL_RED, (const char *) s);
+	DrawBarGauge (550, 300, 228, 10, (int) State.Patch[36], 0, 127, FALSE, COL_RED);
+	if (State.nSelOsc == 2) m_pG->DrawText (550, 328, COL_AMBER, "[1]BAL [2]SUB [3]NOIS [4]DRV");
 }
 
 void CEssenceUI::DrawFiltPage (const TUIState &State)
@@ -1101,53 +1201,74 @@ void CEssenceUI::DrawFiltPage (const TUIState &State)
 	CString s;
 	m_pG->DrawRect (10, 50, 780, 178, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, 50, 780, 178, COL_BORDER);
-	s.Format ("%s  |  %s: %s  |  F1: %s  |  F2: %s",
-		  T (K_FILT_DUAL_HDR), T (K_FILT_ROUTING),
-		  s_FltRout[State.Patch[53] & 3], s_FltModes[State.Patch[51] & 3], s_FltModes[State.Patch[52] & 3]);
-	m_pG->DrawText (24, 58, COL_CYAN, (const char *) s);
-	DrawFilterCurve (24, 80, 366, 134, State.Patch[40], State.Patch[42], State.Patch[51], COL_CYAN);
-	DrawFilterCurve (408, 80, 366, 134, (u8) ((int) State.Patch[40] + (int) State.Patch[41] - 64),
+	m_pG->DrawText (24, 60, COL_CYAN, T (K_FILT_DUAL_HDR));
+
+	// Tappable Mode & Routing Pills (F1 MODE, F2 MODE, ROUTING)
+	CString m1; m1.Format ("F1: %s", s_FltModes[State.Patch[51] & 3]);
+	DrawPillButton (380, 54, 110, 24, (const char *) m1, TRUE, COL_CYAN);
+	CString m2; m2.Format ("F2: %s", s_FltModes[State.Patch[52] & 3]);
+	DrawPillButton (500, 54, 110, 24, (const char *) m2, TRUE, COL_GREEN);
+	CString rt; rt.Format ("%s: %s", T (K_FILT_ROUTING), s_FltRout[State.Patch[53] & 3]);
+	DrawPillButton (620, 54, 154, 24, (const char *) rt, TRUE, COL_AMBER);
+
+	DrawFilterCurve (24, 84, 366, 130, State.Patch[40], State.Patch[42], State.Patch[51], COL_CYAN);
+	DrawFilterCurve (408, 84, 366, 130, (u8) ((int) State.Patch[40] + (int) State.Patch[41] - 64),
 			 State.Patch[43], State.Patch[52], COL_GREEN);
 
-	// FILTER 1 (selectable)
+	// FILTER 1 (selectable — ALL 4 parameters touch-draggable!)
 	DrawSelCard (10, 238, 384, 126, State.nSelFilt == 0, COL_CYAN);
-	m_pG->DrawText (24, 248, State.nSelFilt == 0 ? COL_AMBER : COL_CYAN, T (K_FILT_1));
-	s.Format ("%s: %u   %s: %u", T (K_FILT_CUTOFF), State.Patch[40], T (K_FILT_RESO), State.Patch[42]);
-	m_pG->DrawText (24, 274, COL_TXT, (const char *) s);
-	s.Format ("%s: %u   %s: %d", T (K_FILT_ENV_AMT), State.Patch[44], T (K_FILT_KEY_TRK), (int) State.Patch[46] - 64);
-	m_pG->DrawText (24, 298, COL_TXT_DIM, (const char *) s);
-	DrawBarGauge (24, 328, 354, 14, (int) State.Patch[40], 0, 127, FALSE, COL_CYAN);
+	m_pG->DrawText (24, 246, State.nSelFilt == 0 ? COL_AMBER : COL_CYAN, T (K_FILT_1));
+	s.Format ("%s: %u", T (K_FILT_CUTOFF), State.Patch[40]); m_pG->DrawText (24, 268, COL_TXT, (const char *) s);
+	DrawBarGauge (24, 286, 170, 10, (int) State.Patch[40], 0, 127, FALSE, COL_CYAN);
+	s.Format ("%s: %u", T (K_FILT_RESO), State.Patch[42]); m_pG->DrawText (208, 268, COL_TXT, (const char *) s);
+	DrawBarGauge (208, 286, 170, 10, (int) State.Patch[42], 0, 127, FALSE, COL_CYAN);
+	s.Format ("%s: %u", T (K_FILT_ENV_AMT), State.Patch[44]); m_pG->DrawText (24, 308, COL_TXT, (const char *) s);
+	DrawBarGauge (24, 326, 170, 10, (int) State.Patch[44], 0, 127, FALSE, COL_AMBER);
+	s.Format ("%s: %d", T (K_FILT_KEY_TRK), (int) State.Patch[46] - 64); m_pG->DrawText (208, 308, COL_TXT, (const char *) s);
+	DrawBarGauge (208, 326, 170, 10, (int) State.Patch[46], 0, 127, TRUE, COL_GREEN);
 
-	// FILTER 2 / SAT (selectable)
+	// FILTER 2 / SAT (selectable — ALL 4 parameters touch-draggable!)
 	DrawSelCard (406, 238, 384, 126, State.nSelFilt == 1, COL_GREEN);
-	m_pG->DrawText (420, 248, State.nSelFilt == 1 ? COL_AMBER : COL_GREEN, T (K_FILT_2_SAT));
-	s.Format ("%s: %d   %s: %u", T (K_FILT_CUT_OFS), (int) State.Patch[41] - 64, T (K_FILT_RESO), State.Patch[43]);
-	m_pG->DrawText (420, 274, COL_TXT, (const char *) s);
-	s.Format ("%s: %d   %s: %u", T (K_FILT_BAL), (int) State.Patch[48] - 64, T (K_FILT_DRIVE_SAT), State.Patch[36]);
-	m_pG->DrawText (420, 298, COL_TXT_DIM, (const char *) s);
-	DrawBarGauge (420, 328, 354, 14, (int) State.Patch[36], 0, 127, FALSE, COL_RED);
+	m_pG->DrawText (420, 246, State.nSelFilt == 1 ? COL_AMBER : COL_GREEN, T (K_FILT_2_SAT));
+	s.Format ("%s: %d", T (K_FILT_CUT_OFS), (int) State.Patch[41] - 64); m_pG->DrawText (420, 268, COL_TXT, (const char *) s);
+	DrawBarGauge (420, 286, 170, 10, (int) State.Patch[41], 0, 127, TRUE, COL_GREEN);
+	s.Format ("%s: %u", T (K_FILT_RESO), State.Patch[43]); m_pG->DrawText (604, 268, COL_TXT, (const char *) s);
+	DrawBarGauge (604, 286, 170, 10, (int) State.Patch[43], 0, 127, FALSE, COL_GREEN);
+	s.Format ("%s: %d", T (K_FILT_BAL), (int) State.Patch[48] - 64); m_pG->DrawText (420, 308, COL_TXT, (const char *) s);
+	DrawBarGauge (420, 326, 170, 10, (int) State.Patch[48], 0, 127, TRUE, COL_CYAN);
+	s.Format ("%s: %u", T (K_FILT_DRIVE_SAT), State.Patch[36]); m_pG->DrawText (604, 308, COL_RED, (const char *) s);
+	DrawBarGauge (604, 326, 170, 10, (int) State.Patch[36], 0, 127, FALSE, COL_RED);
 }
 
 void CEssenceUI::DrawEnvPage (const TUIState &State)
 {
 	CString s;
-	// AMP ENV (selectable)
+	// AMP ENV (selectable — ALL 4 ADSR sliders touch-draggable!)
 	DrawSelCard (10, 50, 780, 152, State.nSelEnv == 0, COL_GREEN);
 	m_pG->DrawText (24, 60, State.nSelEnv == 0 ? COL_AMBER : COL_GREEN, T (K_ENV_AMP_TITLE));
-	DrawADSRCurve (24, 82, 470, 108, State.Patch[59], State.Patch[60], State.Patch[61], State.Patch[63], COL_GREEN);
-	s.Format ("ATK [1]  %u", State.Patch[59]); m_pG->DrawText (514, 86, COL_TXT, (const char *) s);
-	s.Format ("DEC [2]  %u", State.Patch[60]); m_pG->DrawText (514, 112, COL_TXT, (const char *) s);
-	s.Format ("SUS [3]  %u", State.Patch[61]); m_pG->DrawText (514, 138, COL_TXT, (const char *) s);
-	s.Format ("REL [4]  %u", State.Patch[63]); m_pG->DrawText (514, 164, COL_TXT, (const char *) s);
+	DrawADSRCurve (24, 82, 430, 108, State.Patch[59], State.Patch[60], State.Patch[61], State.Patch[63], COL_GREEN);
+	const u8 aBytes[4] = { 59, 60, 61, 63 };
+	const char *const aLbl[4] = { "ATK", "DEC", "SUS", "REL" };
+	for (unsigned k = 0; k < 4; k++)
+	{
+		int ry = 82 + (int) k * 28;
+		s.Format ("%s %u", aLbl[k], State.Patch[aBytes[k]]);
+		m_pG->DrawText (472, ry + 3, COL_TXT, (const char *) s);
+		DrawBarGauge (566, ry + 6, 204, 12, (int) State.Patch[aBytes[k]], 0, 127, FALSE, COL_GREEN);
+	}
 
-	// FILT ENV (selectable)
+	// FILT ENV (selectable — ALL 4 ADSR sliders touch-draggable!)
 	DrawSelCard (10, 212, 780, 152, State.nSelEnv == 1, COL_CYAN);
 	m_pG->DrawText (24, 222, State.nSelEnv == 1 ? COL_AMBER : COL_CYAN, T (K_ENV_FLT_TITLE));
-	DrawADSRCurve (24, 244, 470, 108, State.Patch[54], State.Patch[55], State.Patch[56], State.Patch[58], COL_CYAN);
-	s.Format ("ATK [5]  %u", State.Patch[54]); m_pG->DrawText (514, 248, COL_TXT, (const char *) s);
-	s.Format ("DEC      %u", State.Patch[55]); m_pG->DrawText (514, 274, COL_TXT_DIM, (const char *) s);
-	s.Format ("SUS      %u", State.Patch[56]); m_pG->DrawText (514, 300, COL_TXT_DIM, (const char *) s);
-	s.Format ("REL [6]  %u", State.Patch[58]); m_pG->DrawText (514, 326, COL_TXT, (const char *) s);
+	DrawADSRCurve (24, 244, 430, 108, State.Patch[54], State.Patch[55], State.Patch[56], State.Patch[58], COL_CYAN);
+	const u8 fBytes[4] = { 54, 55, 56, 58 };
+	for (unsigned k = 0; k < 4; k++)
+	{
+		int ry = 244 + (int) k * 28;
+		s.Format ("%s %u", aLbl[k], State.Patch[fBytes[k]]);
+		m_pG->DrawText (472, ry + 3, COL_TXT, (const char *) s);
+		DrawBarGauge (566, ry + 6, 204, 12, (int) State.Patch[fBytes[k]], 0, 127, FALSE, COL_CYAN);
+	}
 }
 
 void CEssenceUI::DrawLfoPage (const TUIState &State)
@@ -1166,19 +1287,26 @@ void CEssenceUI::DrawLfoPage (const TUIState &State)
 		boolean bSel = (State.nSelLfo == (int) i);
 		DrawSelCard ((int) x, 50, 252, 314, bSel, lfoCols[i]);
 		m_pG->DrawText (x + 14, 62, bSel ? COL_AMBER : lfoCols[i], lfoNames[i]);
-		DrawLFOWave (x + 14, 86, 224, 90, State.Patch[lfoBytes[i][1]], lfoCols[i]);
+		DrawLFOWave (x + 14, 82, 224, 74, State.Patch[lfoBytes[i][1]], lfoCols[i]);
 		CString s;
+
 		s.Format ("%s: %u", T (K_LFO_RATE), State.Patch[lfoBytes[i][0]]);
-		m_pG->DrawText (x + 14, 198, COL_TXT, (const char *) s);
+		m_pG->DrawText (x + 14, 168, COL_TXT, (const char *) s);
+		DrawBarGauge (x + 14, 186, 224, 10, (int) State.Patch[lfoBytes[i][0]], 0, 127, FALSE, lfoCols[i]);
+
 		s.Format ("%s: %s", T (K_LFO_SHAPE), s_LfoShp[State.Patch[lfoBytes[i][1]] % 6]);
-		m_pG->DrawText (x + 14, 224, COL_TXT, (const char *) s);
+		m_pG->DrawText (x + 14, 206, COL_TXT, (const char *) s);
+		DrawBarGauge (x + 14, 224, 224, 10, (int) State.Patch[lfoBytes[i][1]] % 6, 0, 5, FALSE, lfoCols[i]);
+
 		s.Format ("%s: %u", i == 2 ? T (K_LFO_DEST) : T (K_LFO_SYM), State.Patch[lfoBytes[i][2]]);
-		m_pG->DrawText (x + 14, 250, COL_TXT_DIM, (const char *) s);
+		m_pG->DrawText (x + 14, 244, COL_TXT, (const char *) s);
+		DrawBarGauge (x + 14, 262, 224, 10, (int) State.Patch[lfoBytes[i][2]], 0, 127, FALSE, lfoCols[i]);
+
 		char ab[12];
 		if (i == 2) { s.Format ("%s: %u", T (K_LFO_AMT), State.Patch[lfoBytes[i][3]]); }
 		else { FormatSigned ((int) State.Patch[lfoBytes[i][3]] - 64, ab, 12); s.Format ("%s: %s", T (K_LFO_AMT), ab); }
-		m_pG->DrawText (x + 14, 276, lfoCols[i], (const char *) s);
-		DrawBarGauge (x + 14, 312, 224, 14, (int) State.Patch[lfoBytes[i][3]], 0, 127, i < 2, lfoCols[i]);
+		m_pG->DrawText (x + 14, 282, lfoCols[i], (const char *) s);
+		DrawBarGauge (x + 14, 300, 224, 10, (int) State.Patch[lfoBytes[i][3]], 0, 127, i < 2, lfoCols[i]);
 	}
 }
 
@@ -1733,7 +1861,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.1");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.2");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -2266,10 +2394,12 @@ int CEssenceUI::HandleStripEncoder (TUIState &State, unsigned nEncIdx, int nDelt
 	if (nEncIdx >= 6 || nDelta == 0) return UIActNone;
 	State.nSelectedKnob = (int) nEncIdx;
 
-	const TKnobDef *pK = GetPageKnobs (State.Page);
+	const TKnobDef *pCtx = GetCtxKnobs (State);
+	const TKnobDef *pK = pCtx ? pCtx : GetPageKnobs (State.Page);
 	if (pK != 0)
 	{
 		const TKnobDef &d = pK[nEncIdx];
+		if (d.pLabel[0] == '\0') return UIActNone;
 		int step = (d.ucMax - d.ucMin <= 15) ? (nDelta > 0 ? 1 : -1) : (nDelta * 2);
 		int nv = (int) State.Patch[d.ucByte] + step;
 		if (nv < (int) d.ucMin) nv = (int) d.ucMin;
@@ -2607,10 +2737,12 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			if (nX >= ex && nX <= ex + 128)
 			{
 				State.nSelectedKnob = (int) i;
-				const TKnobDef *pK = GetPageKnobs (State.Page);
+				const TKnobDef *pCtx = GetCtxKnobs (State);
+				const TKnobDef *pK = pCtx ? pCtx : GetPageKnobs (State.Page);
 				if (pK != 0)
 				{
 					const TKnobDef &d = pK[i];
+					if (d.pLabel[0] == '\0') return UIActNone;
 					int barX = (int) ex + 5;
 					int barW = 118;
 					State.nDragBarByte = (int) d.ucByte;
@@ -3203,14 +3335,29 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			else if (nX >= 538 && nX <= 790) State.nSelOsc = 2;
 		}
 		int fByte = -1, fX = 0;
-		if (nX >= 18 && nX <= 254 && nY >= 292 && nY <= 326)       { fByte = 17; fX = 22;  } // O1 SHP
-		else if (nX >= 282 && nX <= 518 && nY >= 292 && nY <= 326) { fByte = 27; fX = 286; } // FM AMT
+		if (nX >= 18 && nX <= 254)
+		{
+			fX = 22;
+			if      (nY >= 166 && nY <= 202) fByte = 17; // O1 SHP
+			else if (nY >= 203 && nY <= 240) fByte = 18; // O1 PW
+			else if (nY >= 241 && nY <= 278) fByte = 19; // O1 WAVE
+			else if (nY >= 279 && nY <= 318) fByte = 20; // O1 SEMI
+		}
+		else if (nX >= 282 && nX <= 518)
+		{
+			fX = 286;
+			if      (nY >= 166 && nY <= 202) fByte = 22; // O2 SHP
+			else if (nY >= 203 && nY <= 240) fByte = 23; // O2 PW
+			else if (nY >= 241 && nY <= 278) fByte = 26; // O2 DETUNE
+			else if (nY >= 279 && nY <= 318) fByte = 27; // FM AMT
+		}
 		else if (nX >= 546 && nX <= 782)
 		{
 			fX = 550;
-			if      (nY >= 162 && nY <= 194) fByte = 33; // OSC BAL
-			else if (nY >= 208 && nY <= 240) fByte = 34; // SUB LVL
-			else if (nY >= 278 && nY <= 312) fByte = 36; // DRIVE
+			if      (nY >= 166 && nY <= 202) fByte = 33; // OSC BAL
+			else if (nY >= 203 && nY <= 240) fByte = 34; // SUB LVL
+			else if (nY >= 241 && nY <= 278) fByte = 37; // NOISE
+			else if (nY >= 279 && nY <= 318) fByte = 36; // DRIVE
 		}
 		if (fByte >= 0)
 		{
@@ -3225,25 +3372,40 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		return UIActRedraw;
 	}
 
-	// FILT page: click selects FILTER 1 / FILTER 2 + BOTH bar gauges touch-draggable!
+	// FILT page: click selects FILTER 1 / FILTER 2 + mode/routing pills + ALL 8 bar gauges touch-draggable!
 	if (State.Page == PageFilt)
 	{
-		if (nY >= 50 && nY <= 364)
+		if (nY >= 52 && nY <= 80)
+		{
+			if (nX >= 380 && nX <= 490) { State.Patch[51] = (State.Patch[51] + 1) & 3; outByte = 51; outVal = State.Patch[51]; return UIActParam; }
+			if (nX >= 500 && nX <= 610) { State.Patch[52] = (State.Patch[52] + 1) & 3; outByte = 52; outVal = State.Patch[52]; return UIActParam; }
+			if (nX >= 620 && nX <= 774) { State.Patch[53] = (State.Patch[53] + 1) & 3; outByte = 53; outVal = State.Patch[53]; return UIActParam; }
+		}
+		if (nY >= 238 && nY <= 364)
 		{
 			if      (nX >= 10  && nX <= 394) State.nSelFilt = 0;
 			else if (nX >= 406 && nX <= 790) State.nSelFilt = 1;
 		}
 		int fByte = -1, fX = 0;
-		if (nY >= 316 && nY <= 356)
+		if (nY >= 266 && nY <= 302)
 		{
-			if (nX >= 20 && nX <= 382)       { fByte = 40; fX = 24;  } // F1 CUT
-			else if (nX >= 416 && nX <= 778) { fByte = 36; fX = 420; } // DRIVE/SAT
+			if      (nX >= 20  && nX <= 198) { fByte = 40; fX = 24;  } // F1 CUT
+			else if (nX >= 204 && nX <= 382) { fByte = 42; fX = 208; } // F1 RES
+			else if (nX >= 416 && nX <= 594) { fByte = 41; fX = 420; } // F2 CUT
+			else if (nX >= 600 && nX <= 778) { fByte = 43; fX = 604; } // F2 RES
+		}
+		else if (nY >= 306 && nY <= 346)
+		{
+			if      (nX >= 20  && nX <= 198) { fByte = 44; fX = 24;  } // F1 ENV
+			else if (nX >= 204 && nX <= 382) { fByte = 46; fX = 208; } // KEY TRK
+			else if (nX >= 416 && nX <= 594) { fByte = 48; fX = 420; } // F BAL
+			else if (nX >= 600 && nX <= 778) { fByte = 36; fX = 604; } // DRIVE/SAT
 		}
 		if (fByte >= 0)
 		{
-			State.nDragBarByte = fByte; State.nDragBarX = fX; State.nDragBarW = 354;
+			State.nDragBarByte = fByte; State.nDragBarX = fX; State.nDragBarW = 170;
 			State.nDragBarMin = 0; State.nDragBarMax = 127;
-			int nv = (((int) nX - fX) * 127) / 354;
+			int nv = (((int) nX - fX) * 127) / 170;
 			if (nv < 0) nv = 0;
 			if (nv > 127) nv = 127;
 			State.Patch[fByte] = (u8) nv; outByte = fByte; outVal = nv;
@@ -3252,15 +3414,38 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		return UIActRedraw;
 	}
 
-	// ENV page: click selects AMP ENV / FILT ENV!
+	// ENV page: click selects AMP/FILT ENV + ALL 8 ADSR sliders touch-draggable!
 	if (State.Page == PageEnv)
 	{
 		if (nY >= 50 && nY <= 202)       State.nSelEnv = 0;
 		else if (nY >= 212 && nY <= 364) State.nSelEnv = 1;
+		if (nX >= 560 && nX <= 776)
+		{
+			const u8 aBytes[4] = { 59, 60, 61, 63 };
+			const u8 fBytes[4] = { 54, 55, 56, 58 };
+			int fByte = -1;
+			for (unsigned k = 0; k < 4; k++)
+			{
+				int ry = 82 + (int) k * 28;
+				if ((int) nY >= ry && (int) nY <= ry + 26) fByte = aBytes[k];
+				int fy = 244 + (int) k * 28;
+				if ((int) nY >= fy && (int) nY <= fy + 26) fByte = fBytes[k];
+			}
+			if (fByte >= 0)
+			{
+				State.nDragBarByte = fByte; State.nDragBarX = 566; State.nDragBarW = 204;
+				State.nDragBarMin = 0; State.nDragBarMax = 127;
+				int nv = (((int) nX - 566) * 127) / 204;
+				if (nv < 0) nv = 0;
+				if (nv > 127) nv = 127;
+				State.Patch[fByte] = (u8) nv; outByte = fByte; outVal = nv;
+				return UIActParam;
+			}
+		}
 		return UIActRedraw;
 	}
 
-	// LFO page: click selects LFO 1 / LFO 2 / LFO 3 + ALL 3 AMT bar gauges touch-draggable!
+	// LFO page: click selects LFO 1 / 2 / 3 + ALL 12 sliders (RATE, SHAPE, SYM/DEST, AMT) touch-draggable!
 	if (State.Page == PageLfo)
 	{
 		if (nY >= 50 && nY <= 364)
@@ -3269,22 +3454,28 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			else if (nX >= 274 && nX <= 526) State.nSelLfo = 1;
 			else if (nX >= 538 && nX <= 790) State.nSelLfo = 2;
 		}
-		static const u8 lfoAmtBytes[3] = { 74, 86, 140 };
-		if (nY >= 300 && nY <= 340)
+		static const u8 lfoB[3][4] = { {67,68,71,74}, {79,80,83,86}, {135,136,139,140} };
+		for (unsigned i = 0; i < 3; i++)
 		{
-			for (unsigned i = 0; i < 3; i++)
+			int lx = 24 + (int) i * 264;
+			if ((int) nX >= lx - 4 && (int) nX <= lx + 228)
 			{
-				int lx = 24 + (int) i * 264;
-				if ((int) nX >= lx - 4 && (int) nX <= lx + 228)
+				int row = -1;
+				if      (nY >= 166 && nY <= 202) row = 0;
+				else if (nY >= 203 && nY <= 240) row = 1;
+				else if (nY >= 241 && nY <= 278) row = 2;
+				else if (nY >= 279 && nY <= 318) row = 3;
+				if (row >= 0)
 				{
-					State.nDragBarByte = (int) lfoAmtBytes[i];
+					int fMax = (row == 1) ? 5 : 127;
+					int fByte = (int) lfoB[i][row];
+					State.nDragBarByte = fByte;
 					State.nDragBarX = lx; State.nDragBarW = 224;
-					State.nDragBarMin = 0; State.nDragBarMax = 127;
-					int nv = (((int) nX - lx) * 127) / 224;
+					State.nDragBarMin = 0; State.nDragBarMax = fMax;
+					int nv = (((int) nX - lx) * fMax) / 224;
 					if (nv < 0) nv = 0;
-					if (nv > 127) nv = 127;
-					State.Patch[lfoAmtBytes[i]] = (u8) nv;
-					outByte = (int) lfoAmtBytes[i]; outVal = nv;
+					if (nv > fMax) nv = fMax;
+					State.Patch[fByte] = (u8) nv; outByte = fByte; outVal = nv;
 					return UIActParam;
 				}
 			}

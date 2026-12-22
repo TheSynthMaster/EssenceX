@@ -2804,16 +2804,17 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			unsigned w = 188;
 			if (nX >= x && nX <= x + w && nY >= y && nY <= y + 318)
 			{
-				boolean bWasActive = (State.nActivePart == p);
-				State.nActivePart = p;
 				outByte = (int) p;
-				// Patch box -> select part on first tap; open picker only if already active!
+				// First tap anywhere on an inactive Part strip ONLY selects it!
+				if (State.nActivePart != p)
+				{
+					State.nActivePart = p;
+					State.bPerfEnc6IsTR = FALSE;
+					return UIActPerfSelect;
+				}
+				// Patch box (Part is already active -> open Bank + Patch Picker modal)
 				if (nY >= y + 30 && nY <= y + 62)
 				{
-					if (!bWasActive)
-					{
-						return UIActPerfSelect;
-					}
 					State.nPickPart = p;
 					State.nPickBank = State.Parts[p].nBank % 26u;
 					State.nPickIdx  = State.Parts[p].nPatchIdx & 127u;

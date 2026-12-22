@@ -1913,7 +1913,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.6");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.7");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -2747,9 +2747,20 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		return UIActNone;
 	}
 
-	// Header: persistent PART 1..4 selector (REBOOT moved to GLO!)
+	// Header: tap patch name -> open Bank + Patch Picker modal; PART 1..4 selector
 	if (nY <= 42)
 	{
+		if (nX >= 86 && nX <= 314)
+		{
+			unsigned p = State.nActivePart & 3u;
+			State.nPickPart = p;
+			State.nPickBank = State.Parts[p].nBank % 26u;
+			State.nPickIdx  = State.Parts[p].nPatchIdx & 127u;
+			State.nPickTop  = (State.nPickIdx / 16u) * 16u;
+			State.Modal = ModalPatchPicker;
+			outByte = (int) p;
+			return UIActPerfPickOpen;
+		}
 		for (unsigned p = 0; p < 4; p++)
 		{
 			unsigned px = 318 + p * 76;
@@ -3091,6 +3102,21 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			if (nX >= 16 && nX <= 140)  { State.nPerfTop = (State.nPerfTop >= 8) ? State.nPerfTop - 8 : 0; return UIActRedraw; }
 			if (nX >= 148 && nX <= 272) { State.nPerfTop = (State.nPerfTop + 8 <= PERF_BANK_COUNT - 8) ? State.nPerfTop + 8 : PERF_BANK_COUNT - 8; return UIActRedraw; }
 		}
+		// Right panel: 4 part rows — tap patch name to open Bank + Patch Picker modal
+		for (unsigned p = 0; p < 4; p++)
+		{
+			unsigned ry = 84 + p * 27;
+			if (nX >= 300 && nX <= 778 && nY >= ry && nY <= ry + 24)
+			{
+				State.nPickPart = p;
+				State.nPickBank = State.Parts[p].nBank % 26u;
+				State.nPickIdx  = State.Parts[p].nPatchIdx & 127u;
+				State.nPickTop  = (State.nPickIdx / 16u) * 16u;
+				State.Modal = ModalPatchPicker;
+				outByte = (int) p;
+				return UIActPerfPickOpen;
+			}
+		}
 		// Primary actions: LOAD / SAVE / RENAME / CLEAR
 		if (nY >= 200 && nY <= 238)
 		{
@@ -3180,6 +3206,18 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		}
 		if (State.nBrwsMode == 0)
 		{
+			// Tap patch name in Preview header -> open Bank + Patch Picker modal
+			if (nY >= 90 && nY <= 122 && nX >= 286 && nX <= 668)
+			{
+				unsigned p = State.nActivePart & 3u;
+				State.nPickPart = p;
+				State.nPickBank = State.nBank % 26u;
+				State.nPickIdx  = State.nPatchIdx & 127u;
+				State.nPickTop  = (State.nPickIdx / 16u) * 16u;
+				State.Modal = ModalPatchPicker;
+				outByte = (int) p;
+				return UIActPerfPickOpen;
+			}
 			// RENAME button in Preview header
 			if (nY >= 94 && nY <= 120 && nX >= 676 && nX <= 770)
 			{

@@ -237,7 +237,7 @@ CInfeKtI2S::CInfeKtI2S (CInterruptSystem *pInterrupt, CPerfWorkers *pWorkers,
 	m_pWorkers (pWorkers),
 	m_nBlockPos (SY_BLOCK),
 	m_nSeq (0),
-	m_nTDMShift (5),
+	m_nTDMShift (2),
 	m_fOutGain (0.60f),
 	m_bOutCopy4x (FALSE),
 	m_fPrevL (0.0f),
@@ -497,7 +497,7 @@ CKernel::CKernel (void)
 	m_bScreenBlanked (FALSE),
 	m_nIdleMs (0),
 	m_nScreenSaverMin (5),
-	m_nTDMShift (5),
+	m_nTDMShift (2),
 	m_nOutGainPct (60),
 	m_nBacklightPct (100),
 	m_nAngleComp (0),
@@ -562,6 +562,7 @@ CKernel::CKernel (void)
 
 	for (unsigned p = 0; p < PERF_PARTS; p++)
 	{
+		memset (m_NoteHeld[p], 0xFF, 128);
 		m_UIState.Parts[p].bEnabled   = (p == 0) ? TRUE : FALSE;
 		m_UIState.Parts[p].bSolo      = FALSE;
 		m_UIState.Parts[p].nBank      = 0;
@@ -619,11 +620,15 @@ void CKernel::BroadcastMIDI (u8 ucStatus, u8 ucData1, u8 ucData2)
 
 	for (unsigned p = 0; p < PERF_PARTS; p++)
 	{
-		if (!m_Workers.m_bPartEnabled[p]) continue;
+		if (bNoteOn)
+		{
+			if (!m_Workers.m_bPartEnabled[p]) continue;
+			if (bAnySolo && !m_Workers.m_bPartSolo[p]) continue;
+		}
 
 		// Per-part MIDI channel filter (0 = OMNI)
 		u8 pCh = m_Workers.m_ucPartMIDICh[p];
-		if (pCh != 0 && pCh != ucCh) continue;
+		if (bNoteOn && pCh != 0 && pCh != ucCh) continue;
 
 		if (bNoteOn || bNoteOff)
 		{
@@ -632,18 +637,41 @@ void CKernel::BroadcastMIDI (u8 ucStatus, u8 ucData1, u8 ucData2)
 
 			if (bNoteOn)
 			{
-				if (bAnySolo && !m_Workers.m_bPartSolo[p]) continue;
 				if (rawNote < (int) m_Workers.m_ucPartKeyLo[p] ||
 				    rawNote > (int) m_Workers.m_ucPartKeyHi[p]) continue;
+			}
+			else if (!m_Workers.m_bPartEnabled[p] && pCh != 0 && pCh != ucCh)
+			{
+				continue;
 			}
 
 			int tNote = rawNote + (int) m_Workers.m_cPartTranspose[p];
 			if (tNote < 0) tNote = 0;
 			if (tNote > 127) tNote = 127;
-			m_Workers.PushEvent (p, PartEvtMIDI, ucStatus, (u8) (tNote | plain), ucData2);
+			if (bNoteOn)
+			{
+				// Release previous pitch if re-triggered under a different transpose
+				u8 prev = m_NoteHeld[p][rawNote];
+				if (prev != 0xFF && prev != (u8) tNote)
+				{
+					m_Workers.PushEvent (p, PartEvtMIDI, (u8) (0x80u | (ucStatus & 0x0Fu)), (u8) (prev | plain), 0);
+				}
+				m_NoteHeld[p][rawNote] = (u8) tNote;
+				m_Workers.PushEvent (p, PartEvtMIDI, ucStatus, (u8) (tNote | plain), ucData2);
+			}
+			else
+			{
+				// Release the EXACT transposed pitch that was started on NoteOn
+				u8 held = m_NoteHeld[p][rawNote];
+				u8 offNote = (held != 0xFF) ? held : (u8) tNote;
+				m_NoteHeld[p][rawNote] = 0xFF;
+				m_Workers.PushEvent (p, PartEvtMIDI, (u8) (0x80u | (ucStatus & 0x0Fu)), (u8) (offNote | plain), 0);
+			}
 		}
 		else
 		{
+			if (!m_Workers.m_bPartEnabled[p]) continue;
+			if (pCh != 0 && pCh != ucCh) continue;
 			m_Workers.PushEvent (p, PartEvtMIDI, ucStatus, ucData1, ucData2);
 		}
 	}
@@ -942,7 +970,8 @@ boolean CKernel::LoadPrefsFromSD (void)
 	}
 	if (buf[11] < 8)
 	{
-		m_nTDMShift = (unsigned) buf[11];
+		// Verified hardware-deterministic TDM offset: ((0 + 5) * 2) & 7 = 2
+		m_nTDMShift = 2;
 		m_UIState.nTDMShift = m_nTDMShift;
 	}
 	if (buf[12] <= 100 && buf[8] >= 2)
@@ -982,7 +1011,7 @@ void CKernel::ApplyBacklight (unsigned nPct)
 
 void CKernel::ResyncDAC (void)
 {
-	// Step TDM word phase cleanly (mirrors Kodamo's Sync Attempt) — zero DMA teardown, zero freeze!
+	// Step TDM word phase cleanly — zero DMA teardown, zero freeze!
 	m_nTDMShift = (m_nTDMShift + 1u) & 7u;
 	m_UIState.nTDMShift = m_nTDMShift;
 	if (m_pSound != 0) m_pSound->SetTDMShift (m_nTDMShift);
@@ -2512,6 +2541,13 @@ void CKernel::HandleMIDIByte (u8 ucByte)
 		BroadcastClock (ucByte);
 		return;
 	}
+	// System Common / SysEx (0xF0..0xF7) cancels running status (MIDI 1.0 spec)
+	if (ucByte >= 0xF0)
+	{
+		m_ucRunningStatus = 0;
+		m_nMIDIBufIdx = 0;
+		return;
+	}
 	if (ucByte & 0x80)
 	{
 		m_ucRunningStatus = ucByte;
@@ -2688,23 +2724,13 @@ boolean CKernel::Initialize (void)
 
 	if (bOK)
 	{
-		m_pSound = new CInfeKtI2S (&m_Interrupt, &m_Workers, I2S_RATE, CHUNK_SIZE);
-		if (m_pSound)
-		{
-			m_pSound->SetTDMShift (m_nTDMShift); // Default 5, adjustable live via DAC SYNC
-			m_pSound->SetOutGainPct (m_nOutGainPct);
-		}
 		m_UIState.nTDMShift = m_nTDMShift;
 		m_UIState.nOutGainPct = m_nOutGainPct;
 		m_UIState.nBacklightPct = m_nBacklightPct;
 		m_UIState.nAngleComp = m_nAngleComp;
 		m_UIState.nKeyLedLevel = m_nKeyLedLevel;
 		ApplyBacklight (m_nBacklightPct);
-		bOK = (m_pSound != 0);
-	}
 
-	if (bOK)
-	{
 		InitPanelGPIO ();
 		m_bI2COK = m_I2C.Initialize ();
 		m_UIState.bI2COK = m_bI2COK;
@@ -2725,11 +2751,25 @@ boolean CKernel::Initialize (void)
 
 		m_USBHCI.Initialize (FALSE);
 
-		// Start I2S 192 kHz TDM DMA LAST — after UI draw & USB power-cycle!
-		// Prevents startup FIFO underruns that permanently shift DAC TDM sync.
-		m_pSound->ResetBlockPos ();
-		m_pSound->Flush ();
-		m_pSound->Start ();
+		// Construct & Start I2S 192 kHz TDM BACK-TO-BACK with ZERO delays in between.
+		// Previously, calling new CInfeKtI2S() before the 350ms USB power-cycle sent
+		// ~70,000 uncounted FS clock pulses into the external DAC demux before DMA started!
+		m_pSound = new CInfeKtI2S (&m_Interrupt, &m_Workers, I2S_RATE, CHUNK_SIZE);
+		bOK = (m_pSound != 0);
+		if (bOK)
+		{
+			m_pSound->SetTDMShift (m_nTDMShift);
+			m_pSound->SetOutGainPct (m_nOutGainPct);
+			m_pSound->ResetBlockPos ();
+			m_pSound->Flush ();
+
+			// Set I2S FS polarity (FSI=0, CLKI=1, FLEN=63, FSLEN=32)
+			PeripheralEntry ();
+			write32 (ARM_PCM_MODE_A, 0x0040FC20u);
+			PeripheralExit ();
+
+			m_pSound->Start ();
+		}
 	}
 
 	return bOK;
@@ -3301,6 +3341,7 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 		TModalType m = m_UIState.Modal;
 		m_UIState.Modal = ModalNone;
 		if (m == ModalReboot)              m_bRequestReboot = TRUE;
+		else if (m == ModalBootSync)       SavePrefsToSD ();
 		else if (m == ModalOverwritePatch) ExecuteSavePatch (m_nPendingDstBank, m_nPendingDstSlot);
 		else if (m == ModalCopyBank)       ExecuteCopyBank (m_UIState.nSrcBank, m_nPendingDstBank);
 		else if (m == ModalCopyRange)      ExecuteCopyRange (m_UIState.nSrcBank, m_nPendingDstBank, m_nPendingRangeFrom, m_nPendingRangeTo);

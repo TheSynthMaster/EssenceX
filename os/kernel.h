@@ -305,6 +305,7 @@ private:
 	u8			m_PartPatch[PERF_PARTS][256];	// true live 256-byte patch per Part
 	TPerfPartUI		m_ClipPartMeta;		// source Part metadata for full Part copy in MULTI
 	boolean			m_bClipHasPartMeta;
+	u8			m_NoteHeld[PERF_PARTS][128];	// exact transposed note sent on NoteOn (0xFF = not held)
 
 	static CKernel		*s_pThis;
 };

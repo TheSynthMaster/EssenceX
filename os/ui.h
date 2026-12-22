@@ -47,7 +47,8 @@ enum TModalType
 	ModalCopyScope,
 	ModalInstallSD,
 	ModalKeyRange,
-	ModalRename
+	ModalRename,
+	ModalBootSync
 };
 
 enum TRenameTarget

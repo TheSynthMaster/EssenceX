@@ -1730,7 +1730,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v8.3");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v8.5");
 
 	DrawPillButton (254, y4, 122, 52, "OS -> SD", TRUE, COL_GREEN);
 
@@ -1804,6 +1804,23 @@ void CEssenceUI::DrawModal (const TUIState &State)
 	if (State.Modal == ModalRename)
 	{
 		DrawRenameModal (State);
+		return;
+	}
+
+	if (State.Modal == ModalBootSync)
+	{
+		m_pG->DrawRect (100, 118, 600, 212, COLOR2D (14, 18, 24));
+		m_pG->DrawRectOutline (100, 118, 600, 212, COL_AMBER);
+		m_pG->DrawRect (100, 118, 600, 4, COL_AMBER);
+
+		CString hdr;
+		hdr.Format ("DAC SYNC CHECK   (SHIFT: %u / 7)", State.nTDMShift & 7u);
+		m_pG->DrawText (400, 146, COL_AMBER, (const char *) hdr, C2DGraphics::AlignCenter);
+		m_pG->DrawText (400, 184, COL_TXT, "Press SYNC until sound is correct from both channels", C2DGraphics::AlignCenter);
+		m_pG->DrawText (400, 206, COL_TXT_DIM, "Play a MIDI note or press NOTE button to listen", C2DGraphics::AlignCenter);
+
+		DrawPillButton (128, 244, 340, 56, "SYNC (PRESS TILL OK)", TRUE, COL_CYAN);
+		DrawPillButton (488, 244, 184, 56, "OK", TRUE, COL_GREEN);
 		return;
 	}
 
@@ -2413,6 +2430,15 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 				if (nX >= 456 && nX <= 536) { State.RenameBuf[0] = 0; return UIActRedraw; }
 				if (nX >= 544 && nX <= 638) return UIActModalCancel;
 				if (nX >= 646 && nX <= 740) return UIActRenameApply;
+			}
+			return UIActNone;
+		}
+		if (State.Modal == ModalBootSync)
+		{
+			if (nY >= 244 && nY <= 300)
+			{
+				if (nX >= 128 && nX <= 468) return UIActDACSync;
+				if (nX >= 488 && nX <= 672) return UIActModalConfirm;
 			}
 			return UIActNone;
 		}

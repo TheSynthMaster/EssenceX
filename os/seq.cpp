@@ -281,8 +281,8 @@ void CArpSequencer::HandleNote (sy_synth *pSynth, u8 ucStatus, u8 ucNote, u8 ucV
 	if (bOn) AddFinger (ucNote);
 	else     RemoveFinger (ucNote);
 
-	// If stopped, pass through normally to synth engine
-	if (!m_bPlaying)
+	// Always forward NoteOff even if sequencer started while a key was held
+	if (!m_bPlaying || bOff)
 	{
 		if (m_pMIDIOut) m_pMIDIOut (m_pMIDIArg, ucStatus, ucNote, ucVel, FALSE);
 		else sy_midi (pSynth, ucStatus, ucNote, ucVel);

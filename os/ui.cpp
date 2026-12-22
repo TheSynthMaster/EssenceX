@@ -204,23 +204,61 @@ static const TKnobDef s_Lfo3Enc[6] = {
 	{ "",          0, 0,   0, FALSE }
 };
 
+static const TKnobDef s_FxDrsEnc[6] = {
+	{ "D/R MOD", 112, 0,   4, FALSE },
+	{ "D/R SND", 113, 0, 127, FALSE },
+	{ "D/R TIM", 114, 0, 127, FALSE },
+	{ "D/R FDB", 115, 0, 127, FALSE },
+	{ "",          0, 0,   0, FALSE },
+	{ "",          0, 0,   0, FALSE }
+};
+
+static const TKnobDef s_FxChoEnc[6] = {
+	{ "CH MIX",  105, 0, 127, FALSE },
+	{ "CH RATE", 106, 0, 127, FALSE },
+	{ "CH DEP",  107, 0, 127, FALSE },
+	{ "CH FDBK", 109, 0, 127, TRUE  },
+	{ "",          0, 0,   0, FALSE },
+	{ "",          0, 0,   0, FALSE }
+};
+
+static const TKnobDef s_FxPhsEnc[6] = {
+	{ "PH MIX",  212, 0, 127, FALSE },
+	{ "PH RATE", 214, 0, 127, FALSE },
+	{ "PH DEP",  215, 0, 127, FALSE },
+	{ "",          0, 0,   0, FALSE },
+	{ "",          0, 0,   0, FALSE },
+	{ "",          0, 0,   0, FALSE }
+};
+
+static const TKnobDef s_FxDrvEnc[6] = {
+	{ "DRIVE",    36, 0, 127, FALSE },
+	{ "",          0, 0,   0, FALSE },
+	{ "",          0, 0,   0, FALSE },
+	{ "",          0, 0,   0, FALSE },
+	{ "",          0, 0,   0, FALSE },
+	{ "",          0, 0,   0, FALSE }
+};
+
+static const TKnobDef *GetFxKnobs (int nSelFx)
+{
+	if (nSelFx == 1) return s_FxChoEnc;
+	if (nSelFx == 2) return s_FxPhsEnc;
+	if (nSelFx == 3) return s_FxDrvEnc;
+	return s_FxDrsEnc;
+}
+
 static const TKnobDef *GetCtxKnobs (const TUIState &State)
 {
 	if (State.Page == PageOsc)  return GetOscKnobs (State.nSelOsc);
 	if (State.Page == PageFilt) return (State.nSelFilt == 1) ? s_Filt2Enc : s_Filt1Enc;
 	if (State.Page == PageEnv)  return (State.nSelEnv  == 1) ? s_EnvFltEnc : s_EnvAmpEnc;
 	if (State.Page == PageLfo)  return (State.nSelLfo  == 1) ? s_Lfo2Enc : (State.nSelLfo == 2 ? s_Lfo3Enc : s_Lfo1Enc);
+	if (State.Page == PageFx)   return GetFxKnobs (State.nSelFx);
 	return 0;
 }
 
-static const TKnobDef s_FxEnc[6] = {
-	{ "D/R SND", 113, 0, 127, FALSE },
-	{ "D/R TIM", 114, 0, 127, FALSE },
-	{ "D/R FDB", 115, 0, 127, FALSE },
-	{ "CH MIX",  105, 0, 127, FALSE },
-	{ "PH MIX",  212, 0, 127, FALSE },
-	{ "CH DEP",  107, 0, 127, FALSE }
-};
+static const TKnobDef *const s_FxEnc = s_FxDrsEnc;
 
 static const TKnobDef s_ArpEnc[6] = {
 	{ "MODE",    129, 0,   6, FALSE },
@@ -344,6 +382,8 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 			CopyStr (pValBuf, s_FltRout[val & 3], 16);
 		else if (State.Page == PageLfo && idx == 1)
 			CopyStr (pValBuf, s_LfoShp[val % 6], 16);
+		else if (State.Page == PageFx && State.nSelFx == 0 && idx == 0)
+			CopyStr (pValBuf, s_DrMode[val % 5], 16);
 		else if (State.Page == PageArp && idx == 0)
 			CopyStr (pValBuf, s_ArpMode[val % 7], 16);
 		else if (State.Page == PageArp && idx == 2)
@@ -1395,7 +1435,8 @@ void CEssenceUI::DrawFxPage (const TUIState &State)
 	// =========================================================================
 	// Column 1 (x=10, w=134): DRIVE (Stage 1)
 	// =========================================================================
-	DrawSelCard (10, 82, 134, 282, State.nSelFx == 2, COL_RED);
+	const boolean bSelDrv = (State.nSelFx == 3);
+	DrawSelCard (10, 82, 134, 282, bSelDrv, COL_RED);
 	m_pG->DrawText (20, 92, COL_RED, T (K_FX_DRIVE));
 
 	int sx0 = 20, sy0 = 114, sw = 114, sh = 148;
@@ -1415,14 +1456,16 @@ void CEssenceUI::DrawFxPage (const TUIState &State)
 		prevDY = yy;
 	}
 
+	if (bSelDrv) DrawBadge (20, 292, 0, TRUE);
 	s.Format ("%s: %u", T (K_FX_DRIVE), (unsigned) drive);
-	m_pG->DrawText (20, 294, COL_RED, (const char *) s);
+	m_pG->DrawText (bSelDrv ? 44 : 20, 294, COL_RED, (const char *) s);
 	DrawBarGauge (20, 318, 114, 14, (int) drive, 0, 127, FALSE, COL_RED);
 
 	// =========================================================================
 	// Column 2 (x=152, w=206): CHORUS (Stage 2)
 	// =========================================================================
-	DrawSelCard (152, 82, 206, 282, State.nSelFx == 1, COL_GREEN);
+	const boolean bSelCho = (State.nSelFx == 1);
+	DrawSelCard (152, 82, 206, 282, bSelCho, COL_GREEN);
 	m_pG->DrawText (162, 92, COL_GREEN, T (K_FX_CHORUS));
 
 	int cx = 162, cy = 114, cw = 186, ch = 92;
@@ -1450,29 +1493,33 @@ void CEssenceUI::DrawFxPage (const TUIState &State)
 		prevRY = yR;
 	}
 
-	DrawBadge (162, 216, 3, TRUE);
+	if (bSelCho) DrawBadge (162, 216, 0, TRUE);
 	s.Format ("%s: %u", T (K_FX_MIX), (unsigned) chMix);
-	m_pG->DrawText (186, 217, COL_TXT, (const char *) s);
+	m_pG->DrawText (bSelCho ? 186 : 162, 217, bSelCho ? COL_TXT : COL_TXT_DIM, (const char *) s);
 	DrawBarGauge (162, 236, 186, 11, (int) chMix, 0, 127, FALSE, COL_GREEN);
 
+	if (bSelCho) DrawBadge (162, 255, 1, TRUE);
 	s.Format ("%s: %u", T (K_FX_RATE), (unsigned) chRate);
-	m_pG->DrawText (162, 258, COL_TXT_DIM, (const char *) s);
+	m_pG->DrawText (bSelCho ? 186 : 162, 258, bSelCho ? COL_TXT : COL_TXT_DIM, (const char *) s);
 	DrawBarGauge (162, 274, 186, 9, (int) chRate, 0, 127, FALSE, COL_CYAN);
 
-	DrawBadge (162, 290, 5, TRUE);
+	if (bSelCho) DrawBadge (162, 290, 2, TRUE);
 	s.Format ("%s: %u", T (K_FX_DEPTH), (unsigned) chDep);
-	m_pG->DrawText (186, 291, COL_TXT, (const char *) s);
+	m_pG->DrawText (bSelCho ? 186 : 162, 291, bSelCho ? COL_TXT : COL_TXT_DIM, (const char *) s);
 	DrawBarGauge (162, 310, 186, 11, (int) chDep, 0, 127, FALSE, COL_GREEN);
 
+	if (bSelCho) DrawBadge (162, 327, 3, TRUE);
 	s.Format ("%s: %d", T (K_FX_FDBK), (int) chFdbk - 64);
-	m_pG->DrawText (162, 330, COL_TXT_DIM, (const char *) s);
+	m_pG->DrawText (bSelCho ? 186 : 162, 330, bSelCho ? COL_TXT : COL_TXT_DIM, (const char *) s);
 	DrawBarGauge (162, 346, 186, 9, (int) chFdbk, 0, 127, TRUE, COL_AMBER);
 
 	// =========================================================================
 	// Column 3 (x=366, w=220): DELAY / REVERB / SHIMMER (Stage 3)
 	// =========================================================================
-	DrawSelCard (366, 82, 220, 282, State.nSelFx == 0, COL_CYAN);
-	m_pG->DrawText (376, 92, COL_CYAN, T (K_FX_DRS_TITLE));
+	const boolean bSelDrs = (State.nSelFx == 0);
+	DrawSelCard (366, 82, 220, 282, bSelDrs, COL_CYAN);
+	if (bSelDrs) DrawBadge (376, 90, 0, TRUE);
+	m_pG->DrawText (bSelDrs ? 400 : 376, 92, COL_CYAN, T (K_FX_DRS_TITLE));
 
 	for (unsigned m = 0; m < 5; m++)
 	{
@@ -1517,25 +1564,26 @@ void CEssenceUI::DrawFxPage (const TUIState &State)
 		}
 	}
 
-	DrawBadge (376, 216, 0, TRUE);
+	if (bSelDrs) DrawBadge (376, 216, 1, TRUE);
 	s.Format ("%s: %u", T (K_FX_SEND), (unsigned) drSend);
-	m_pG->DrawText (400, 217, COL_TXT, (const char *) s);
+	m_pG->DrawText (bSelDrs ? 400 : 376, 217, bSelDrs ? COL_TXT : COL_TXT_DIM, (const char *) s);
 	DrawBarGauge (376, 236, 200, 11, (int) drSend, 0, 127, FALSE, COL_CYAN);
 
-	DrawBadge (376, 258, 1, TRUE);
+	if (bSelDrs) DrawBadge (376, 258, 2, TRUE);
 	s.Format ("%s: %u", T (K_FX_TIME), (unsigned) drTime);
-	m_pG->DrawText (400, 259, COL_TXT, (const char *) s);
+	m_pG->DrawText (bSelDrs ? 400 : 376, 259, bSelDrs ? COL_TXT : COL_TXT_DIM, (const char *) s);
 	DrawBarGauge (376, 278, 200, 11, (int) drTime, 0, 127, FALSE, COL_CYAN);
 
-	DrawBadge (376, 300, 2, TRUE);
+	if (bSelDrs) DrawBadge (376, 300, 3, TRUE);
 	s.Format ("%s: %u", T (K_FX_FDBK), (unsigned) drFdbk);
-	m_pG->DrawText (400, 301, COL_TXT, (const char *) s);
+	m_pG->DrawText (bSelDrs ? 400 : 376, 301, bSelDrs ? COL_TXT : COL_TXT_DIM, (const char *) s);
 	DrawBarGauge (376, 320, 200, 11, (int) drFdbk, 0, 127, FALSE, COL_GREEN);
 
 	// =========================================================================
 	// Column 4 (x=594, w=196): PHASER (Stage 4)
 	// =========================================================================
-	DrawSelCard (594, 82, 196, 282, State.nSelFx == 2, COL_AMBER);
+	const boolean bSelPhs = (State.nSelFx == 2);
+	DrawSelCard (594, 82, 196, 282, bSelPhs, COL_AMBER);
 	m_pG->DrawText (604, 92, COL_AMBER, "PHASER");
 
 	int px0 = 604, py0 = 114, pw = 176, ph = 92;
@@ -1552,17 +1600,19 @@ void CEssenceUI::DrawFxPage (const TUIState &State)
 		m_pG->DrawLine (px0 + 1 + x, py0 + 14, px0 + 1 + x, yy, COL_AMBER);
 	}
 
-	DrawBadge (604, 216, 4, TRUE);
+	if (bSelPhs) DrawBadge (604, 216, 0, TRUE);
 	s.Format ("PH %s: %u", T (K_FX_MIX), (unsigned) phMix);
-	m_pG->DrawText (628, 217, COL_TXT, (const char *) s);
+	m_pG->DrawText (bSelPhs ? 628 : 604, 217, bSelPhs ? COL_TXT : COL_TXT_DIM, (const char *) s);
 	DrawBarGauge (604, 236, 176, 11, (int) phMix, 0, 127, FALSE, COL_AMBER);
 
+	if (bSelPhs) DrawBadge (604, 256, 1, TRUE);
 	s.Format ("PH %s: %u", T (K_FX_RATE), (unsigned) phRate);
-	m_pG->DrawText (604, 258, COL_TXT_DIM, (const char *) s);
+	m_pG->DrawText (bSelPhs ? 628 : 604, 258, bSelPhs ? COL_TXT : COL_TXT_DIM, (const char *) s);
 	DrawBarGauge (604, 278, 176, 11, (int) phRate, 0, 127, FALSE, COL_AMBER);
 
+	if (bSelPhs) DrawBadge (604, 298, 2, TRUE);
 	s.Format ("PH %s: %u", T (K_FX_DEPTH), (unsigned) phDep);
-	m_pG->DrawText (604, 300, COL_TXT_DIM, (const char *) s);
+	m_pG->DrawText (bSelPhs ? 628 : 604, 300, bSelPhs ? COL_TXT : COL_TXT_DIM, (const char *) s);
 	DrawBarGauge (604, 320, 176, 11, (int) phDep, 0, 127, FALSE, COL_AMBER);
 }
 
@@ -1861,7 +1911,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.2");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.3");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -3221,7 +3271,7 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		if (nY >= 82 && nY <= 364)
 		{
 			int newFx = State.nSelFx;
-			if      (nX >= 10  && nX <= 144) newFx = 2; // DRIVE
+			if      (nX >= 10  && nX <= 144) newFx = 3; // DRIVE
 			else if (nX >= 152 && nX <= 358) newFx = 1; // CHORUS
 			else if (nX >= 366 && nX <= 586) newFx = 0; // D/R/S
 			else if (nX >= 594 && nX <= 790) newFx = 2; // PHASER
@@ -3311,10 +3361,9 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			State.nDragBarByte = fByte;
 			State.nDragBarX = fX;
 			State.nDragBarW = fW;
-			State.nDragBarW = 228;
 			State.nDragBarMin = 0;
 			State.nDragBarMax = 127;
-			int nv = (((int) nX - fX) * 127) / 228;
+			int nv = (((int) nX - fX) * 127) / fW;
 			if (nv < 0) nv = 0;
 			if (nv > 127) nv = 127;
 			State.Patch[fByte] = (u8) nv;

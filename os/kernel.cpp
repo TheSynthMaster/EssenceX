@@ -729,7 +729,7 @@ void CKernel::GetEditContext (EEditElemType &outType, int &outIdx) const
 	case PageEnv:  outType = EE_ENV;      outIdx = m_UIState.nSelEnv;  break;
 	case PageLfo:  outType = EE_LFO;      outIdx = m_UIState.nSelLfo;  break;
 	case PageMod:  outType = EE_MOD_SLOT; outIdx = m_UIState.nModSlot; break;
-	case PageFx:   outType = EE_FX;       outIdx = m_UIState.nSelFx;   break;
+	case PageFx:   outType = EE_FX;       outIdx = (m_UIState.nSelFx == 3) ? 2 : m_UIState.nSelFx; break;
 	case PageArp:  outType = EE_ARP;      outIdx = 0;                  break;
 	case PageSeq:  outType = EE_SEQ;      outIdx = 0;                  break;
 	default:       outType = EE_NONE;     outIdx = 0;                  break;

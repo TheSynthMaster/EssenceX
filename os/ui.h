@@ -107,7 +107,7 @@ struct TUIState
 	int		nSelFilt;	// 0=FILTER 1, 1=FILTER 2/SAT
 	int		nSelEnv;	// 0=AMP ENV, 1=FILT ENV
 	int		nSelLfo;	// 0=LFO 1, 1=LFO 2, 2=LFO 3
-	int		nSelFx;		// 0=D/R/S, 1=CHORUS, 2=PHASER/DRIVE
+	int		nSelFx;		// 0=D/R/S, 1=CHORUS, 2=PHASER, 3=DRIVE
 	char		ToastMsg[48];	// Global transient editing feedback banner
 	boolean		bToastWarn;	// TRUE = amber/red warning toast
 	boolean		bMouseActive;	// USB mouse connected & moved

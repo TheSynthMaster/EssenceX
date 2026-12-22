@@ -13,6 +13,7 @@
 enum TUIPage
 {
 	PagePerf = 0,	// MULTI (4-Part / 4-Core Console Mixer) - Default boot page!
+	PagePerfMgr,	// PERF  (Performance Bank Manager: Load / Save / Rename / Selective Copy)
 	PageHome,	// PATCH (Active part 2x2 live overview dashboard)
 	PagePatch,	// BRWS  (26-Bank A-Z Browser + Save / Copy / Restore)
 	PageOsc,	// OSC   (OSC 1-3 + FM + Sub/Noise)
@@ -28,6 +29,8 @@ enum TUIPage
 	PageCount
 };
 
+#define PERF_BANK_COUNT	32
+
 enum TModalType
 {
 	ModalNone = 0,
@@ -42,7 +45,16 @@ enum TModalType
 	ModalPasteConfirm,
 	ModalRecallConfirm,
 	ModalCopyScope,
-	ModalInstallSD
+	ModalInstallSD,
+	ModalKeyRange,
+	ModalRename
+};
+
+enum TRenameTarget
+{
+	RenameNone = 0,
+	RenamePatch,
+	RenamePerf
 };
 
 struct TKnobDef
@@ -138,6 +150,29 @@ struct TUIState
 	char		ModalBtn1[24];
 	char		ModalBtn2[24];
 
+	// 88-key Piano Range Picker (ModalKeyRange)
+	unsigned	nKeyRangePart;		// 0..3
+	u8		ucKeyRangeLo;		// working low MIDI note (21..108)
+	u8		ucKeyRangeHi;		// working high MIDI note (21..108)
+	u8		ucKeyDragAnchor;	// anchor note during swipe
+	boolean		bKeyDragging;
+
+	// Virtual QWERTY Keyboard (ModalRename)
+	TRenameTarget	RenameTarget;
+	char		RenameBuf[20];
+	unsigned	nRenameMaxLen;		// 10 for Virus patch, 16 for performance
+	boolean		bRenameShift;
+
+	// Performance Bank Manager (PERF tab, SD:/ESSOSPRF.BIN)
+	unsigned	nPerfSlot;		// 0..31 currently selected slot
+	unsigned	nPerfTop;		// scroll offset in list
+	unsigned	nPerfDstSlot;		// 0..31 copy destination slot
+	unsigned	nPerfCopyMask;		// bit 0..3 = Parts 1..4 selected for copy
+	const char	*(*pGetPerfName)(unsigned nIdx, char *pBuf);
+	boolean		(*pIsPerfUsed)(unsigned nIdx);
+	const TPerfPartUI *(*pGetPerfPart)(unsigned nIdx, unsigned nPart);
+	const char	*(*pGetPerfPartPatchName)(unsigned nIdx, unsigned nPart, char *pBuf);
+
 	// Live I2C1 (0x08) encoder diagnostic
 	boolean		bI2COK;
 	int		nI2CLastRet;
@@ -231,7 +266,13 @@ enum TUIAction
 	UIActCopySingle = 57,
 	UIActCopyAll = 58,
 	UIActSoftThruToggle = 59,
-	UIActInstallSD = 60
+	UIActInstallSD = 60,
+	UIActKeyRangeApply = 61,
+	UIActRenameApply = 62,
+	UIActPerfLoad = 63,
+	UIActPerfSave = 64,
+	UIActPerfClear = 65,
+	UIActPerfCopy = 66
 };
 
 class CEssenceUI
@@ -273,7 +314,10 @@ private:
 
 	void DrawHomePage (const TUIState &State);
 	void DrawPerfPage (const TUIState &State);
+	void DrawPerfMgrPage (const TUIState &State);
 	void DrawPatchPage (const TUIState &State);
+	void DrawKeyRangeModal (const TUIState &State);
+	void DrawRenameModal (const TUIState &State);
 	void DrawOscPage (const TUIState &State);
 	void DrawFiltPage (const TUIState &State);
 	void DrawEnvPage (const TUIState &State);

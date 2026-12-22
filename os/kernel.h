@@ -148,6 +148,15 @@ private:
 	volatile unsigned m_nCPUPercent;
 };
 
+struct TPerformance
+{
+	u8		ucUsed;
+	char		szName[17];		// 16 chars + NUL
+	u16		nBPM;
+	TPerfPartUI	Parts[PERF_PARTS];
+	u8		Patch[PERF_PARTS][256];
+};
+
 class CKernel
 {
 public:
@@ -186,6 +195,17 @@ private:
 	void SetStatusToast (const char *pMsg);
 	boolean LoadBanksFromSD (void);
 	boolean SaveBanksToSD (const char *pSubMsg);
+	boolean LoadPerfsFromSD (void);
+	boolean SavePerfsToSD (const char *pSubMsg);
+	void ExecuteLoadPerf (unsigned nSlot);
+	void ExecuteSavePerf (unsigned nSlot);
+	void ExecuteClearPerf (unsigned nSlot);
+	void ExecuteCopyPerf (unsigned nSrcSlot, unsigned nDstSlot, unsigned nMask);
+	void InitDefaultPerfs (void);
+	static const char *GetPerfName (unsigned nIdx, char *pBuf);
+	static boolean IsPerfUsed (unsigned nIdx);
+	static const TPerfPartUI *GetPerfPart (unsigned nIdx, unsigned nPart);
+	static const char *GetPerfPartPatchName (unsigned nIdx, unsigned nPart, char *pBuf);
 	boolean LoadPrefsFromSD (void);
 	boolean SavePrefsToSD (void);
 	void ResyncDAC (void);
@@ -265,6 +285,7 @@ private:
 
 	u8			*m_pBanks;		// 26 * 128 * 256 bytes (A..Z)
 	u8			m_BankUsed[26][128];	// 1 = populated, 0 = empty
+	TPerformance		*m_pPerfs;		// 32 Performances (SD:/ESSOSPRF.BIN)
 	unsigned		m_nPendingDstBank;
 	unsigned		m_nPendingDstSlot;
 	unsigned		m_nPendingRangeFrom;

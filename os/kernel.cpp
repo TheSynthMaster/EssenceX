@@ -547,6 +547,16 @@ CKernel::CKernel (void)
 	m_UIState.nRangeEnd = 15;
 	m_UIState.pGetPatchName = GetBankPatchName;
 	m_UIState.pIsSlotUsed = IsBankSlotUsed;
+	m_UIState.pGetPerfName = GetPerfName;
+	m_UIState.pIsPerfUsed = IsPerfUsed;
+	m_UIState.pGetPerfPart = GetPerfPart;
+	m_UIState.pGetPerfPartPatchName = GetPerfPartPatchName;
+	m_UIState.nPerfSlot = 0;
+	m_UIState.nPerfTop = 0;
+	m_UIState.nPerfDstSlot = 1;
+	m_UIState.nPerfCopyMask = 0x0Fu;
+	m_pPerfs = new TPerformance[PERF_BANK_COUNT];
+	InitDefaultPerfs ();
 	m_UIState.pSeq = &m_Seq;
 	m_Seq.SetMIDIOutput (SeqMIDIOutStub, this);
 
@@ -583,6 +593,8 @@ CKernel::~CKernel (void)
 	delete m_pSound;
 	delete[] m_pBanks;
 	m_pBanks = 0;
+	delete[] m_pPerfs;
+	m_pPerfs = 0;
 	s_pAllBanks = 0;
 	s_pBankUsed = 0;
 	for (unsigned p = 0; p < PERF_PARTS; p++)
@@ -961,7 +973,6 @@ boolean CKernel::LoadPrefsFromSD (void)
 
 void CKernel::ApplyBacklight (unsigned nPct)
 {
-	if (nPct < 10u) nPct = 10u;
 	if (nPct > 100u) nPct = 100u;
 	CBcmPropertyTags Tags;
 	TPropertyTagSimple Tag;
@@ -1162,6 +1173,240 @@ boolean CKernel::SaveBanksToSD (const char *pSubMsg)
 	if (!bOK) SetStatusToast (I18nT (m_Lang, K_TOAST_SD_WRITE));
 	m_bUIChanged = TRUE;
 	return bOK;
+}
+
+// ============================================================================
+// Performance Bank Manager (32 slots, SD:/ESSOSPRF.BIN)
+// ============================================================================
+void CKernel::InitDefaultPerfs (void)
+{
+	if (!m_pPerfs) return;
+	memset (m_pPerfs, 0, sizeof (TPerformance) * PERF_BANK_COUNT);
+	for (unsigned i = 0; i < PERF_BANK_COUNT; i++)
+	{
+		CString nm;
+		nm.Format ("--- Empty ---");
+		strncpy (m_pPerfs[i].szName, (const char *) nm, 16);
+		m_pPerfs[i].szName[16] = 0;
+		m_pPerfs[i].nBPM = 120;
+	}
+}
+
+const char *CKernel::GetPerfName (unsigned nIdx, char *pBuf)
+{
+	if (!s_pThis || !s_pThis->m_pPerfs || nIdx >= PERF_BANK_COUNT)
+	{
+		strcpy (pBuf, "---");
+		return pBuf;
+	}
+	memcpy (pBuf, s_pThis->m_pPerfs[nIdx].szName, 17);
+	return pBuf;
+}
+
+boolean CKernel::IsPerfUsed (unsigned nIdx)
+{
+	if (!s_pThis || !s_pThis->m_pPerfs || nIdx >= PERF_BANK_COUNT) return FALSE;
+	return s_pThis->m_pPerfs[nIdx].ucUsed != 0;
+}
+
+const TPerfPartUI *CKernel::GetPerfPart (unsigned nIdx, unsigned nPart)
+{
+	if (!s_pThis || !s_pThis->m_pPerfs || nIdx >= PERF_BANK_COUNT || nPart >= PERF_PARTS) return 0;
+	if (!s_pThis->m_pPerfs[nIdx].ucUsed) return 0;
+	return &s_pThis->m_pPerfs[nIdx].Parts[nPart];
+}
+
+const char *CKernel::GetPerfPartPatchName (unsigned nIdx, unsigned nPart, char *pBuf)
+{
+	if (!s_pThis || !s_pThis->m_pPerfs || nIdx >= PERF_BANK_COUNT || nPart >= PERF_PARTS || !s_pThis->m_pPerfs[nIdx].ucUsed)
+	{
+		strcpy (pBuf, "---");
+		return pBuf;
+	}
+	const u8 *p = s_pThis->m_pPerfs[nIdx].Patch[nPart];
+	for (int i = 0; i < 10; i++)
+	{
+		u8 c = p[240 + i];
+		pBuf[i] = (c >= 32 && c < 127) ? (char) c : ' ';
+	}
+	pBuf[10] = 0;
+	return pBuf;
+}
+
+boolean CKernel::LoadPerfsFromSD (void)
+{
+	if (!m_bSDReady || !m_pPerfs) return FALSE;
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0) return FALSE;
+
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart)) return FALSE;
+
+	unsigned h = FS.FileOpen ("ESSOSPRF.BIN");
+	if (h == 0) { FS.UnMount (); return FALSE; }
+
+	u8 hdr[16];
+	boolean bOK = (FS.FileRead (h, hdr, 16) == 16) && (memcmp (hdr, "ESOSPRF1", 8) == 0);
+	if (bOK)
+	{
+		const unsigned nTotal = (unsigned) (sizeof (TPerformance) * PERF_BANK_COUNT);
+		u8 *pDst = (u8 *) m_pPerfs;
+		unsigned nDone = 0;
+		while (nDone < nTotal)
+		{
+			unsigned nChunk = (nTotal - nDone > 32768u) ? 32768u : (nTotal - nDone);
+			unsigned rd = FS.FileRead (h, pDst + nDone, nChunk);
+			if (rd == 0 || rd == 0xFFFFFFFF) { bOK = FALSE; break; }
+			nDone += rd;
+		}
+	}
+	FS.FileClose (h);
+	FS.UnMount ();
+	if (!bOK) InitDefaultPerfs ();
+	return bOK;
+}
+
+boolean CKernel::SavePerfsToSD (const char *pSubMsg)
+{
+	if (!m_bSDReady || !m_pPerfs) return FALSE;
+	m_UI.DrawSavingBanner (pSubMsg ? pSubMsg : "Saving Performances to SD:/ESSOSPRF.BIN...", m_Lang);
+
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0) return FALSE;
+
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart)) return FALSE;
+
+	unsigned h = FS.FileCreate ("ESSOSPRF.BIN");
+	if (h == 0) { FS.UnMount (); return FALSE; }
+
+	u8 hdr[16];
+	memset (hdr, 0, sizeof (hdr));
+	memcpy (hdr, "ESOSPRF1", 8);
+	hdr[8] = 1;
+	boolean bOK = (FS.FileWrite (h, hdr, 16) == 16);
+	if (bOK)
+	{
+		const unsigned nTotal = (unsigned) (sizeof (TPerformance) * PERF_BANK_COUNT);
+		const u8 *pSrc = (const u8 *) m_pPerfs;
+		unsigned nDone = 0;
+		while (nDone < nTotal)
+		{
+			unsigned nChunk = (nTotal - nDone > 32768u) ? 32768u : (nTotal - nDone);
+			unsigned wr = FS.FileWrite (h, pSrc + nDone, nChunk);
+			if (wr == 0 || wr == 0xFFFFFFFF) { bOK = FALSE; break; }
+			nDone += wr;
+		}
+	}
+	FS.FileClose (h);
+	FS.UnMount ();
+	m_bUIChanged = TRUE;
+	return bOK;
+}
+
+void CKernel::ExecuteLoadPerf (unsigned nSlot)
+{
+	if (!m_pPerfs || nSlot >= PERF_BANK_COUNT || !m_pPerfs[nSlot].ucUsed)
+	{
+		ShowToast ("PERF SLOT EMPTY!", TRUE);
+		return;
+	}
+	const TPerformance &pf = m_pPerfs[nSlot];
+	for (unsigned p = 0; p < PERF_PARTS; p++)
+	{
+		m_UIState.Parts[p] = pf.Parts[p];
+		m_Workers.m_bPartEnabled[p] = pf.Parts[p].bEnabled;
+		m_Workers.m_bPartSolo[p]    = pf.Parts[p].bSolo;
+		m_Workers.m_ucPartVol[p]    = pf.Parts[p].ucVol;
+		m_Workers.m_ucPartPan[p]    = pf.Parts[p].ucPan;
+		m_Workers.m_ucPartOut[p]    = pf.Parts[p].ucOutput;
+		m_Workers.m_ucPartMIDICh[p] = pf.Parts[p].ucMIDICh;
+		m_Workers.m_ucPartKeyLo[p]  = pf.Parts[p].ucKeyLo;
+		m_Workers.m_ucPartKeyHi[p]  = pf.Parts[p].ucKeyHi;
+		m_Workers.m_cPartTranspose[p] = pf.Parts[p].cTranspose;
+		ApplyPatchSnapshot (p, pf.Patch[p]);
+	}
+	if (pf.nBPM >= 40 && pf.nBPM <= 240)
+	{
+		m_Seq.SetBPM (pf.nBPM);
+		m_UIState.nBPM = pf.nBPM;
+	}
+	SelectActivePart (m_UIState.nActivePart);
+	CString msg; msg.Format ("LOADED P%02u: %s", nSlot + 1, pf.szName);
+	ShowToast ((const char *) msg);
+}
+
+void CKernel::ExecuteSavePerf (unsigned nSlot)
+{
+	if (!m_pPerfs || nSlot >= PERF_BANK_COUNT) return;
+	TPerformance &pf = m_pPerfs[nSlot];
+	if (!pf.ucUsed || strncmp (pf.szName, "---", 3) == 0)
+	{
+		CString nm; nm.Format ("Perf %02u", nSlot + 1);
+		strncpy (pf.szName, (const char *) nm, 16);
+		pf.szName[16] = 0;
+	}
+	pf.ucUsed = 1;
+	pf.nBPM = (u16) m_Seq.GetBPM ();
+	for (unsigned p = 0; p < PERF_PARTS; p++)
+	{
+		pf.Parts[p] = m_UIState.Parts[p];
+		memcpy (pf.Patch[p], m_PartPatch[p], 256);
+	}
+	CString sub; sub.Format ("Saving P%02u (%s) to SD:/ESSOSPRF.BIN...", nSlot + 1, pf.szName);
+	SavePerfsToSD ((const char *) sub);
+	CString msg; msg.Format ("SAVED P%02u: %s", nSlot + 1, pf.szName);
+	ShowToast ((const char *) msg);
+}
+
+void CKernel::ExecuteClearPerf (unsigned nSlot)
+{
+	if (!m_pPerfs || nSlot >= PERF_BANK_COUNT) return;
+	memset (&m_pPerfs[nSlot], 0, sizeof (TPerformance));
+	strcpy (m_pPerfs[nSlot].szName, "--- Empty ---");
+	m_pPerfs[nSlot].nBPM = 120;
+	SavePerfsToSD ("Clearing performance slot...");
+	CString msg; msg.Format ("CLEARED P%02u", nSlot + 1);
+	ShowToast ((const char *) msg);
+}
+
+void CKernel::ExecuteCopyPerf (unsigned nSrcSlot, unsigned nDstSlot, unsigned nMask)
+{
+	if (!m_pPerfs || nSrcSlot >= PERF_BANK_COUNT || nDstSlot >= PERF_BANK_COUNT) return;
+	if (!m_pPerfs[nSrcSlot].ucUsed)
+	{
+		ShowToast ("SOURCE PERF EMPTY!", TRUE);
+		return;
+	}
+	if (nSrcSlot == nDstSlot)
+	{
+		ShowToast ("SRC == DST!", TRUE);
+		return;
+	}
+	TPerformance &src = m_pPerfs[nSrcSlot];
+	TPerformance &dst = m_pPerfs[nDstSlot];
+	if (!dst.ucUsed)
+	{
+		memcpy (dst.szName, src.szName, 17);
+		dst.nBPM = src.nBPM;
+	}
+	dst.ucUsed = 1;
+	unsigned copied = 0;
+	for (unsigned p = 0; p < PERF_PARTS; p++)
+	{
+		if (nMask & (1u << p))
+		{
+			dst.Parts[p] = src.Parts[p];
+			memcpy (dst.Patch[p], src.Patch[p], 256);
+			copied++;
+		}
+	}
+	CString sub; sub.Format ("Copying P%02u -> P%02u (%u parts)...", nSrcSlot + 1, nDstSlot + 1, copied);
+	SavePerfsToSD ((const char *) sub);
+	CString msg; msg.Format ("COPIED P%02u -> P%02u (%uP)", nSrcSlot + 1, nDstSlot + 1, copied);
+	ShowToast ((const char *) msg);
 }
 
 static boolean EndsWithSyx (const char *pName)
@@ -1672,6 +1917,7 @@ void CKernel::WakeScreen (void)
 	if (m_bScreenBlanked)
 	{
 		m_bScreenBlanked = FALSE;
+		ApplyBacklight (m_nBacklightPct);
 		m_bUIChanged = TRUE;
 	}
 }
@@ -2421,6 +2667,7 @@ boolean CKernel::Initialize (void)
 				{
 					SetStatusToast (I18nT (m_Lang, K_TOAST_SD_LOADED));
 				}
+				LoadPerfsFromSD ();
 			}
 		}
 	}
@@ -2876,6 +3123,83 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 		OpenModal (ModalInstallSD, "INSTALL TO SD", "Copy USB:/ESSENCE.IMG to SD:/ESSENCE.IMG?");
 		m_bUIChanged = TRUE;
 	}
+	else if (nRes == UIActKeyRangeApply)
+	{
+		unsigned p = (unsigned) outByte & 3u;
+		u8 lo = (u8) ((outVal >> 8) & 0x7Fu);
+		u8 hi = (u8) (outVal & 0x7Fu);
+		if (lo > hi) { u8 tmp = lo; lo = hi; hi = tmp; }
+		m_UIState.Parts[p].ucKeyLo = lo;
+		m_UIState.Parts[p].ucKeyHi = hi;
+		m_Workers.m_ucPartKeyLo[p] = lo;
+		m_Workers.m_ucPartKeyHi[p] = hi;
+		m_UIState.Modal = ModalNone;
+		CString msg; msg.Format ("PART %u KEY %u..%u", p + 1, (unsigned) lo, (unsigned) hi);
+		ShowToast ((const char *) msg);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActRenameApply)
+	{
+		if (m_UIState.RenameTarget == RenamePatch)
+		{
+			char padded[10];
+			size_t len = strlen (m_UIState.RenameBuf);
+			for (int i = 0; i < 10; i++)
+			{
+				padded[i] = (i < (int) len) ? m_UIState.RenameBuf[i] : ' ';
+				m_UIState.Patch[240 + i] = (u8) padded[i];
+				m_ShadowPatch[240 + i] = (u8) padded[i];
+				m_PartPatch[m_UIState.nActivePart & 3u][240 + i] = (u8) padded[i];
+			}
+			unsigned bk = m_UIState.nBank % 26;
+			unsigned sl = m_UIState.nPatchIdx & 127;
+			if (m_pBanks)
+			{
+				memcpy (m_pBanks + ((bk * 128u + sl) * 256u) + 240, padded, 10);
+			}
+			ShowToast ("PATCH RENAMED (SAVE TO KEEP)");
+		}
+		else if (m_UIState.RenameTarget == RenamePerf && m_pPerfs)
+		{
+			unsigned slot = m_UIState.nPerfSlot % PERF_BANK_COUNT;
+			strncpy (m_pPerfs[slot].szName, m_UIState.RenameBuf, 16);
+			m_pPerfs[slot].szName[16] = 0;
+			if (!m_pPerfs[slot].ucUsed)
+			{
+				ExecuteSavePerf (slot);
+			}
+			else
+			{
+				SavePerfsToSD ("Saving performance name...");
+				ShowToast ("PERFORMANCE RENAMED");
+			}
+		}
+		m_UIState.Modal = ModalNone;
+		m_UIState.RenameTarget = RenameNone;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfLoad)
+	{
+		ExecuteLoadPerf ((unsigned) outByte % PERF_BANK_COUNT);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfSave)
+	{
+		ExecuteSavePerf ((unsigned) outByte % PERF_BANK_COUNT);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfClear)
+	{
+		ExecuteClearPerf ((unsigned) outByte % PERF_BANK_COUNT);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfCopy)
+	{
+		ExecuteCopyPerf ((unsigned) outByte % PERF_BANK_COUNT,
+				 (unsigned) outVal % PERF_BANK_COUNT,
+				 m_UIState.nPerfCopyMask);
+		m_bUIChanged = TRUE;
+	}
 	else if (nRes == UIActAskReboot)
 	{
 		OpenModal (ModalReboot, I18nT (m_Lang, K_MODAL_REBOOT_T), I18nT (m_Lang, K_MODAL_REBOOT_B));
@@ -3059,6 +3383,7 @@ TShutdownMode CKernel::Run (void)
 				m_bScreenBlanked = TRUE;
 				m_Graphics.ClearScreen (COLOR2D (0, 0, 0));
 				m_Graphics.UpdateDisplay ();
+				ApplyBacklight (0u);
 			}
 		}
 

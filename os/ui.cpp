@@ -340,6 +340,31 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 		return;
 	}
 
+	if (State.Page == PagePerfMgr)
+	{
+		if (idx == 0)
+		{
+			pLabel = "SLOT";
+			val = (int) (State.nPerfSlot % PERF_BANK_COUNT);
+			maxV = PERF_BANK_COUNT - 1;
+			CString s; s.Format ("P%02d", val + 1);
+			CopyStr (pValBuf, (const char *) s, 16);
+		}
+		else if (idx == 1)
+		{
+			pLabel = "DST";
+			val = (int) (State.nPerfDstSlot % PERF_BANK_COUNT);
+			maxV = PERF_BANK_COUNT - 1;
+			CString s; s.Format ("P%02d", val + 1);
+			CopyStr (pValBuf, (const char *) s, 16);
+		}
+		else
+		{
+			pLabel = ""; pValBuf[0] = '\0'; val = 0; maxV = 127;
+		}
+		return;
+	}
+
 	if (State.Page == PagePatch)
 	{
 		if (idx == 0) { pLabel = "BANK";    val = (int) State.nBank;       maxV = 25;  CString s; s.Format ("%c", 'A' + (val % 26)); CopyStr (pValBuf, (const char *) s, 16); }
@@ -651,14 +676,14 @@ void CEssenceUI::DrawTabBar (const TUIState &State)
 	m_pG->DrawRect (0, 434, 800, 46, COL_TAB_BG);
 	m_pG->DrawLine (0, 434, 800, 434, COL_BORDER);
 
-	// 13 tabs across 800 px -> 59 px wide, 61 px pitch
+	// 14 tabs across 800 px -> 54 px wide, 56 px pitch
 	for (unsigned i = 0; i < PageCount; i++)
 	{
-		unsigned x = 4 + i * 61;
+		unsigned x = 8 + i * 56;
 		boolean bAct = (State.Page == (TUIPage) i);
-		m_pG->DrawRect (x, 439, 59, 36, bAct ? COL_CYAN : COL_CARD_BG);
-		m_pG->DrawRectOutline (x, 439, 59, 36, bAct ? COL_CYAN : COL_BORDER);
-		m_pG->DrawText (x + 29, 450, bAct ? COL_BG : COL_TXT_DIM,
+		m_pG->DrawRect (x, 439, 54, 36, bAct ? COL_CYAN : COL_CARD_BG);
+		m_pG->DrawRectOutline (x, 439, 54, 36, bAct ? COL_CYAN : COL_BORDER);
+		m_pG->DrawText (x + 27, 450, bAct ? COL_BG : COL_TXT_DIM,
 				T ((TI18nKey) (K_TAB_MULTI + i)), C2DGraphics::AlignCenter);
 	}
 }
@@ -790,19 +815,24 @@ void CEssenceUI::DrawPerfPage (const TUIState &State)
 		m_pG->DrawText (x + 78, y + 89, COL_TXT_DIM, T (K_MULTI_PAN));
 		m_pG->DrawText (x + 110, y + 89, Pt.ucPan != 64 ? COL_GREEN : COL_TXT, panBuf);
 
-		m_pG->DrawLine (x + 8, y + 111, x + w - 8, y + 111, COL_BORDER);
+		// Compact KEY range pill button (opens full-width 88-key swipe keyboard!)
+		boolean bRestricted = (Pt.ucKeyLo > 0 || Pt.ucKeyHi < 127);
+		CString kr; kr.Format ("KEY %s-%s", kLo, kHi);
+		m_pG->DrawRect (x + 8, y + 109, w - 16, 18, bRestricted ? COLOR2D (46, 36, 12) : COL_BG);
+		m_pG->DrawRectOutline (x + 8, y + 109, w - 16, 18, bRestricted ? COL_AMBER : COL_BORDER);
+		m_pG->DrawText (x + w / 2, y + 110, bRestricted ? COL_AMBER : COL_CYAN, (const char *) kr, C2DGraphics::AlignCenter);
 
 		// === Dual Vertical Segmented LED Meters ===
-		unsigned mBaseY = y + 226;
-		unsigned nSegs = 14;
+		unsigned mBaseY = y + 228;
+		unsigned nSegs = 12;
 		unsigned litL = Pt.bEnabled ? ((Pt.nPeakL * nSegs + 50) / 100) : 0;
 		unsigned litR = Pt.bEnabled ? ((Pt.nPeakR * nSegs + 50) / 100) : 0;
 		if (litL > nSegs) litL = nSegs;
 		if (litR > nSegs) litR = nSegs;
 		for (unsigned s = 0; s < nSegs; s++)
 		{
-			unsigned sy = mBaseY - s * 8;
-			T2DColor onCol = (s >= 12) ? COL_RED : (s >= 9 ? COL_GREEN : COL_CYAN);
+			unsigned sy = mBaseY - s * 7;
+			T2DColor onCol = (s >= 10) ? COL_RED : (s >= 7 ? COL_GREEN : COL_CYAN);
 			T2DColor offCol = COLOR2D (26, 34, 44);
 			m_pG->DrawRect (x + 18, sy, 14, 5, (s < litL) ? onCol : offCol);
 			m_pG->DrawRect (x + 36, sy, 14, 5, (s < litR) ? onCol : offCol);
@@ -810,8 +840,8 @@ void CEssenceUI::DrawPerfPage (const TUIState &State)
 
 		// === Vertical Volume Fader ===
 		int fx = (int) x + 84;
-		int fTop = (int) y + 124;
-		int fH = 104;
+		int fTop = (int) y + 142;
+		int fH = 88;
 		m_pG->DrawRect (fx - 2, fTop, 4, fH, COLOR2D (24, 32, 42));
 		m_pG->DrawLine (fx - 10, fTop + fH / 2, fx - 5, fTop + fH / 2, COL_BORDER);
 		m_pG->DrawLine (fx + 5,  fTop + fH / 2, fx + 10, fTop + fH / 2, COL_BORDER);
@@ -821,14 +851,14 @@ void CEssenceUI::DrawPerfPage (const TUIState &State)
 		m_pG->DrawLine (fx - 8, knobY, fx + 8, knobY, bSel ? COL_BLACK : COL_TXT);
 
 		// === Right VOL readout + dot-grid level hint ===
-		m_pG->DrawText (x + 124, y + 126, COL_TXT_DIM, T (K_MULTI_VOL));
+		m_pG->DrawText (x + 124, y + 139, COL_TXT_DIM, T (K_MULTI_VOL));
 		CString vs;
 		vs.Format ("%u", (unsigned) Pt.ucVol);
-		m_pG->DrawText (x + 124, y + 146, COL_TXT, (const char *) vs);
+		m_pG->DrawText (x + 124, y + 157, COL_TXT, (const char *) vs);
 		unsigned vBars = ((unsigned) Pt.ucVol * 8u) / 127u;
 		for (unsigned b = 0; b < 8; b++)
 		{
-			unsigned by = y + 226 - b * 7;
+			unsigned by = y + 226 - b * 6;
 			T2DColor dc = (b < vBars) ? (Pt.bEnabled ? COL_CYAN_DIM : COL_BORDER) : COLOR2D (24, 30, 38);
 			m_pG->DrawRect (x + 124, by, 44, 4, dc);
 		}
@@ -901,6 +931,7 @@ void CEssenceUI::DrawPatchPage (const TUIState &State)
 			     State.nBank < 2 ? T (K_FACT) : "",
 			     State.nBank < 2 ? "]" : "");
 		m_pG->DrawText (296, 100, COL_CYAN, (const char *) code);
+		DrawPillButton (676, 94, 94, 26, "RENAME", FALSE, COL_AMBER);
 
 		DrawOscWave (296, 126, 228, 84, State.Patch[17], State.Patch[18], COL_CYAN);
 		DrawFilterCurve (540, 126, 230, 84, State.Patch[40], State.Patch[42], State.Patch[51], COL_GREEN);
@@ -956,8 +987,12 @@ void CEssenceUI::DrawPatchPage (const TUIState &State)
 
 		DrawPillButton (608, 282, 166, 34, T (K_BRWS_COPY_RANGE), TRUE, COL_AMBER);
 
-		// Toast status message + USB .SYX bank importer (enabled only if USB drive present!)
-		m_pG->DrawText (294, 336, COL_GREEN, State.StatusMsg[0] ? State.StatusMsg : T (K_BRWS_HINT));
+		// Toast status message + RENAME + USB .SYX bank importer
+		DrawPillButton (294, 326, 96, 30, "RENAME", FALSE, COL_AMBER);
+		if (State.StatusMsg[0])
+		{
+			m_pG->DrawText (398, 334, COL_GREEN, State.StatusMsg);
+		}
 		if (State.bUSBDriveOK)
 		{
 			DrawPillButton (574, 326, 200, 30, T (K_BRWS_LOAD_SYX), TRUE, COL_CYAN);
@@ -1695,7 +1730,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v8.2");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v8.3");
 
 	DrawPillButton (254, y4, 122, 52, "OS -> SD", TRUE, COL_GREEN);
 
@@ -1760,6 +1795,18 @@ void CEssenceUI::DrawModal (const TUIState &State)
 {
 	if (State.Modal == ModalNone) return;
 
+	if (State.Modal == ModalKeyRange)
+	{
+		DrawKeyRangeModal (State);
+		return;
+	}
+
+	if (State.Modal == ModalRename)
+	{
+		DrawRenameModal (State);
+		return;
+	}
+
 	if (State.Modal == ModalCopyScope)
 	{
 		m_pG->DrawRect (130, 124, 540, 192, COLOR2D (14, 18, 24));
@@ -1792,6 +1839,296 @@ void CEssenceUI::DrawModal (const TUIState &State)
 			TRUE, accent);
 }
 
+// ============================================================================
+// 88-Key Piano Keyboard Helpers (MIDI 21 = A0 .. MIDI 108 = C8, 52 white keys)
+// ============================================================================
+static boolean IsBlackMIDIKey (unsigned nNote)
+{
+	unsigned pc = nNote % 12u;
+	return (pc == 1u || pc == 3u || pc == 6u || pc == 8u || pc == 10u);
+}
+
+// Map screen X/Y inside the 88-key piano keyboard (x=10..790, y=156..300) to MIDI 21..108
+static u8 PianoHitTest (unsigned nX, unsigned nY)
+{
+	const int x0 = 10, y0 = 156, ww = 15, wh = 144, bh = 88, bw = 10;
+	if ((int) nX < x0) return 21;
+	if ((int) nX >= x0 + 52 * ww) return 108;
+
+	// Check black keys first if inside upper region
+	if ((int) nY < y0 + bh)
+	{
+		int wx = x0;
+		for (unsigned n = 21; n <= 108; n++)
+		{
+			if (IsBlackMIDIKey (n))
+			{
+				int bx = wx - bw / 2;
+				if ((int) nX >= bx && (int) nX < bx + bw) return (u8) n;
+			}
+			else
+			{
+				wx += ww;
+			}
+		}
+	}
+
+	// Otherwise white key
+	int wIdx = ((int) nX - x0) / ww;
+	if (wIdx < 0) wIdx = 0;
+	if (wIdx > 51) wIdx = 51;
+	int count = 0;
+	for (unsigned n = 21; n <= 108; n++)
+	{
+		if (!IsBlackMIDIKey (n))
+		{
+			if (count == wIdx) return (u8) n;
+			count++;
+		}
+	}
+	return 60;
+}
+
+void CEssenceUI::DrawKeyRangeModal (const TUIState &State)
+{
+	// Full-width dark backdrop panel
+	m_pG->DrawRect (0, 64, 800, 326, COLOR2D (10, 14, 20));
+	m_pG->DrawRectOutline (0, 64, 800, 326, COL_AMBER);
+	m_pG->DrawRect (0, 64, 800, 4, COL_AMBER);
+
+	char loBuf[8], hiBuf[8];
+	FormatNoteName (State.ucKeyRangeLo, loBuf);
+	FormatNoteName (State.ucKeyRangeHi, hiBuf);
+	CString hdr;
+	hdr.Format ("PART %u KEY RANGE  |  SWIPE TO SELECT  |  %s  -->  %s  (MIDI %u..%u)",
+		    State.nKeyRangePart + 1, loBuf, hiBuf,
+		    (unsigned) State.ucKeyRangeLo, (unsigned) State.ucKeyRangeHi);
+	m_pG->DrawText (400, 86, COL_AMBER, (const char *) hdr, C2DGraphics::AlignCenter);
+
+	// Small octave markers above the keyboard
+	const int x0 = 10, y0 = 156, ww = 15, wh = 144, bh = 88, bw = 10;
+	int wx = x0;
+	for (unsigned n = 21; n <= 108; n++)
+	{
+		if (!IsBlackMIDIKey (n))
+		{
+			if (n % 12u == 0u) // C notes
+			{
+				CString cl; cl.Format ("C%d", (int) (n / 12) - 1);
+				m_pG->DrawText (wx + 7, y0 - 20, COL_TXT_DIM, (const char *) cl, C2DGraphics::AlignCenter);
+			}
+			wx += ww;
+		}
+	}
+
+	// Pass 1: 52 white keys
+	wx = x0;
+	for (unsigned n = 21; n <= 108; n++)
+	{
+		if (!IsBlackMIDIKey (n))
+		{
+			boolean bIn = (n >= State.ucKeyRangeLo && n <= State.ucKeyRangeHi);
+			boolean bEdge = (n == State.ucKeyRangeLo || n == State.ucKeyRangeHi);
+			T2DColor fill = bEdge ? COL_AMBER : (bIn ? COLOR2D (0, 190, 232) : COLOR2D (215, 222, 232));
+			m_pG->DrawRect (wx, y0, ww - 1, wh, fill);
+			m_pG->DrawRectOutline (wx, y0, ww, wh, COLOR2D (30, 38, 48));
+			wx += ww;
+		}
+	}
+
+	// Pass 2: 36 black keys
+	wx = x0;
+	for (unsigned n = 21; n <= 108; n++)
+	{
+		if (IsBlackMIDIKey (n))
+		{
+			boolean bIn = (n >= State.ucKeyRangeLo && n <= State.ucKeyRangeHi);
+			boolean bEdge = (n == State.ucKeyRangeLo || n == State.ucKeyRangeHi);
+			T2DColor fill = bEdge ? COL_AMBER : (bIn ? COLOR2D (0, 118, 152) : COLOR2D (18, 22, 28));
+			int bx = wx - bw / 2;
+			m_pG->DrawRect (bx, y0, bw, bh, fill);
+			m_pG->DrawRectOutline (bx, y0, bw, bh, COLOR2D (8, 10, 14));
+		}
+		else
+		{
+			wx += ww;
+		}
+	}
+
+	// Bottom quick-preset & confirmation buttons
+	DrawPillButton (16,  322, 118, 44, "FULL 88", FALSE, COL_CYAN);
+	DrawPillButton (144, 322, 118, 44, "LOW HALF", FALSE, COL_CYAN);
+	DrawPillButton (272, 322, 118, 44, "UP HALF", FALSE, COL_CYAN);
+	DrawPillButton (526, 322, 124, 44, T (K_MODAL_CANCEL), FALSE, COL_RED);
+	DrawPillButton (660, 322, 124, 44, "APPLY", TRUE, COL_GREEN);
+}
+
+// ============================================================================
+// Virtual QWERTY Touch Keyboard Modal (for Patch & Performance renaming)
+// ============================================================================
+static unsigned StrLenU (const char *s)
+{
+	unsigned n = 0;
+	if (!s) return 0;
+	while (s[n]) n++;
+	return n;
+}
+
+static const char *const s_KbdRow0 = "1234567890";
+static const char *const s_KbdRow1 = "QWERTYUIOP";
+static const char *const s_KbdRow2 = "ASDFGHJKL-";
+static const char *const s_KbdRow3 = "ZXCVBNM_.+";
+
+void CEssenceUI::DrawRenameModal (const TUIState &State)
+{
+	m_pG->DrawRect (28, 48, 744, 376, COLOR2D (12, 16, 22));
+	m_pG->DrawRectOutline (28, 48, 744, 376, COL_AMBER);
+	m_pG->DrawRect (28, 48, 744, 4, COL_AMBER);
+
+	const char *pTitle = (State.RenameTarget == RenamePerf)
+		? "RENAME PERFORMANCE" : "RENAME PATCH (10 CHARS)";
+	m_pG->DrawText (400, 62, COL_AMBER, pTitle, C2DGraphics::AlignCenter);
+
+	// Input text box
+	m_pG->DrawRect (60, 88, 680, 44, COL_BG);
+	m_pG->DrawRectOutline (60, 88, 680, 44, COL_CYAN);
+	CString disp;
+	disp.Format ("%s_", State.RenameBuf);
+	m_pG->DrawText (78, 102, COL_TXT, (const char *) disp);
+	CString lenS;
+	lenS.Format ("%u/%u", (unsigned) StrLenU (State.RenameBuf), State.nRenameMaxLen);
+	m_pG->DrawText (724, 102, COL_TXT_DIM, (const char *) lenS, C2DGraphics::AlignRight);
+
+	const char *const rows[4] = { s_KbdRow0, s_KbdRow1, s_KbdRow2, s_KbdRow3 };
+	const int kw = 64, kh = 44, kg = 4;
+	const int rx0 = 60;
+	for (int r = 0; r < 4; r++)
+	{
+		int ry = 148 + r * (kh + kg);
+		for (int c = 0; c < 10; c++)
+		{
+			char ch = rows[r][c];
+			if (!State.bRenameShift && ch >= 'A' && ch <= 'Z') ch = (char) (ch + 32);
+			char lbl[2] = { ch, 0 };
+			int kx = rx0 + c * (kw + kg);
+			m_pG->DrawRect (kx, ry, kw, kh, COL_CARD_BG);
+			m_pG->DrawRectOutline (kx, ry, kw, kh, COL_BORDER);
+			m_pG->DrawText (kx + kw / 2, ry + 14, COL_TXT, lbl, C2DGraphics::AlignCenter);
+		}
+	}
+
+	// Bottom action row
+	int by = 148 + 4 * (kh + kg) + 6;
+	DrawPillButton (60,  by, 96,  44, State.bRenameShift ? "CAPS" : "shift", State.bRenameShift, COL_CYAN);
+	DrawPillButton (164, by, 184, 44, "SPACE", FALSE, COL_CYAN);
+	DrawPillButton (356, by, 92,  44, "BACK", FALSE, COL_AMBER);
+	DrawPillButton (456, by, 80,  44, "CLR", FALSE, COL_RED);
+	DrawPillButton (544, by, 94,  44, T (K_MODAL_CANCEL), FALSE, COL_RED);
+	DrawPillButton (646, by, 94,  44, "OK", TRUE, COL_GREEN);
+}
+
+// ============================================================================
+// PERF Page — Performance Bank Manager (32 slots, SD:/ESSOSPRF.BIN)
+// ============================================================================
+void CEssenceUI::DrawPerfMgrPage (const TUIState &State)
+{
+	// Left column: scrollable list of 32 Performances
+	m_pG->DrawRect (10, 50, 268, 316, COL_CARD_BG);
+	m_pG->DrawRectOutline (10, 50, 268, 316, COL_BORDER);
+	m_pG->DrawText (20, 58, COL_AMBER, "PERFORMANCE BANK (32)");
+
+	unsigned top = State.nPerfTop;
+	if (top > PERF_BANK_COUNT - 8) top = PERF_BANK_COUNT - 8;
+	for (unsigned i = 0; i < 8; i++)
+	{
+		unsigned idx = top + i;
+		unsigned y = 84 + i * 31;
+		boolean bSel = (idx == State.nPerfSlot);
+		boolean bUsed = State.pIsPerfUsed ? State.pIsPerfUsed (idx) : FALSE;
+		char nb[24];
+		const char *pName = State.pGetPerfName ? State.pGetPerfName (idx, nb) : "---";
+
+		m_pG->DrawRect (16, y, 256, 28, bSel ? COL_AMBER : COL_BG);
+		m_pG->DrawRectOutline (16, y, 256, 28, bSel ? COL_AMBER : (bUsed ? COL_CYAN_DIM : COL_BORDER));
+		CString line;
+		line.Format ("P%02u %s", idx + 1, pName);
+		m_pG->DrawText (24, y + 6, bSel ? COL_BLACK : (bUsed ? COL_TXT : COL_TXT_DIM), (const char *) line);
+	}
+	DrawPillButton (16,  334, 124, 26, "< PG UP", FALSE, COL_CYAN);
+	DrawPillButton (148, 334, 124, 26, "PG DN >", FALSE, COL_CYAN);
+
+	// Right panel: Selected Performance detail + Actions + Selective Part Copy
+	m_pG->DrawRect (288, 50, 502, 316, COL_CARD_BG);
+	m_pG->DrawRectOutline (288, 50, 502, 316, COL_BORDER);
+
+	char curName[24];
+	const char *pCur = State.pGetPerfName ? State.pGetPerfName (State.nPerfSlot, curName) : "---";
+	CString hdr;
+	hdr.Format ("P%02u  %s", State.nPerfSlot + 1, pCur);
+	m_pG->DrawText (302, 58, COL_AMBER, (const char *) hdr);
+
+	// 4-part summary rows
+	static const char *const s_OutLbl[4] = { "1-2", "3-4", "5-6", "7-8" };
+	for (unsigned p = 0; p < 4; p++)
+	{
+		unsigned ry = 84 + p * 27;
+		const TPerfPartUI *pPt = State.pGetPerfPart ? State.pGetPerfPart (State.nPerfSlot, p) : 0;
+		char pnb[24];
+		const char *pPatch = State.pGetPerfPartPatchName ? State.pGetPerfPartPatchName (State.nPerfSlot, p, pnb) : "---";
+		m_pG->DrawRect (300, ry, 478, 24, COL_BG);
+		m_pG->DrawRectOutline (300, ry, 478, 24, COL_BORDER);
+		if (pPt)
+		{
+			char kLo[8], kHi[8];
+			FormatNoteName (pPt->ucKeyLo, kLo);
+			FormatNoteName (pPt->ucKeyHi, kHi);
+			CString row;
+			row.Format ("P%u  %-10s  CH%02u  %s  %s-%s  V%03u  %s",
+				    p + 1, pPatch, (unsigned) pPt->ucMIDICh,
+				    s_OutLbl[pPt->ucOutput & 3], kLo, kHi,
+				    (unsigned) pPt->ucVol, pPt->bEnabled ? "ON" : "M");
+			m_pG->DrawText (308, ry + 4, pPt->bEnabled ? COL_TXT : COL_TXT_DIM, (const char *) row);
+		}
+		else
+		{
+			CString row; row.Format ("P%u  (empty slot)", p + 1);
+			m_pG->DrawText (308, ry + 4, COL_TXT_DIM, (const char *) row);
+		}
+	}
+
+	// Primary action buttons
+	DrawPillButton (300, 200, 112, 38, "LOAD",   TRUE,  COL_CYAN);
+	DrawPillButton (422, 200, 112, 38, "SAVE",   TRUE,  COL_GREEN);
+	DrawPillButton (544, 200, 112, 38, "RENAME", FALSE, COL_AMBER);
+	DrawPillButton (666, 200, 112, 38, "CLEAR",  FALSE, COL_RED);
+
+	// Selective Copy section
+	m_pG->DrawLine (300, 250, 778, 250, COL_BORDER);
+	CString cpHdr;
+	cpHdr.Format ("COPY  P%02u  -->  DST P%02u  (SELECT PARTS)",
+		      State.nPerfSlot + 1, State.nPerfDstSlot + 1);
+	m_pG->DrawText (300, 259, COL_CYAN, (const char *) cpHdr);
+
+	// DST selector
+	DrawPillButton (300, 282, 38, 34, "<", FALSE, COL_CYAN);
+	CString ds; ds.Format ("P%02u", State.nPerfDstSlot + 1);
+	m_pG->DrawText (368, 291, COL_TXT, (const char *) ds, C2DGraphics::AlignCenter);
+	DrawPillButton (398, 282, 38, 34, ">", FALSE, COL_CYAN);
+
+	// Part checkboxes [P1] [P2] [P3] [P4] [ALL]
+	for (unsigned p = 0; p < 4; p++)
+	{
+		boolean bOn = (State.nPerfCopyMask & (1u << p)) != 0;
+		char lbl[4] = { 'P', (char) ('1' + p), 0, 0 };
+		DrawPillButton (446 + p * 48, 282, 44, 34, lbl, bOn, COL_AMBER);
+	}
+	boolean bAll = ((State.nPerfCopyMask & 0x0Fu) == 0x0Fu);
+	DrawPillButton (638, 282, 52, 34, "ALL", bAll, COL_CYAN);
+	DrawPillButton (696, 282, 82, 34, "COPY", TRUE, COL_GREEN);
+
+	m_pG->DrawText (300, 332, COL_TXT_DIM, "Saves automatically to SD:/ESSOSPRF.BIN (keeps Kodamo safe)");
+}
+
 void CEssenceUI::DrawSavingBanner (const char *pSub, TUILang Lang)
 {
 	m_pG->DrawRect (140, 150, 520, 160, COLOR2D (18, 12, 14));
@@ -1816,9 +2153,10 @@ void CEssenceUI::Draw (const TUIState &State)
 
 	switch (State.Page)
 	{
-	case PageHome:  DrawHomePage  (State); break;
-	case PagePerf:  DrawPerfPage  (State); break;
-	case PagePatch: DrawPatchPage (State); break;
+	case PageHome:    DrawHomePage    (State); break;
+	case PagePerf:    DrawPerfPage    (State); break;
+	case PagePerfMgr: DrawPerfMgrPage (State); break;
+	case PagePatch:   DrawPatchPage   (State); break;
 	case PageOsc:   DrawOscPage   (State); break;
 	case PageFilt:  DrawFiltPage  (State); break;
 	case PageEnv:   DrawEnvPage   (State); break;
@@ -1897,6 +2235,29 @@ int CEssenceUI::HandleStripEncoder (TUIState &State, unsigned nEncIdx, int nDelt
 		return UIActPerfChNext;
 	}
 
+	if (State.Page == PagePerfMgr)
+	{
+		if (nEncIdx == 0)
+		{
+			int nv = (int) State.nPerfSlot + (nDelta > 0 ? 1 : -1);
+			if (nv < 0) nv = 0;
+			if (nv >= PERF_BANK_COUNT) nv = PERF_BANK_COUNT - 1;
+			State.nPerfSlot = (unsigned) nv;
+			if (State.nPerfSlot < State.nPerfTop) State.nPerfTop = State.nPerfSlot;
+			if (State.nPerfSlot >= State.nPerfTop + 8) State.nPerfTop = State.nPerfSlot - 7;
+			return UIActRedraw;
+		}
+		if (nEncIdx == 1)
+		{
+			int nv = (int) State.nPerfDstSlot + (nDelta > 0 ? 1 : -1);
+			if (nv < 0) nv = 0;
+			if (nv >= PERF_BANK_COUNT) nv = PERF_BANK_COUNT - 1;
+			State.nPerfDstSlot = (unsigned) nv;
+			return UIActRedraw;
+		}
+		return UIActNone;
+	}
+
 	if (State.Page == PagePatch)
 	{
 		if (nEncIdx == 0) return (nDelta > 0) ? UIActBankNext : UIActBankPrev;
@@ -1973,6 +2334,88 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 	// Modal confirmation intercepts ALL touches!
 	if (State.Modal != ModalNone)
 	{
+			if (State.Modal == ModalKeyRange)
+		{
+			// Swipe area across 88-key piano keyboard (x=10..790, y=156..300)
+			if (nY >= 146 && nY <= 306 && nX >= 6 && nX <= 794)
+			{
+				u8 note = PianoHitTest (nX, nY);
+				State.ucKeyDragAnchor = note;
+				State.ucKeyRangeLo = note;
+				State.ucKeyRangeHi = note;
+				State.bKeyDragging = TRUE;
+				return UIActRedraw;
+			}
+			// Bottom buttons
+			if (nY >= 322 && nY <= 366)
+			{
+				if (nX >= 16 && nX <= 134)  { State.ucKeyRangeLo = 21; State.ucKeyRangeHi = 108; return UIActRedraw; }
+				if (nX >= 144 && nX <= 262) { State.ucKeyRangeLo = 21; State.ucKeyRangeHi = 59;  return UIActRedraw; }
+				if (nX >= 272 && nX <= 390) { State.ucKeyRangeLo = 60; State.ucKeyRangeHi = 108; return UIActRedraw; }
+				if (nX >= 526 && nX <= 650) { State.bKeyDragging = FALSE; return UIActModalCancel; }
+				if (nX >= 660 && nX <= 784)
+				{
+					State.bKeyDragging = FALSE;
+					outByte = (int) (State.nKeyRangePart & 3);
+					outVal = ((int) State.ucKeyRangeLo << 8) | (int) State.ucKeyRangeHi;
+					return UIActKeyRangeApply;
+				}
+			}
+			return UIActNone;
+		}
+		if (State.Modal == ModalRename)
+		{
+			const char *const rows[4] = { s_KbdRow0, s_KbdRow1, s_KbdRow2, s_KbdRow3 };
+			const int kw = 64, kh = 44, kg = 4, rx0 = 60;
+			for (int r = 0; r < 4; r++)
+			{
+				int ry = 148 + r * (kh + kg);
+				if ((int) nY >= ry && (int) nY < ry + kh)
+				{
+					for (int c = 0; c < 10; c++)
+					{
+						int kx = rx0 + c * (kw + kg);
+						if ((int) nX >= kx && (int) nX < kx + kw)
+						{
+							size_t len = StrLenU (State.RenameBuf);
+							if (len < State.nRenameMaxLen && len + 1 < sizeof (State.RenameBuf))
+							{
+								char ch = rows[r][c];
+								if (!State.bRenameShift && ch >= 'A' && ch <= 'Z') ch = (char) (ch + 32);
+								State.RenameBuf[len] = ch;
+								State.RenameBuf[len + 1] = 0;
+							}
+							return UIActRedraw;
+						}
+					}
+				}
+			}
+			int by = 148 + 4 * (kh + kg) + 6;
+			if ((int) nY >= by && (int) nY <= by + 44)
+			{
+				if (nX >= 60 && nX <= 156)  { State.bRenameShift = !State.bRenameShift; return UIActRedraw; }
+				if (nX >= 164 && nX <= 348)
+				{
+					size_t len = StrLenU (State.RenameBuf);
+					if (len < State.nRenameMaxLen && len + 1 < sizeof (State.RenameBuf))
+					{
+						State.RenameBuf[len] = ' ';
+						State.RenameBuf[len + 1] = 0;
+					}
+					return UIActRedraw;
+				}
+				if (nX >= 356 && nX <= 448)
+				{
+					size_t len = StrLenU (State.RenameBuf);
+					if (len > 0) State.RenameBuf[len - 1] = 0;
+					return UIActRedraw;
+				}
+				if (nX >= 456 && nX <= 536) { State.RenameBuf[0] = 0; return UIActRedraw; }
+				if (nX >= 544 && nX <= 638) return UIActModalCancel;
+				if (nX >= 646 && nX <= 740) return UIActRenameApply;
+			}
+			return UIActNone;
+		}
 		if (State.Modal == ModalCopyScope)
 		{
 			if (nY >= 242 && nY <= 290)
@@ -2006,13 +2449,13 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		return UIActNone;
 	}
 
-	// Bottom navigation bar (13 tabs)
+	// Bottom navigation bar (14 tabs)
 	if (nY >= 434)
 	{
 		for (unsigned i = 0; i < PageCount; i++)
 		{
-			unsigned tx = 4 + i * 61;
-			if (nX >= tx && nX <= tx + 59)
+			unsigned tx = 8 + i * 56;
+			if (nX >= tx && nX <= tx + 54)
 			{
 				State.Page = (TUIPage) i;
 				State.nSelectedKnob = 0;
@@ -2166,6 +2609,30 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 
 				if (State.Page == PageCredits) return UIActNone;
 
+				// PERF [1] SLOT, [2] DST direct touch!
+				if (State.Page == PagePerfMgr)
+				{
+					if (i == 0)
+					{
+						int nv = (int) State.nPerfSlot + (bRight ? 1 : -1);
+						if (nv < 0) nv = 0;
+						if (nv >= PERF_BANK_COUNT) nv = PERF_BANK_COUNT - 1;
+						State.nPerfSlot = (unsigned) nv;
+						if (State.nPerfSlot < State.nPerfTop) State.nPerfTop = State.nPerfSlot;
+						if (State.nPerfSlot >= State.nPerfTop + 8) State.nPerfTop = State.nPerfSlot - 7;
+						return UIActRedraw;
+					}
+					if (i == 1)
+					{
+						int nv = (int) State.nPerfDstSlot + (bRight ? 1 : -1);
+						if (nv < 0) nv = 0;
+						if (nv >= PERF_BANK_COUNT) nv = PERF_BANK_COUNT - 1;
+						State.nPerfDstSlot = (unsigned) nv;
+						return UIActRedraw;
+					}
+					return UIActNone;
+				}
+
 				// BRWS [1]..[6] direct touch!
 				if (State.Page == PagePatch)
 				{
@@ -2240,12 +2707,27 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 					}
 					return UIActPerfPanInc;
 				}
+				// KEY range button (opens full-width 88-key swipe keyboard!)
+				if (nY >= y + 107 && nY <= y + 129)
+				{
+					State.nKeyRangePart = p;
+					u8 lo = State.Parts[p].ucKeyLo;
+					u8 hi = State.Parts[p].ucKeyHi;
+					if (lo < 21) lo = 21;
+					if (hi > 108) hi = 108;
+					if (lo > hi) { lo = 21; hi = 108; }
+					State.ucKeyRangeLo = lo;
+					State.ucKeyRangeHi = hi;
+					State.bKeyDragging = FALSE;
+					State.Modal = ModalKeyRange;
+					return UIActRedraw;
+				}
 				// Vertical fader grab & continuous drag!
-				if (nY >= y + 116 && nY <= y + 238 && nX >= x + 52 && nX <= x + 124)
+				if (nY >= y + 136 && nY <= y + 238 && nX >= x + 52 && nX <= x + 124)
 				{
 					State.nDragPart = (int) p;
-					int rel = (int) (y + 228) - (int) nY;
-					int v = (rel * 127) / 104;
+					int rel = (int) (y + 230) - (int) nY;
+					int v = (rel * 127) / 88;
 					if (v < 0) v = 0;
 					if (v > 127) v = 127;
 					outVal = v;
@@ -2258,6 +2740,77 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 					if (nX >= x + 98 && nX <= x + 176) return UIActPerfSolo;
 				}
 				return UIActPerfSelect;
+			}
+		}
+		return UIActNone;
+	}
+
+	if (State.Page == PagePerfMgr)
+	{
+		// Left list: 8 visible slots
+		for (unsigned i = 0; i < 8; i++)
+		{
+			unsigned ry = 84 + i * 31;
+			if (nX >= 16 && nX <= 272 && nY >= ry && nY <= ry + 28)
+			{
+				unsigned top = State.nPerfTop;
+				if (top > PERF_BANK_COUNT - 8) top = PERF_BANK_COUNT - 8;
+				State.nPerfSlot = top + i;
+				return UIActRedraw;
+			}
+		}
+		if (nY >= 334 && nY <= 360)
+		{
+			if (nX >= 16 && nX <= 140)  { State.nPerfTop = (State.nPerfTop >= 8) ? State.nPerfTop - 8 : 0; return UIActRedraw; }
+			if (nX >= 148 && nX <= 272) { State.nPerfTop = (State.nPerfTop + 8 <= PERF_BANK_COUNT - 8) ? State.nPerfTop + 8 : PERF_BANK_COUNT - 8; return UIActRedraw; }
+		}
+		// Primary actions: LOAD / SAVE / RENAME / CLEAR
+		if (nY >= 200 && nY <= 238)
+		{
+			outByte = (int) State.nPerfSlot;
+			if (nX >= 300 && nX <= 412) return UIActPerfLoad;
+			if (nX >= 422 && nX <= 534) return UIActPerfSave;
+			if (nX >= 544 && nX <= 656)
+			{
+				State.RenameTarget = RenamePerf;
+				State.nRenameMaxLen = 16;
+				State.bRenameShift = TRUE;
+				char nb[24];
+				const char *pCur = State.pGetPerfName ? State.pGetPerfName (State.nPerfSlot, nb) : "Init Perf";
+				CopyStr (State.RenameBuf, pCur, sizeof (State.RenameBuf));
+				// trim trailing spaces
+				int l = (int) StrLenU (State.RenameBuf);
+				while (l > 0 && State.RenameBuf[l - 1] == ' ') State.RenameBuf[--l] = 0;
+				State.Modal = ModalRename;
+				return UIActRedraw;
+			}
+			if (nX >= 666 && nX <= 778) return UIActPerfClear;
+		}
+		// Selective copy controls
+		if (nY >= 282 && nY <= 316)
+		{
+			if (nX >= 300 && nX <= 338) { State.nPerfDstSlot = (State.nPerfDstSlot + PERF_BANK_COUNT - 1) % PERF_BANK_COUNT; return UIActRedraw; }
+			if (nX >= 398 && nX <= 436) { State.nPerfDstSlot = (State.nPerfDstSlot + 1) % PERF_BANK_COUNT; return UIActRedraw; }
+			for (unsigned p = 0; p < 4; p++)
+			{
+				unsigned bx = 446 + p * 48;
+				if (nX >= bx && nX <= bx + 44)
+				{
+					State.nPerfCopyMask ^= (1u << p);
+					return UIActRedraw;
+				}
+			}
+			if (nX >= 638 && nX <= 690)
+			{
+				State.nPerfCopyMask = ((State.nPerfCopyMask & 0x0Fu) == 0x0Fu) ? 0x0Fu : 0x0Fu;
+				return UIActRedraw;
+			}
+			if (nX >= 696 && nX <= 778)
+			{
+				if ((State.nPerfCopyMask & 0x0Fu) == 0) State.nPerfCopyMask = 0x0Fu;
+				outByte = (int) State.nPerfSlot;
+				outVal = (int) State.nPerfDstSlot;
+				return UIActPerfCopy;
 			}
 		}
 		return UIActNone;
@@ -2300,6 +2853,20 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		}
 		if (State.nBrwsMode == 0)
 		{
+			// RENAME button in Preview header
+			if (nY >= 94 && nY <= 120 && nX >= 676 && nX <= 770)
+			{
+				State.RenameTarget = RenamePatch;
+				State.nRenameMaxLen = 10;
+				State.bRenameShift = TRUE;
+				char nb[24];
+				const char *pCur = State.pGetPatchName ? State.pGetPatchName (State.nBank, State.nPatchIdx, nb) : "Init";
+				CopyStr (State.RenameBuf, pCur, 11);
+				int l = (int) StrLenU (State.RenameBuf);
+				while (l > 0 && State.RenameBuf[l - 1] == ' ') State.RenameBuf[--l] = 0;
+				State.Modal = ModalRename;
+				return UIActRedraw;
+			}
 			if (nY >= 306 && nY <= 348)
 			{
 				if (nX >= 296 && nX <= 386) return UIActPatchPrev;
@@ -2350,7 +2917,20 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 				if (nX >= 560 && nX <= 594) { if (State.nRangeEnd < 127) State.nRangeEnd++; return UIActRedraw; }
 				if (nX >= 608 && nX <= 774) return UIActCopyRange;
 			}
-			// Row 4: LOAD USB .SYX (only active when USB drive is connected!)
+			// Row 4: RENAME + LOAD USB .SYX
+			if (nY >= 324 && nY <= 358 && nX >= 294 && nX <= 390)
+			{
+				State.RenameTarget = RenamePatch;
+				State.nRenameMaxLen = 10;
+				State.bRenameShift = TRUE;
+				char nb[24];
+				const char *pCur = State.pGetPatchName ? State.pGetPatchName (State.nBank, State.nPatchIdx, nb) : "Init";
+				CopyStr (State.RenameBuf, pCur, 11);
+				int l = (int) StrLenU (State.RenameBuf);
+				while (l > 0 && State.RenameBuf[l - 1] == ' ') State.RenameBuf[--l] = 0;
+				State.Modal = ModalRename;
+				return UIActRedraw;
+			}
 			if (State.bUSBDriveOK && nY >= 324 && nY <= 358 && nX >= 574 && nX <= 774)
 			{
 				return UIActLoadUSBSyx;
@@ -2781,13 +3361,27 @@ int CEssenceUI::HandleTouchMove (TUIState &State, unsigned nX, unsigned nY, int 
 		}
 		return UIActNone;
 	}
+	// Continuous swipe across 88-key piano keyboard!
+	if (State.Modal == ModalKeyRange && State.bKeyDragging)
+	{
+		u8 note = PianoHitTest (nX, nY);
+		u8 lo = (note < State.ucKeyDragAnchor) ? note : State.ucKeyDragAnchor;
+		u8 hi = (note > State.ucKeyDragAnchor) ? note : State.ucKeyDragAnchor;
+		if (lo != State.ucKeyRangeLo || hi != State.ucKeyRangeHi)
+		{
+			State.ucKeyRangeLo = lo;
+			State.ucKeyRangeHi = hi;
+			return UIActRedraw;
+		}
+		return UIActNone;
+	}
 	// Smooth continuous vertical fader drag on MULTI!
 	if (State.nDragPart >= 0 && State.Page == PagePerf)
 	{
 		unsigned p = (unsigned) State.nDragPart & 3;
 		int y = 48;
-		int rel = (y + 228) - (int) nY;
-		int v = (rel * 127) / 104;
+		int rel = (y + 230) - (int) nY;
+		int v = (rel * 127) / 88;
 		if (v < 0) v = 0;
 		if (v > 127) v = 127;
 		if ((u8) v != State.Parts[p].ucVol)
@@ -2824,4 +3418,5 @@ void CEssenceUI::HandleTouchUp (TUIState &State)
 	State.nDragBarByte = -1;
 	State.bDragOutGain = FALSE;
 	State.bDragBacklight = FALSE;
+	State.bKeyDragging = FALSE;
 }

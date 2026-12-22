@@ -4,7 +4,7 @@
 
 It transforms the EssenceFM into a **4-part multitimbral virtual analog powerhouse** while keeping your original Kodamo firmware completely safe via dual-boot.
 
-> **Status:** Active development (**v8.2**). Tested live on Kodamo EssenceFM MK1 hardware.
+> **Status:** Active development (**v8.3**). Tested live on Kodamo EssenceFM MK1 hardware.
 
 ---
 
@@ -17,7 +17,10 @@ It transforms the EssenceFM into a **4-part multitimbral virtual analog powerhou
 - **Virus TI-Inspired 800×480 Touch & Mouse Interface**
   - Persistent `PART 1..4` selector in the top bar (high-contrast amber highlight).
   - Contextual **6-encoder strip (`[1]..[6]`)** mapped 1:1 to the six physical encoders under the screen.
-  - Full synthesis pages: `MULTI`, `PATCH`, `BRWS`, `OSC`, `FILT`, `ENV`, `LFO`, `MOD`, `FX`, `ARP`, `SEQ`, `GLO`, `CRED`.
+  - Full synthesis pages: `MULTI`, `PERF`, `PATCH`, `BRWS`, `OSC`, `FILT`, `ENV`, `LFO`, `MOD`, `FX`, `ARP`, `SEQ`, `GLO`, `CRED`.
+  - **Per-part 88-key piano swipe range selector (`KEY`)** on `MULTI` to define `LOW..HIGH` keyboard splits visually.
+  - **Dedicated `PERF` Performance Manager** (32 slots saved to `SD:/ESSOSPRF.BIN`) with `LOAD`, `SAVE`, `RENAME`, `CLEAR`, and selective part copy (`P1–P4` / `ALL`).
+  - **Virtual QWERTY touch keyboard** for renaming both Performances and single Patches.
   - **USB mouse support** (arrow cursor, left-click/drag for touch controls, scroll wheel).
 - **Professional Editing Workflow**
   - Contextual element selection across `OSC`, `FILT`, `ENV`, `LFO`, `MOD`, and `FX` (touch to select, targeted `DECK`/`INC` control).
@@ -36,7 +39,7 @@ It transforms the EssenceFM into a **4-part multitimbral virtual analog powerhou
 - **Multi-Language UI (`EN / FR / ITA / DE / ES`)**
   - Switch language on the fly from `GLO`; saved automatically to `SD:/ESSOSCFG.BIN` along with screensaver timeout, output level, screen backlight, viewing angle compensation, key LED level, and MIDI Soft Thru.
 - **Global Controls & Built-In SD Installer (`GLO`)**
-  - Configurable black screensaver (`OFF / 1 / 3 / 5 / 10 min`), digital output level (`0–100%`), 7" DSI backlight (`10–100%`), viewing angle compensation (`0–6`), key LED backlight, `SOFT THRU`, soft `DAC SYNC`, `OS -> SD` installer, and silent `REBOOT`.
+  - Configurable black screensaver (`OFF / 1 / 3 / 5 / 10 min`, powers off DSI backlight automatically), digital output level (`0–100%`), 7" DSI backlight (`10–100%`), viewing angle compensation (`0–6`), key LED backlight, `SOFT THRU`, soft `DAC SYNC`, `OS -> SD` installer, and silent `REBOOT`.
 - **Dual-Boot Safety (`bootloader/`)**
   - Keeps your original Kodamo firmware intact: boot EssenceX from USB, or tap the screen within 3 seconds to boot it directly from microSD. Without touch, it boots straight into the original Kodamo OS.
 
@@ -61,7 +64,7 @@ Our **EssenceX** code is kept cleanly separated from the upstream **InfeKt-FM1**
 ## Getting Started (Installation & Boot Guide)
 
 ### 1. Download the Latest Release
-Go to the **Releases** page on GitHub and download both files from the latest release (currently **`v8.2`**):
+Go to the **Releases** page on GitHub and download both files from the latest release (currently **`v8.3`**):
 - **`BOOT.IMG`** — the EssenceX dual-boot bootloader
 - **`ESSENCE.IMG`** — the EssenceX firmware image
 

@@ -1252,8 +1252,10 @@ void CEssenceUI::DrawFiltPage (const TUIState &State)
 	DrawPillButton (620, 54, 154, 24, (const char *) rt, TRUE, COL_AMBER);
 
 	DrawFilterCurve (24, 84, 366, 130, State.Patch[40], State.Patch[42], State.Patch[51], COL_CYAN);
+	if (State.nSelFilt == 0) m_pG->DrawRectOutline (23, 83, 368, 132, COL_AMBER);
 	DrawFilterCurve (408, 84, 366, 130, (u8) ((int) State.Patch[40] + (int) State.Patch[41] - 64),
 			 State.Patch[43], State.Patch[52], COL_GREEN);
+	if (State.nSelFilt == 1) m_pG->DrawRectOutline (407, 83, 368, 132, COL_AMBER);
 
 	// FILTER 1 (selectable — ALL 4 parameters touch-draggable!)
 	DrawSelCard (10, 238, 384, 126, State.nSelFilt == 0, COL_CYAN);
@@ -1911,7 +1913,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.4");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.5");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -3266,8 +3268,7 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 
 	if (State.Page == PageFx)
 	{
-		// Touch anywhere in FX columns matching REAL DSP order: DRIVE | CHORUS | D/R/S | PHASER
-		boolean bFxSelChanged = FALSE;
+		// Touch anywhere in an inactive FX card ONLY selects it; controls respond only when already active
 		if (nY >= 82 && nY <= 364)
 		{
 			int newFx = State.nSelFx;
@@ -3275,7 +3276,7 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			else if (nX >= 152 && nX <= 358) newFx = 1; // CHORUS
 			else if (nX >= 366 && nX <= 586) newFx = 0; // D/R/S
 			else if (nX >= 594 && nX <= 790) newFx = 2; // PHASER
-			if (newFx != State.nSelFx) { State.nSelFx = newFx; bFxSelChanged = TRUE; }
+			if (newFx != State.nSelFx) { State.nSelFx = newFx; return UIActRedraw; }
 		}
 
 		// Top Signal-Chain on/off toggles (DRIVE, CHORUS, D/R/S, PHASER)
@@ -3371,17 +3372,23 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			outVal = nv;
 			return UIActParam;
 		}
-		return bFxSelChanged ? UIActRedraw : UIActNone;
+		return UIActNone;
 	}
 
-	// OSC page: click selects OSC 1 / OSC 2 / MIX + ALL 5 bar gauges touch-draggable!
+	// OSC page: first tap on inactive card ONLY selects it; sliders respond only when active
 	if (State.Page == PageOsc)
 	{
 		if (nY >= 50 && nY <= 364)
 		{
-			if      (nX >= 10  && nX <= 262) State.nSelOsc = 0;
-			else if (nX >= 274 && nX <= 526) State.nSelOsc = 1;
-			else if (nX >= 538 && nX <= 790) State.nSelOsc = 2;
+			int tapOsc = -1;
+			if      (nX >= 10  && nX <= 262) tapOsc = 0;
+			else if (nX >= 274 && nX <= 526) tapOsc = 1;
+			else if (nX >= 538 && nX <= 790) tapOsc = 2;
+			if (tapOsc >= 0 && tapOsc != State.nSelOsc)
+			{
+				State.nSelOsc = tapOsc;
+				return UIActRedraw;
+			}
 		}
 		int fByte = -1, fX = 0;
 		if (nX >= 18 && nX <= 254)
@@ -3430,10 +3437,23 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			if (nX >= 500 && nX <= 610) { State.Patch[52] = (State.Patch[52] + 1) & 3; outByte = 52; outVal = State.Patch[52]; return UIActParam; }
 			if (nX >= 620 && nX <= 774) { State.Patch[53] = (State.Patch[53] + 1) & 3; outByte = 53; outVal = State.Patch[53]; return UIActParam; }
 		}
+		// Tap on either filter curve selects that filter (without touching any parameter)
+		if (nY >= 82 && nY <= 222)
+		{
+			if      (nX >= 14  && nX <= 394) { State.nSelFilt = 0; return UIActRedraw; }
+			else if (nX >= 404 && nX <= 784) { State.nSelFilt = 1; return UIActRedraw; }
+		}
+		// Tap on an inactive filter card ONLY selects it; parameters respond only when already active
 		if (nY >= 238 && nY <= 364)
 		{
-			if      (nX >= 10  && nX <= 394) State.nSelFilt = 0;
-			else if (nX >= 406 && nX <= 790) State.nSelFilt = 1;
+			int tapFilt = -1;
+			if      (nX >= 10  && nX <= 394) tapFilt = 0;
+			else if (nX >= 406 && nX <= 790) tapFilt = 1;
+			if (tapFilt >= 0 && tapFilt != State.nSelFilt)
+			{
+				State.nSelFilt = tapFilt;
+				return UIActRedraw;
+			}
 		}
 		int fByte = -1, fX = 0;
 		if (nY >= 266 && nY <= 302)
@@ -3463,11 +3483,17 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		return UIActRedraw;
 	}
 
-	// ENV page: click selects AMP/FILT ENV + ALL 8 ADSR sliders touch-draggable!
+	// ENV page: first tap on inactive card ONLY selects it; sliders respond only when active
 	if (State.Page == PageEnv)
 	{
-		if (nY >= 50 && nY <= 202)       State.nSelEnv = 0;
-		else if (nY >= 212 && nY <= 364) State.nSelEnv = 1;
+		int tapEnv = -1;
+		if      (nY >= 50  && nY <= 202) tapEnv = 0;
+		else if (nY >= 212 && nY <= 364) tapEnv = 1;
+		if (tapEnv >= 0 && tapEnv != State.nSelEnv)
+		{
+			State.nSelEnv = tapEnv;
+			return UIActRedraw;
+		}
 		if (nX >= 560 && nX <= 776)
 		{
 			const u8 aBytes[4] = { 59, 60, 61, 63 };
@@ -3494,14 +3520,20 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		return UIActRedraw;
 	}
 
-	// LFO page: click selects LFO 1 / 2 / 3 + ALL 12 sliders (RATE, SHAPE, SYM/DEST, AMT) touch-draggable!
+	// LFO page: first tap on inactive card ONLY selects it; sliders respond only when active
 	if (State.Page == PageLfo)
 	{
 		if (nY >= 50 && nY <= 364)
 		{
-			if      (nX >= 10  && nX <= 262) State.nSelLfo = 0;
-			else if (nX >= 274 && nX <= 526) State.nSelLfo = 1;
-			else if (nX >= 538 && nX <= 790) State.nSelLfo = 2;
+			int tapLfo = -1;
+			if      (nX >= 10  && nX <= 262) tapLfo = 0;
+			else if (nX >= 274 && nX <= 526) tapLfo = 1;
+			else if (nX >= 538 && nX <= 790) tapLfo = 2;
+			if (tapLfo >= 0 && tapLfo != State.nSelLfo)
+			{
+				State.nSelLfo = tapLfo;
+				return UIActRedraw;
+			}
 		}
 		static const u8 lfoB[3][4] = { {67,68,71,74}, {79,80,83,86}, {135,136,139,140} };
 		for (unsigned i = 0; i < 3; i++)

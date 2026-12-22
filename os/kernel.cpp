@@ -2889,9 +2889,25 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 		m_Workers.PushPatch (p, INIT_PATCH);
 		m_bUIChanged = TRUE;
 	}
+	else if (nRes == UIActPerfPickOpen)
+	{
+		SelectActivePart ((unsigned) outByte & 3u);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfPickPatchApply)
+	{
+		unsigned p = (unsigned) outByte & 3u;
+		unsigned bk = (unsigned) ((outVal >> 8) & 0xFFu) % 26u;
+		unsigned idx = (unsigned) (outVal & 0x7Fu);
+		m_UIState.Modal = ModalNone;
+		SelectActivePart (p);
+		LoadPartPatch (p, bk, idx);
+		m_bUIChanged = TRUE;
+	}
 	else if (nRes == UIActPerfToggle)
 	{
 		unsigned p = (unsigned) outByte & 3;
+		SelectActivePart (p);
 		boolean bNew = !m_Workers.m_bPartEnabled[p];
 		m_Workers.m_bPartEnabled[p] = bNew;
 		m_UIState.Parts[p].bEnabled = bNew;
@@ -2938,6 +2954,7 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 	else if (nRes == UIActPerfVolSet)
 	{
 		unsigned p = (unsigned) outByte & 3;
+		if (m_UIState.nActivePart != p) SelectActivePart (p);
 		int v = outVal;
 		if (v < 0) v = 0;
 		if (v > 127) v = 127;
@@ -3068,6 +3085,7 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 	else if (nRes == UIActPerfPanInc)
 	{
 		unsigned p = (unsigned) outByte & 3;
+		SelectActivePart (p);
 		int v = (int) m_UIState.Parts[p].ucPan + 8;
 		if (v > 127) v = 127;
 		m_UIState.Parts[p].ucPan = (u8) v;

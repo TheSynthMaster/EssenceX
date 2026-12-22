@@ -48,7 +48,8 @@ enum TModalType
 	ModalInstallSD,
 	ModalKeyRange,
 	ModalRename,
-	ModalBootSync
+	ModalBootSync,
+	ModalPatchPicker
 };
 
 enum TRenameTarget
@@ -170,6 +171,12 @@ struct TUIState
 	unsigned	nPerfTop;		// scroll offset in list
 	unsigned	nPerfDstSlot;		// 0..31 copy destination slot
 	unsigned	nPerfCopyMask;		// bit 0..3 = Parts 1..4 selected for copy
+
+	// MULTI Patch Picker Modal (ModalPatchPicker)
+	unsigned	nPickPart;		// 0..3 target part
+	unsigned	nPickBank;		// 0..25 (A..Z)
+	unsigned	nPickIdx;		// 0..127 selected patch slot
+	unsigned	nPickTop;		// scroll offset (multiple of 16)
 	const char	*(*pGetPerfName)(unsigned nIdx, char *pBuf);
 	boolean		(*pIsPerfUsed)(unsigned nIdx);
 	const TPerfPartUI *(*pGetPerfPart)(unsigned nIdx, unsigned nPart);
@@ -275,7 +282,9 @@ enum TUIAction
 	UIActPerfSave = 64,
 	UIActPerfClear = 65,
 	UIActPerfCopy = 66,
-	UIActMidiSaverToggle = 67
+	UIActMidiSaverToggle = 67,
+	UIActPerfPickPatchApply = 68,
+	UIActPerfPickOpen = 69
 };
 
 class CEssenceUI
@@ -321,6 +330,7 @@ private:
 	void DrawPatchPage (const TUIState &State);
 	void DrawKeyRangeModal (const TUIState &State);
 	void DrawRenameModal (const TUIState &State);
+	void DrawPatchPickerModal (const TUIState &State);
 	void DrawOscPage (const TUIState &State);
 	void DrawFiltPage (const TUIState &State);
 	void DrawEnvPage (const TUIState &State);

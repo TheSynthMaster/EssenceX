@@ -1734,7 +1734,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v8.6");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v8.7");
 
 	DrawPillButton (254, y4, 122, 52, "OS -> SD", TRUE, COL_GREEN);
 
@@ -1808,6 +1808,12 @@ void CEssenceUI::DrawModal (const TUIState &State)
 	if (State.Modal == ModalRename)
 	{
 		DrawRenameModal (State);
+		return;
+	}
+
+	if (State.Modal == ModalPatchPicker)
+	{
+		DrawPatchPickerModal (State);
 		return;
 	}
 
@@ -2150,6 +2156,60 @@ void CEssenceUI::DrawPerfMgrPage (const TUIState &State)
 	m_pG->DrawText (300, 332, COL_TXT_DIM, "Saves automatically to SD:/ESSOSPRF.BIN (keeps Kodamo safe)");
 }
 
+// ============================================================================
+// MULTI Patch Picker Modal (26 banks A..Z, 16 patches per page in 2x8 grid)
+// ============================================================================
+void CEssenceUI::DrawPatchPickerModal (const TUIState &State)
+{
+	m_pG->DrawRect (28, 38, 744, 404, COLOR2D (12, 16, 22));
+	m_pG->DrawRectOutline (28, 38, 744, 404, COL_AMBER);
+	m_pG->DrawRect (28, 38, 744, 4, COL_AMBER);
+
+	CString title;
+	title.Format ("PART %u  -  SELECT PATCH", (State.nPickPart & 3u) + 1);
+	m_pG->DrawText (44, 54, COL_AMBER, (const char *) title);
+
+	// Bank selector (< BANK A..Z >) & page buttons (< PG / PG >)
+	unsigned bk = State.nPickBank % 26u;
+	DrawPillButton (268, 48, 40, 32, "<", FALSE, COL_CYAN);
+	CString bl; bl.Format ("BANK %c", (char) ('A' + bk));
+	m_pG->DrawRect (314, 48, 92, 32, COL_BG);
+	m_pG->DrawRectOutline (314, 48, 92, 32, COL_CYAN);
+	m_pG->DrawText (360, 56, COL_CYAN, (const char *) bl, C2DGraphics::AlignCenter);
+	DrawPillButton (412, 48, 40, 32, ">", FALSE, COL_CYAN);
+
+	unsigned pageNum = (State.nPickTop / 16u) + 1u;
+	DrawPillButton (480, 48, 86, 32, "< PG", FALSE, COL_CYAN);
+	CString pg; pg.Format ("P%u/8", pageNum);
+	m_pG->DrawText (610, 56, COL_TXT_DIM, (const char *) pg, C2DGraphics::AlignCenter);
+	DrawPillButton (654, 48, 98, 32, "PG >", FALSE, COL_CYAN);
+
+	// 2x8 patch grid (16 patches visible at once)
+	unsigned top = State.nPickTop & 112u; // multiple of 16, 0..112
+	for (unsigned i = 0; i < 16; i++)
+	{
+		unsigned idx = top + i;
+		unsigned col = i / 8u;
+		unsigned row = i % 8u;
+		unsigned px = 46 + col * 360;
+		unsigned py = 96 + row * 34;
+		boolean bSel = (idx == State.nPickIdx);
+		boolean bUsed = State.pIsSlotUsed ? State.pIsSlotUsed (bk, idx) : FALSE;
+		char nbuf[24];
+		const char *pName = State.pGetPatchName ? State.pGetPatchName (bk, idx, nbuf) : "---";
+
+		m_pG->DrawRect (px, py, 348, 30, bSel ? COL_AMBER : COL_BG);
+		m_pG->DrawRectOutline (px, py, 348, 30, bSel ? COL_AMBER : (bUsed ? COL_CYAN_DIM : COL_BORDER));
+		CString line;
+		line.Format ("%c%03u  %s", (char) ('A' + bk), idx + 1, pName);
+		m_pG->DrawText (px + 12, py + 7, bSel ? COL_BLACK : (bUsed ? COL_TXT : COL_TXT_DIM), (const char *) line);
+	}
+
+	// Bottom confirmation row
+	DrawPillButton (46,  380, 180, 44, T (K_MODAL_CANCEL), FALSE, COL_RED);
+	DrawPillButton (554, 380, 200, 44, "LOAD PATCH", TRUE, COL_GREEN);
+}
+
 void CEssenceUI::DrawSavingBanner (const char *pSub, TUILang Lang)
 {
 	m_pG->DrawRect (140, 150, 520, 160, COLOR2D (18, 12, 14));
@@ -2437,6 +2497,51 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			}
 			return UIActNone;
 		}
+		if (State.Modal == ModalPatchPicker)
+		{
+			// Bank selector & pagination
+			if (nY >= 48 && nY <= 80)
+			{
+				if (nX >= 268 && nX <= 308) { State.nPickBank = (State.nPickBank + 25u) % 26u; return UIActRedraw; }
+				if (nX >= 412 && nX <= 452) { State.nPickBank = (State.nPickBank + 1u) % 26u;  return UIActRedraw; }
+				if (nX >= 480 && nX <= 566)
+				{
+					State.nPickTop = (State.nPickTop >= 16u) ? (State.nPickTop - 16u) : 0u;
+					return UIActRedraw;
+				}
+				if (nX >= 654 && nX <= 752)
+				{
+					State.nPickTop = (State.nPickTop + 16u <= 112u) ? (State.nPickTop + 16u) : 112u;
+					return UIActRedraw;
+				}
+			}
+			// 2x8 patch grid
+			unsigned top = State.nPickTop & 112u;
+			for (unsigned i = 0; i < 16; i++)
+			{
+				unsigned col = i / 8u;
+				unsigned row = i % 8u;
+				unsigned px = 46 + col * 360;
+				unsigned py = 96 + row * 34;
+				if (nX >= px && nX <= px + 348 && nY >= py && nY <= py + 30)
+				{
+					State.nPickIdx = top + i;
+					return UIActRedraw;
+				}
+			}
+			// Bottom buttons
+			if (nY >= 380 && nY <= 424)
+			{
+				if (nX >= 46 && nX <= 226) return UIActModalCancel;
+				if (nX >= 554 && nX <= 754)
+				{
+					outByte = (int) (State.nPickPart & 3u);
+					outVal = ((int) (State.nPickBank % 26u) << 8) | (int) (State.nPickIdx & 127u);
+					return UIActPerfPickPatchApply;
+				}
+			}
+			return UIActNone;
+		}
 		if (State.Modal == ModalBootSync)
 		{
 			if (nY >= 244 && nY <= 300)
@@ -2703,11 +2808,17 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			unsigned w = 188;
 			if (nX >= x && nX <= x + w && nY >= y && nY <= y + 318)
 			{
+				State.nActivePart = p;
 				outByte = (int) p;
-				// Patch box (tap left/right half -> prev/next patch)
+				// Patch box -> open Bank + Patch Picker modal!
 				if (nY >= y + 30 && nY <= y + 62)
 				{
-					return (nX < x + w / 2) ? UIActPerfPatchPrev : UIActPerfPatchNext;
+					State.nPickPart = p;
+					State.nPickBank = State.Parts[p].nBank % 26u;
+					State.nPickIdx  = State.Parts[p].nPatchIdx & 127u;
+					State.nPickTop  = (State.nPickIdx / 16u) * 16u;
+					State.Modal = ModalPatchPicker;
+					return UIActPerfPickOpen;
 				}
 				// CH / OUT / TR / PAN row
 				if (nY >= y + 64 && nY <= y + 86)

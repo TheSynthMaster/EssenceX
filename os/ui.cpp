@@ -1683,6 +1683,10 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 		m_pG->DrawText (24, y + 11, COL_TXT_DIM, rows[i].pK);
 		m_pG->DrawText (180, y + 11, i == 2 && State.bUSBMIDIOK ? COL_GREEN : COL_TXT, (const char *) rows[i].V);
 	}
+	// Right side of Row 1 (MIDI IN): Prevent screensaver on incoming DIN/USB MIDI
+	DrawPillButton (568, 96, 212, 28,
+			State.bMidiPreventSaver ? "MIDI NO-SAVER: ON" : "MIDI NO-SAVER: OFF",
+			State.bMidiPreventSaver, State.bMidiPreventSaver ? COL_GREEN : COL_CYAN);
 	// Right side of Row 2 (USB MIDI): SOFT THRU toggle pill
 	DrawPillButton (568, 138, 212, 28,
 			State.bSoftThru ? "SOFT THRU: ON" : "SOFT THRU: OFF",
@@ -1730,7 +1734,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v8.5");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v8.6");
 
 	DrawPillButton (254, y4, 122, 52, "OS -> SD", TRUE, COL_GREEN);
 
@@ -3297,6 +3301,11 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 
 	if (State.Page == PageGlo)
 	{
+		// Row 1 right: MIDI NO-SAVER toggle pill
+		if (nY >= 96 && nY <= 124 && nX >= 568 && nX <= 780)
+		{
+			return UIActMidiSaverToggle;
+		}
 		// Row 2 right: SOFT THRU toggle pill
 		if (nY >= 134 && nY <= 170 && nX >= 564 && nX <= 784)
 		{

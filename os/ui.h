@@ -120,6 +120,7 @@ struct TUIState
 	unsigned	nPeakR;
 	boolean		bUSBMIDIOK;
 	boolean		bSoftThru;
+	boolean		bMidiPreventSaver;
 	boolean		bUSBDriveOK;
 	boolean		bMIDIActivity;
 	unsigned	nMIDICount;
@@ -273,7 +274,8 @@ enum TUIAction
 	UIActPerfLoad = 63,
 	UIActPerfSave = 64,
 	UIActPerfClear = 65,
-	UIActPerfCopy = 66
+	UIActPerfCopy = 66,
+	UIActMidiSaverToggle = 67
 };
 
 class CEssenceUI

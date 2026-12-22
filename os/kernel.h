@@ -280,6 +280,7 @@ private:
 	unsigned		m_nKeyLedLevel;
 	boolean			m_bOutCopy4x;
 	boolean			m_bSoftThru;
+	boolean			m_bMidiPreventSaver;
 	TUILang			m_Lang;
 	volatile boolean	m_bRequestReboot;
 

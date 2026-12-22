@@ -504,6 +504,7 @@ CKernel::CKernel (void)
 	m_nKeyLedLevel (1),	// 0 = OFF (HIGH), 1 = ON (LOW) — active-LOW verified!
 	m_bOutCopy4x (FALSE),
 	m_bSoftThru (TRUE),
+	m_bMidiPreventSaver (TRUE),
 	m_Lang (LangEN),
 	m_bRequestReboot (FALSE),
 	m_pBanks (0),
@@ -540,6 +541,7 @@ CKernel::CKernel (void)
 	m_UIState.nActivePart = 0;
 	m_UIState.nScreenSaverMin = 5;
 	m_UIState.bSoftThru = TRUE;
+	m_UIState.bMidiPreventSaver = TRUE;
 	m_UIState.nSrcBank = 0;		// Default copy source: Bank A
 	m_UIState.nDstBank = 2;		// Default save/copy target: Bank C
 	m_UIState.nDstSlot = 0;
@@ -945,18 +947,23 @@ boolean CKernel::LoadPrefsFromSD (void)
 		return FALSE;
 	}
 
-	u8 buf[17];
+	u8 buf[18];
 	unsigned nr = FS.FileRead (h, buf, sizeof (buf));
 	FS.FileClose (h);
 	FS.UnMount ();
+
+	if (nr < 16 || memcmp (buf, "ESOSCFG1", 8) != 0) return FALSE;
 
 	if (nr >= 17 && buf[8] >= 5)
 	{
 		m_bSoftThru = (buf[16] != 0) ? TRUE : FALSE;
 		m_UIState.bSoftThru = m_bSoftThru;
 	}
-
-	if (nr != 16 || memcmp (buf, "ESOSCFG1", 8) != 0) return FALSE;
+	if (nr >= 18 && buf[8] >= 6)
+	{
+		m_bMidiPreventSaver = (buf[17] != 0) ? TRUE : FALSE;
+		m_UIState.bMidiPreventSaver = m_bMidiPreventSaver;
+	}
 
 	if (buf[9] < (u8) LangCount)
 	{
@@ -1062,10 +1069,10 @@ boolean CKernel::SavePrefsToSD (void)
 		return FALSE;
 	}
 
-	u8 buf[17];
+	u8 buf[18];
 	memset (buf, 0, sizeof (buf));
 	memcpy (buf, "ESOSCFG1", 8);
-	buf[8] = 5; // version 5 (adds SoftThru)
+	buf[8] = 6; // version 6 (adds MidiPreventSaver)
 	buf[9] = (u8) m_Lang;
 	buf[10] = (u8) m_nScreenSaverMin;
 	buf[11] = (u8) (m_nTDMShift & 7u);
@@ -1074,8 +1081,9 @@ boolean CKernel::SavePrefsToSD (void)
 	buf[14] = (u8) (m_nAngleComp <= 6u ? m_nAngleComp : 0u);
 	buf[15] = m_nKeyLedLevel ? 1 : 0;
 	buf[16] = m_bSoftThru ? 1 : 0;
+	buf[17] = m_bMidiPreventSaver ? 1 : 0;
 
-	boolean bOK = (FS.FileWrite (h, buf, 17) == 17);
+	boolean bOK = (FS.FileWrite (h, buf, 18) == 18);
 	FS.FileClose (h);
 	FS.UnMount ();
 	return bOK;
@@ -2486,6 +2494,10 @@ void CKernel::SendDINMIDINote (boolean bOn, u8 ucNote, u8 ucVelocity)
 
 void CKernel::HandleMIDIMessage (u8 ucStatus, u8 ucData1, u8 ucData2, const char *pSource)
 {
+	if (m_bMidiPreventSaver)
+	{
+		WakeScreen ();
+	}
 	if (m_bSoftThru)
 	{
 		SendDINMIDIMsg (ucStatus, ucData1, ucData2);
@@ -3113,6 +3125,14 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 	else if (nRes == UIActDACSync)
 	{
 		ResyncDAC ();
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiSaverToggle)
+	{
+		m_bMidiPreventSaver = !m_bMidiPreventSaver;
+		m_UIState.bMidiPreventSaver = m_bMidiPreventSaver;
+		SavePrefsToSD ();
+		ShowToast (m_bMidiPreventSaver ? "MIDI NO-SAVER: ON" : "MIDI NO-SAVER: OFF", FALSE);
 		m_bUIChanged = TRUE;
 	}
 	else if (nRes == UIActSoftThruToggle)

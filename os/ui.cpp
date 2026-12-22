@@ -288,7 +288,7 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 		if (idx == 0)
 		{
 			// [1] ON / MUTE / SOLO
-			pLabel = "STATE";
+			pLabel = T (K_STRIP_STATE);
 			minV = 0; maxV = 2;
 			if (Pt.bSolo)          { val = 2; CopyStr (pValBuf, "SOLO", 16); }
 			else if (Pt.bEnabled)  { val = 1; CopyStr (pValBuf, "ON", 16); }
@@ -297,7 +297,7 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 		else if (idx == 1)
 		{
 			// [2] ACT VOL
-			pLabel = "ACT VOL";
+			pLabel = T (K_STRIP_ACT_VOL);
 			val = (int) Pt.ucVol;
 			CString s; s.Format ("%d", val);
 			CopyStr (pValBuf, (const char *) s, 16);
@@ -305,7 +305,7 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 		else if (idx == 2)
 		{
 			// [3] ACT PAN
-			pLabel = "ACT PAN";
+			pLabel = T (K_STRIP_ACT_PAN);
 			val = (int) Pt.ucPan;
 			bBipolar = TRUE;
 			FormatPan ((u8) val, pValBuf, 16);
@@ -313,7 +313,7 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 		else if (idx == 3)
 		{
 			// [4] ACT TR
-			pLabel = "ACT TR";
+			pLabel = T (K_STRIP_ACT_TR);
 			val = (int) Pt.cTranspose + 24;
 			minV = 0; maxV = 48;
 			bBipolar = TRUE;
@@ -323,7 +323,7 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 		{
 			// [5] ACT OUT
 			static const char *const s_OutLbl[4] = { "1-2", "3-4", "5-6", "7-8" };
-			pLabel = "ACT OUT";
+			pLabel = T (K_STRIP_ACT_OUT);
 			val = (int) (Pt.ucOutput & 3);
 			minV = 0; maxV = 3;
 			CopyStr (pValBuf, s_OutLbl[val], 16);
@@ -331,7 +331,7 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 		else
 		{
 			// [6] ACT CH
-			pLabel = "ACT CH";
+			pLabel = T (K_STRIP_ACT_CH);
 			val = (int) Pt.ucMIDICh;
 			maxV = 16;
 			if (val == 0) CopyStr (pValBuf, "OMNI", 16);
@@ -367,12 +367,12 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 
 	if (State.Page == PagePatch)
 	{
-		if (idx == 0) { pLabel = "BANK";    val = (int) State.nBank;       maxV = 25;  CString s; s.Format ("%c", 'A' + (val % 26)); CopyStr (pValBuf, (const char *) s, 16); }
+		if (idx == 0) { pLabel = T (K_BRWS_BNK);    val = (int) State.nBank;       maxV = 25;  CString s; s.Format ("%c", 'A' + (val % 26)); CopyStr (pValBuf, (const char *) s, 16); }
 		else if (idx == 1) { pLabel = "PATCH";   val = (int) State.nPatchIdx;   maxV = 127; CString s; s.Format ("%03d", val + 1); CopyStr (pValBuf, (const char *) s, 16); }
-		else if (idx == 2) { pLabel = "SRC BNK"; val = (int) State.nSrcBank;    maxV = 25;  CString s; s.Format ("%c", 'A' + (val % 26)); CopyStr (pValBuf, (const char *) s, 16); }
-		else if (idx == 3) { pLabel = "DST BNK"; val = (int) State.nDstBank;    maxV = 25;  CString s; s.Format ("%c", 'A' + (val % 26)); CopyStr (pValBuf, (const char *) s, 16); }
-		else if (idx == 4) { pLabel = "START";   val = (int) State.nRangeStart; maxV = 127; CString s; s.Format ("%03d", val + 1); CopyStr (pValBuf, (const char *) s, 16); }
-		else               { pLabel = "END";     val = (int) State.nRangeEnd;   maxV = 127; CString s; s.Format ("%03d", val + 1); CopyStr (pValBuf, (const char *) s, 16); }
+		else if (idx == 2) { pLabel = T (K_BRWS_SRC); val = (int) State.nSrcBank;    maxV = 25;  CString s; s.Format ("%c", 'A' + (val % 26)); CopyStr (pValBuf, (const char *) s, 16); }
+		else if (idx == 3) { pLabel = T (K_BRWS_DST); val = (int) State.nDstBank;    maxV = 25;  CString s; s.Format ("%c", 'A' + (val % 26)); CopyStr (pValBuf, (const char *) s, 16); }
+		else if (idx == 4) { pLabel = T (K_BRWS_START);   val = (int) State.nRangeStart; maxV = 127; CString s; s.Format ("%03d", val + 1); CopyStr (pValBuf, (const char *) s, 16); }
+		else               { pLabel = T (K_BRWS_END);     val = (int) State.nRangeEnd;   maxV = 127; CString s; s.Format ("%03d", val + 1); CopyStr (pValBuf, (const char *) s, 16); }
 		return;
 	}
 
@@ -403,11 +403,11 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 
 	// PageGlo: 6 genuine global parameters!
 	if (idx == 0)      { pLabel = "BPM";     val = (int) (State.pSeq ? State.pSeq->GetBPM () : State.nBPM); minV = 40; maxV = 240; CString s; s.Format ("%d", val); CopyStr (pValBuf, (const char *) s, 16); }
-	else if (idx == 1) { pLabel = "UNISON";  val = (int) State.nUnisonMode; maxV = 2; CopyStr (pValBuf, val == 0 ? "OFF" : (val == 1 ? "2x" : "4x"), 16); }
-	else if (idx == 2) { pLabel = "DIG LVL"; val = (int) State.nOutGainPct; maxV = 100; CString s; s.Format ("%d%%", val); CopyStr (pValBuf, (const char *) s, 16); }
-	else if (idx == 3) { pLabel = "BACKLT";  val = (int) State.nBacklightPct; minV = 10; maxV = 100; CString s; s.Format ("%d%%", val); CopyStr (pValBuf, (const char *) s, 16); }
-	else if (idx == 4) { pLabel = "ANGLE";   val = (int) (State.nAngleComp <= 6u ? State.nAngleComp : 0u); maxV = 6; CString s; s.Format ("%d/6", val); CopyStr (pValBuf, (const char *) s, 16); }
-	else               { pLabel = "SAVER";   val = (int) State.nScreenSaverMin; maxV = 10; if (val == 0) CopyStr (pValBuf, "OFF", 16); else { CString s; s.Format ("%dM", val); CopyStr (pValBuf, (const char *) s, 16); } }
+	else if (idx == 1) { pLabel = T (K_STRIP_UNISON);  val = (int) State.nUnisonMode; maxV = 2; CopyStr (pValBuf, val == 0 ? "OFF" : (val == 1 ? "2x" : "4x"), 16); }
+	else if (idx == 2) { pLabel = T (K_STRIP_DIG_LVL); val = (int) State.nOutGainPct; maxV = 100; CString s; s.Format ("%d%%", val); CopyStr (pValBuf, (const char *) s, 16); }
+	else if (idx == 3) { pLabel = T (K_STRIP_BACKLT);  val = (int) State.nBacklightPct; minV = 10; maxV = 100; CString s; s.Format ("%d%%", val); CopyStr (pValBuf, (const char *) s, 16); }
+	else if (idx == 4) { pLabel = T (K_STRIP_ANGLE);   val = (int) (State.nAngleComp <= 6u ? State.nAngleComp : 0u); maxV = 6; CString s; s.Format ("%d/6", val); CopyStr (pValBuf, (const char *) s, 16); }
+	else               { pLabel = T (K_STRIP_SAVER);   val = (int) State.nScreenSaverMin; maxV = 10; if (val == 0) CopyStr (pValBuf, "OFF", 16); else { CString s; s.Format ("%dM", val); CopyStr (pValBuf, (const char *) s, 16); } }
 }
 
 // ============================================================================
@@ -1357,7 +1357,7 @@ void CEssenceUI::DrawFxPage (const TUIState &State)
 	if (drMode == 0)
 	{
 		m_pG->DrawLine (dx + 10, dy + dh / 2, dx + dw - 10, dy + dh / 2, COL_BORDER);
-		m_pG->DrawText (dx + dw / 2, dy + dh / 2 - 7, COL_TXT_DIM, "BYPASS", C2DGraphics::AlignCenter);
+		m_pG->DrawText (dx + dw / 2, dy + dh / 2 - 7, COL_TXT_DIM, T (K_FX_BYPASS), C2DGraphics::AlignCenter);
 	}
 	else if (drMode == 2 || drMode == 3)
 	{
@@ -1483,7 +1483,7 @@ void CEssenceUI::DrawArpPage (const TUIState &State)
 	if (mode == 0)
 	{
 		m_pG->DrawLine (gx + 16, gy + gh / 2, gx + gw - 16, gy + gh / 2, COL_BORDER);
-		m_pG->DrawText (gx + gw / 2, gy + gh / 2 - 7, COL_TXT_DIM, "ARP OFF", C2DGraphics::AlignCenter);
+		m_pG->DrawText (gx + gw / 2, gy + gh / 2 - 7, COL_TXT_DIM, T (K_ARP_OFF_LBL), C2DGraphics::AlignCenter);
 	}
 	else
 	{
@@ -1687,15 +1687,15 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 			State.bMidiPreventSaver ? T (K_GLO_MIDI_NOSAVER_ON) : T (K_GLO_MIDI_NOSAVER_OFF),
 			State.bMidiPreventSaver, State.bMidiPreventSaver ? COL_GREEN : COL_CYAN);
 	// Right side of Row 2 (USB MIDI): SOFT THRU toggle pill
-	DrawPillButton (568, 138, 212, 28,
-			State.bSoftThru ? "SOFT THRU: ON" : "SOFT THRU: OFF",
+	CString stLbl; stLbl.Format ("%s: %s", T (K_GLO_SOFT_THRU), State.bSoftThru ? T (K_ON) : T (K_OFF));
+	DrawPillButton (568, 138, 212, 28, (const char *) stLbl,
 			State.bSoftThru, State.bSoftThru ? COL_GREEN : COL_CYAN);
 
 	// Row 3: Digital Output Level / Reduction slider (0..100%)
 	unsigned gy = 176;
 	m_pG->DrawRect (10, gy, 780, 36, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, gy, 780, 36, State.bDragOutGain ? COL_AMBER : COL_BORDER);
-	m_pG->DrawText (24, gy + 11, COL_TXT_DIM, "DIG OUT LVL");
+	m_pG->DrawText (24, gy + 11, COL_TXT_DIM, T (K_GLO_DIG_OUT_LVL));
 	int sx = 180, sw = 510;
 	unsigned pct = (State.nOutGainPct > 100u) ? 100u : State.nOutGainPct;
 	DrawBarGauge (sx, gy + 11, sw, 14, (int) pct, 0, 100, FALSE, COL_AMBER);
@@ -1709,7 +1709,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	unsigned by = 218;
 	m_pG->DrawRect (10, by, 780, 36, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, by, 780, 36, State.bDragBacklight ? COL_CYAN : COL_BORDER);
-	m_pG->DrawText (24, by + 11, COL_TXT_DIM, "BACKLIGHT");
+	m_pG->DrawText (24, by + 11, COL_TXT_DIM, T (K_GLO_BACKLIGHT));
 	unsigned bp = (State.nBacklightPct < 10u) ? 10u : ((State.nBacklightPct > 100u) ? 100u : State.nBacklightPct);
 	DrawBarGauge (sx, by + 11, sw, 14, (int) bp, 10, 100, FALSE, COL_CYAN);
 	int bkx = sx + (((int) bp - 10) * sw) / 90;
@@ -1720,12 +1720,12 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 
 	// Row 5: Viewing Angle Compensation (0..6) + KEY LED (ON/OFF, active-LOW) + DAC SYNC [0..7]
 	unsigned ay = 260;
-	CString angLbl; angLbl.Format ("ANGLE COMP: %u / 6", State.nAngleComp <= 6u ? State.nAngleComp : 0u);
+	CString angLbl; angLbl.Format ("%s: %u / 6", T (K_GLO_ANGLE_COMP), State.nAngleComp <= 6u ? State.nAngleComp : 0u);
 	DrawPillButton (10, ay, 330, 38, (const char *) angLbl, State.nAngleComp != 0, COL_CYAN);
-	DrawPillButton (352, ay, 210, 38,
-			State.nKeyLedLevel ? "KEY LED: ON" : "KEY LED: OFF",
+	CString klLbl; klLbl.Format ("%s: %s", T (K_GLO_KEY_LED), State.nKeyLedLevel ? T (K_ON) : T (K_OFF));
+	DrawPillButton (352, ay, 210, 38, (const char *) klLbl,
 			State.nKeyLedLevel != 0, COL_AMBER);
-	CString syncLbl; syncLbl.Format ("DAC SYNC [%u]", State.nTDMShift & 7u);
+	CString syncLbl; syncLbl.Format ("%s [%u]", T (K_GLO_DAC_SYNC), State.nTDMShift & 7u);
 	DrawPillButton (574, ay, 216, 38, (const char *) syncLbl, State.nTDMShift != 5, COL_GREEN);
 
 	// Row 6: SYSTEM | OS->SD | LANG | SAVER | REBOOT
@@ -1733,9 +1733,9 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.0");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.1");
 
-	DrawPillButton (254, y4, 122, 52, "OS -> SD", TRUE, COL_GREEN);
+	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
 	CString langLbl;
 	langLbl.Format ("%s: %s", T (K_GLO_LANG), I18nLangCode (State.Lang));
@@ -1823,13 +1823,13 @@ void CEssenceUI::DrawModal (const TUIState &State)
 		m_pG->DrawRect (100, 118, 600, 4, COL_AMBER);
 
 		CString hdr;
-		hdr.Format ("DAC SYNC CHECK   (SHIFT: %u / 7)", State.nTDMShift & 7u);
+		hdr.Format ("%s   (SHIFT: %u / 7)", T (K_SYNC_MODAL_TITLE), State.nTDMShift & 7u);
 		m_pG->DrawText (400, 146, COL_AMBER, (const char *) hdr, C2DGraphics::AlignCenter);
-		m_pG->DrawText (400, 184, COL_TXT, "Press SYNC until sound is correct from both channels", C2DGraphics::AlignCenter);
-		m_pG->DrawText (400, 206, COL_TXT_DIM, "Play a MIDI note or press NOTE button to listen", C2DGraphics::AlignCenter);
+		m_pG->DrawText (400, 184, COL_TXT, T (K_SYNC_MODAL_L1), C2DGraphics::AlignCenter);
+		m_pG->DrawText (400, 206, COL_TXT_DIM, T (K_SYNC_MODAL_L2), C2DGraphics::AlignCenter);
 
-		DrawPillButton (128, 244, 340, 56, "SYNC (PRESS TILL OK)", TRUE, COL_CYAN);
-		DrawPillButton (488, 244, 184, 56, "OK", TRUE, COL_GREEN);
+		DrawPillButton (128, 244, 340, 56, T (K_SYNC_MODAL_BTN), TRUE, COL_CYAN);
+		DrawPillButton (488, 244, 184, 56, T (K_OK), TRUE, COL_GREEN);
 		return;
 	}
 
@@ -1842,8 +1842,8 @@ void CEssenceUI::DrawModal (const TUIState &State)
 		m_pG->DrawText (400, 152, COL_CYAN, State.ModalTitle, C2DGraphics::AlignCenter);
 		m_pG->DrawText (400, 192, COL_TXT, State.ModalBody, C2DGraphics::AlignCenter);
 
-		DrawPillButton (152, 242, 176, 48, State.ModalBtn1[0] ? State.ModalBtn1 : "SINGLE", TRUE, COL_CYAN);
-		DrawPillButton (340, 242, 176, 48, State.ModalBtn2[0] ? State.ModalBtn2 : "ALL", TRUE, COL_AMBER);
+		DrawPillButton (152, 242, 176, 48, State.ModalBtn1[0] ? State.ModalBtn1 : T (K_SCOPE_SINGLE), TRUE, COL_CYAN);
+		DrawPillButton (340, 242, 176, 48, State.ModalBtn2[0] ? State.ModalBtn2 : T (K_ALL), TRUE, COL_AMBER);
 		DrawPillButton (528, 242, 120, 48, T (K_MODAL_CANCEL), FALSE, COL_RED);
 		return;
 	}
@@ -2178,10 +2178,10 @@ void CEssenceUI::DrawPatchPickerModal (const TUIState &State)
 	DrawPillButton (412, 48, 40, 32, ">", FALSE, COL_CYAN);
 
 	unsigned pageNum = (State.nPickTop / 16u) + 1u;
-	DrawPillButton (480, 48, 86, 32, "< PG", FALSE, COL_CYAN);
+	DrawPillButton (480, 48, 86, 32, T (K_PG_UP_SHORT), FALSE, COL_CYAN);
 	CString pg; pg.Format ("P%u/8", pageNum);
 	m_pG->DrawText (610, 56, COL_TXT_DIM, (const char *) pg, C2DGraphics::AlignCenter);
-	DrawPillButton (654, 48, 98, 32, "PG >", FALSE, COL_CYAN);
+	DrawPillButton (654, 48, 98, 32, T (K_PG_DN_SHORT), FALSE, COL_CYAN);
 
 	// 2x8 patch grid (16 patches visible at once)
 	unsigned top = State.nPickTop & 112u; // multiple of 16, 0..112

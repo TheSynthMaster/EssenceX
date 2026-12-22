@@ -58,7 +58,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Connected (umidi1)", "Not attached", "(waiting)", "(none)",
 		"LANG", "SAVER", "REBOOT", "Last", "Wheel",
 		// cred.*
-		"ESSENCEX v9.0  -  CREDITS",
+		"ESSENCEX v9.1  -  CREDITS",
 		"Open-source bare-metal firmware for Kodamo EssenceFM MK1  |  GPL v3",
 		"LEAD DEVELOPER & PORT", "EssenceFM HAL, 4-Core Performance & UI", "26 Banks, SD Save, .SYX & Dual-Boot",
 		"INFEKT-FM1 SYNTH ENGINE", "Virtual Analog / Virus-compat DSP", "Circle bare-metal lib by R. Stange",
@@ -86,7 +86,15 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"SELECT PATCH",
 		"SWIPE TO SELECT", "FULL 88", "LOW HALF", "UP HALF",
 		"RENAME PERFORMANCE", "RENAME PATCH (10 CHARS)", "SPACE", "BACK", "CLR",
-		"MIDI NO-SAVER: ON", "MIDI NO-SAVER: OFF"
+		"MIDI NO-SAVER: ON", "MIDI NO-SAVER: OFF",
+		// v9.1 complete sweep
+		"SOFT THRU", "DIG OUT LVL", "BACKLIGHT", "ANGLE COMP", "KEY LED",
+		"DAC SYNC", "OS -> SD",
+		"DAC SYNC CHECK", "Press SYNC until sound is correct from both channels", "Play a MIDI note or press NOTE button to listen", "SYNC (PRESS TILL OK)",
+		"SINGLE", "BYPASS", "ARP OFF",
+		"STATE", "ACT VOL", "ACT PAN", "ACT TR", "ACT OUT", "ACT CH",
+		"DIG LVL", "BACKLT", "ANGLE", "SAVER", "UNISON",
+		"< PG", "PG >"
 	},
 	// =========================================================================
 	// FR - Francais
@@ -138,7 +146,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Connecte (umidi1)", "Non connecte", "(attente)", "(aucun)",
 		"LANG", "VEILLE", "REDEM.", "Dern", "Molet",
 		// cred.*
-		"ESSENCEX v9.0  -  CREDITS",
+		"ESSENCEX v9.1  -  CREDITS",
 		"Firmware bare-metal open-source pour Kodamo EssenceFM MK1  |  GPL v3",
 		"DEVELOPPEUR PRINCIPAL & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Bancs, SD, .SYX & Dual-Boot",
 		"MOTEUR SYNTH INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle par R. Stange",
@@ -166,7 +174,15 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"CHOISIR PATCH",
 		"GLISSER POUR CHOISIR", "88 TOUCHES", "MOITIE BAS", "MOITIE HAUT",
 		"RENOMMER PERFORMANCE", "RENOMMER PATCH (10 CAR.)", "ESPACE", "EFF", "VID",
-		"VEILLE MIDI: NON", "VEILLE MIDI: OUI"
+		"VEILLE MIDI: NON", "VEILLE MIDI: OUI",
+		// v9.1 complete sweep
+		"SOFT THRU", "NIV SORTIE", "LUMINOSITE", "ANGLE VUE", "LED TOUCHES",
+		"SYNC DAC", "OS -> SD",
+		"CONTROLE SYNC DAC", "Appuyez SYNC jusqu'a un son correct", "Jouez une note MIDI ou NOTE pour ecouter", "SYNC (APPUYER)",
+		"SIMPLE", "BYPASS", "ARP OFF",
+		"ETAT", "VOL ACT", "PAN ACT", "TR ACT", "SORTIE", "CANAL",
+		"NIV DIG", "LUMIN.", "ANGLE", "VEILLE", "UNISON",
+		"< PG", "PG >"
 	},
 	// =========================================================================
 	// ITA - Italiano
@@ -218,7 +234,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Connesso (umidi1)", "Non collegato", "(attesa)", "(nessuno)",
 		"LING", "SAVER", "RIAVVIA", "Ult.", "Ruota",
 		// cred.*
-		"ESSENCEX v9.0  -  CREDITI",
+		"ESSENCEX v9.1  -  CREDITI",
 		"Firmware bare-metal open-source per Kodamo EssenceFM MK1  |  GPL v3",
 		"SVILUPPATORE PRINCIPALE & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Banchi, SD, .SYX & Dual-Boot",
 		"MOTORE SINT INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle di R. Stange",
@@ -246,7 +262,15 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"SCEGLI PATCH",
 		"SCORRI PER SCEGLIERE", "88 TASTI", "META BASSA", "META ALTA",
 		"RINOMINA PERFORMANCE", "RINOMINA PATCH (10 CAR.)", "SPAZIO", "CANC", "AZZ",
-		"MIDI NO-SAVER: ON", "MIDI NO-SAVER: OFF"
+		"MIDI NO-SAVER: ON", "MIDI NO-SAVER: OFF",
+		// v9.1 complete sweep
+		"SOFT THRU", "LIV. USCITA", "RETROILLUM.", "COMP. ANGOLO", "LED TASTI",
+		"SYNC DAC", "OS -> SD",
+		"VERIFICA SYNC DAC", "Premi SYNC finche il suono e' corretto su entrambi", "Suona una nota MIDI o premi NOTE per ascoltare", "SYNC (PREMI FINO A OK)",
+		"SINGOLO", "BYPASS", "ARP OFF",
+		"STATO", "VOL ATT", "PAN ATT", "TR ATT", "USCITA", "CANALE",
+		"LIV DIG", "LUMIN.", "ANGOLO", "SAVER", "UNISON",
+		"< PG", "PG >"
 	},
 	// =========================================================================
 	// DE - Deutsch
@@ -298,7 +322,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Verbunden (umidi1)", "Nicht verb.", "(warten)", "(keine)",
 		"SPR", "SCHON.", "NEUST.", "Ltz.", "Rad",
 		// cred.*
-		"ESSENCEX v9.0  -  CREDITS",
+		"ESSENCEX v9.1  -  CREDITS",
 		"Open-source Bare-Metal-Firmware fuer Kodamo EssenceFM MK1  |  GPL v3",
 		"HAUPTENTWICKLER & PORT", "EssenceFM HAL, 4-Core & UI", "26 Baenke, SD, .SYX & Dual-Boot",
 		"INFEKT-FM1 SYNTH ENGINE", "Virtual Analog / Virus-komp. DSP", "Circle Bare-Metal-Lib v. R. Stange",
@@ -326,7 +350,15 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"PATCH WAEHLEN",
 		"WISCHEN ZUR AUSWAHL", "88 TASTEN", "UNTERE", "OBERE",
 		"PERF UMBENENNEN", "PATCH UMBENENNEN (10)", "LEER", "RUECK", "CLR",
-		"MIDI WACH: AN", "MIDI WACH: AUS"
+		"MIDI WACH: AN", "MIDI WACH: AUS",
+		// v9.1 complete sweep
+		"SOFT THRU", "AUSGANG PEG", "HELLIGKEIT", "BLICKWINKEL", "TASTEN-LED",
+		"DAC SYNC", "OS -> SD",
+		"DAC SYNC PRUEFUNG", "Druecke SYNC bis der Ton auf beiden Kanaelen stimmt", "Spiele eine MIDI-Note oder NOTE zum Hoeren", "SYNC (DRUECKEN)",
+		"EINZELN", "BYPASS", "ARP AUS",
+		"STATUS", "AKT VOL", "AKT PAN", "AKT TR", "AUSG.", "KANAL",
+		"DIG PEG", "HELLIG.", "WINKEL", "SAVER", "UNISON",
+		"< S.", "S. >"
 	},
 	// =========================================================================
 	// ES - Espanol
@@ -378,7 +410,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Conectado (umidi1)", "No conectado", "(espera)", "(ninguno)",
 		"IDIO", "AHORRO", "REINIC.", "Ult.", "Rueda",
 		// cred.*
-		"ESSENCEX v9.0  -  CREDITOS",
+		"ESSENCEX v9.1  -  CREDITOS",
 		"Firmware bare-metal open-source para Kodamo EssenceFM MK1  |  GPL v3",
 		"DESARROLLADOR PRINCIPAL & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Bancos, SD, .SYX & Dual-Boot",
 		"MOTOR SINT INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle de R. Stange",
@@ -406,7 +438,15 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"ELEGIR PATCH",
 		"DESLIZA PARA ELEGIR", "88 TECLAS", "MITAD BAJA", "MITAD ALTA",
 		"RENOMBRAR PERF", "RENOMBRAR PATCH (10)", "ESPACIO", "ATR", "CLR",
-		"MIDI NO-SAVER: ON", "MIDI NO-SAVER: OFF"
+		"MIDI NO-SAVER: ON", "MIDI NO-SAVER: OFF",
+		// v9.1 complete sweep
+		"SOFT THRU", "NIV. SALIDA", "BRILLO PANT", "ANGULO VIS.", "LED TECLAS",
+		"SYNC DAC", "OS -> SD",
+		"TEST SYNC DAC", "Pulsa SYNC hasta que ambos canales suenen bien", "Toca una nota MIDI o pulsa NOTE para oir", "SYNC (HASTA OK)",
+		"SOLO 1", "BYPASS", "ARP OFF",
+		"ESTADO", "VOL ACT", "PAN ACT", "TR ACT", "SALIDA", "CANAL",
+		"NIV DIG", "BRILLO", "ANGULO", "SAVER", "UNISON",
+		"< PG", "PG >"
 	}
 };
 

@@ -61,6 +61,10 @@ static void UpdateAnglePalette (unsigned nLevel)
 static const char *const s_FltModes[4]  = { "LP", "HP", "BP", "BS" };
 static const char *const s_Flt1Modes[8] = { "LP", "HP", "BP", "BS", "ATT", "AN2", "BYP", "AN4" };
 static const char *const s_FltRout[4]   = { "SER4", "SER6", "PAR4", "SPLT" };
+static const char *const s_O3Modes[8]   = { "OFF", "SIN", "SAW", "PLS", "TRI", "SQR", "NOIS", "SUB" };
+static const char *const s_SatNames[15] = { "OFF", "LIGHT", "SOFT", "MID", "WARM", "HARD", "FOLD", "RECT", "DIGI", "SHP9", "SH10", "SH11", "SH12", "SH13", "SH14" };
+static const char *const s_KeyModes[4]  = { "POLY", "MONO1", "MONO2", "LEGAT" };
+static const char *const s_ClkDivs[17]  = { "FREE", "4/1", "2/1", "1/1", "1/2", "1/2T", "1/4", "1/4T", "1/8", "1/8T", "1/16", "1/16T", "1/32", "1/32T", "1/64", "2/1D", "1/4D" };
 static const char *const s_LfoShp[6]   = { "SIN", "TRI", "SAW", "SQR", "S&H", "S&G" };
 static const char *const s_ArpMode[7]  = { "OFF", "UP", "DN", "U/D", "DNU", "RND", "CHD" };
 static const char *const s_DrMode[5]   = { "OFF", "REV", "DLY", "D+R", "SHM" };
@@ -167,8 +171,8 @@ static const TKnobDef s_EnvAmpEnc[6] = {
 	{ "A ATK",    59, 0, 127, FALSE },
 	{ "A DEC",    60, 0, 127, FALSE },
 	{ "A SUS",    61, 0, 127, FALSE },
+	{ "A ST",     62, 0, 127, TRUE  },
 	{ "A REL",    63, 0, 127, FALSE },
-	{ "",          0, 0,   0, FALSE },
 	{ "",          0, 0,   0, FALSE }
 };
 
@@ -176,8 +180,8 @@ static const TKnobDef s_EnvFltEnc[6] = {
 	{ "F ATK",    54, 0, 127, FALSE },
 	{ "F DEC",    55, 0, 127, FALSE },
 	{ "F SUS",    56, 0, 127, FALSE },
+	{ "F ST",     57, 0, 127, TRUE  },
 	{ "F REL",    58, 0, 127, FALSE },
-	{ "",          0, 0,   0, FALSE },
 	{ "",          0, 0,   0, FALSE }
 };
 
@@ -252,13 +256,129 @@ static const TKnobDef *GetFxKnobs (int nSelFx)
 	return s_FxDrsEnc;
 }
 
+static const TKnobDef s_OscExtraL[6] = {
+	{ "O1 KF",   21, 0, 127, TRUE  },
+	{ "O2 WAVE", 24, 0, 127, FALSE },
+	{ "O2 SEMI", 25, 0, 127, TRUE  },
+	{ "O2 KF",   31, 0, 127, TRUE  },
+	{ "O2 SYNC", 28, 0,   1, FALSE },
+	{ "",         0, 0,   0, FALSE }
+};
+static const TKnobDef s_OscExtraR[6] = {
+	{ "FE>PCH",  29, 0, 127, TRUE  },
+	{ "FE>FM",   30, 0, 127, TRUE  },
+	{ "SUB SHP", 35, 0, 127, FALSE },
+	{ "RING",    38, 0, 127, FALSE },
+	{ "NZ COL",  39, 0, 127, TRUE  },
+	{ "",         0, 0,   0, FALSE }
+};
+static const TKnobDef s_Osc3Enc[6] = {
+	{ "O3 MODE",169, 0,   7, FALSE },
+	{ "O3 VOL", 170, 0, 127, FALSE },
+	{ "O3 SEMI",171, 0, 127, TRUE  },
+	{ "O3 DET", 172, 0, 127, TRUE  },
+	{ "",         0, 0,   0, FALSE },
+	{ "",         0, 0,   0, FALSE }
+};
+static const TKnobDef s_FiltAdvEnc[6] = {
+	{ "SAT TYP", 49, 0,  14, FALSE },
+	{ "F2 ENV",  45, 0, 127, FALSE },
+	{ "F2 KF",   47, 0, 127, TRUE  },
+	{ "F1 POL", 158, 0,   1, FALSE },
+	{ "F2 POL", 159, 0,   1, FALSE },
+	{ "BASE",   161, 0, 127, FALSE }
+};
+static const TKnobDef s_LfoModL[6] = {
+	{ "L1 ENV",  69, 0,   1, FALSE },
+	{ "L1 MODE", 70, 0,   1, FALSE },
+	{ "L1 KF",   72, 0, 127, FALSE },
+	{ "L1 TRIG", 73, 0, 127, FALSE },
+	{ "L1>O2",   75, 0, 127, TRUE  },
+	{ "L1>PW",   76, 0, 127, TRUE  }
+};
+static const TKnobDef s_LfoModR[6] = {
+	{ "L2 ENV",  81, 0,   1, FALSE },
+	{ "L2 MODE", 82, 0,   1, FALSE },
+	{ "L2 KF",   84, 0, 127, FALSE },
+	{ "L2 TRIG", 85, 0, 127, FALSE },
+	{ "L2>FM",   87, 0, 127, TRUE  },
+	{ "L2>C1",   88, 0, 127, TRUE  }
+};
+static const TKnobDef s_LfoClkL[6] = {
+	{ "L1 DEST",207, 0, 119, FALSE },
+	{ "L1 AMT", 208, 0, 127, TRUE  },
+	{ "L2 DEST",209, 0, 119, FALSE },
+	{ "L2 AMT", 210, 0, 127, TRUE  },
+	{ "L3 MODE",137, 0,   1, FALSE },
+	{ "L3 KF",  138, 0, 127, FALSE }
+};
+static const TKnobDef s_LfoClkR[6] = {
+	{ "TEMPO",  144, 0, 127, FALSE },
+	{ "CK ARP", 145, 0,  16, FALSE },
+	{ "CK LFO1",146, 0,  16, FALSE },
+	{ "CK LFO2",147, 0,  16, FALSE },
+	{ "CK DLY", 148, 0,  16, FALSE },
+	{ "CK LFO3",149, 0,  16, FALSE }
+};
+static const TKnobDef s_VoiceL[6] = {
+	{ "PORTA",    5, 0, 127, FALSE },
+	{ "PAN",     10, 0, 127, TRUE  },
+	{ "VOL",     91, 0, 127, FALSE },
+	{ "TRANSP",  93, 0, 127, TRUE  },
+	{ "KEYMOD",  94, 0,   3, FALSE },
+	{ "UNISON",  97, 0,  16, FALSE }
+};
+static const TKnobDef s_VoiceR[6] = {
+	{ "U.DET",   98, 0, 127, FALSE },
+	{ "U.SPRD",  99, 0, 127, FALSE },
+	{ "U.PHS",  100, 0, 127, FALSE },
+	{ "SMOOTH", 153, 0, 127, FALSE },
+	{ "BND UP", 154, 0,  48, FALSE },
+	{ "BND DN", 155, 0,  48, FALSE }
+};
+static const TKnobDef s_VelL[6] = {
+	{ "V:O1",   175, 0, 127, TRUE  },
+	{ "V:O2",   176, 0, 127, TRUE  },
+	{ "V:PW",   177, 0, 127, TRUE  },
+	{ "V:FM",   178, 0, 127, TRUE  },
+	{ "V:FE1",  182, 0, 127, TRUE  },
+	{ "",         0, 0,   0, FALSE }
+};
+static const TKnobDef s_VelR[6] = {
+	{ "V:FE2",  183, 0, 127, TRUE  },
+	{ "V:RS1",  184, 0, 127, TRUE  },
+	{ "V:RS2",  185, 0, 127, TRUE  },
+	{ "V:AMP",  188, 0, 127, TRUE  },
+	{ "V:PAN",  189, 0, 127, TRUE  },
+	{ "",         0, 0,   0, FALSE }
+};
+
 static const TKnobDef *GetCtxKnobs (const TUIState &State)
 {
-	if (State.Page == PageOsc)  return GetOscKnobs (State.nSelOsc);
-	if (State.Page == PageFilt) return (State.nSelFilt == 1) ? s_Filt2Enc : s_Filt1Enc;
+	if (State.Page == PageOsc)
+	{
+		if (State.nOscSub == 1) return State.nSubCol ? s_OscExtraR : s_OscExtraL;
+		if (State.nOscSub == 2) return s_Osc3Enc;
+		return GetOscKnobs (State.nSelOsc);
+	}
+	if (State.Page == PageFilt)
+	{
+		if (State.nFiltSub == 1) return s_FiltAdvEnc;
+		return (State.nSelFilt == 1) ? s_Filt2Enc : s_Filt1Enc;
+	}
 	if (State.Page == PageEnv)  return (State.nSelEnv  == 1) ? s_EnvFltEnc : s_EnvAmpEnc;
-	if (State.Page == PageLfo)  return (State.nSelLfo  == 1) ? s_Lfo2Enc : (State.nSelLfo == 2 ? s_Lfo3Enc : s_Lfo1Enc);
+	if (State.Page == PageLfo)
+	{
+		if (State.nLfoSub == 1) return State.nSubCol ? s_LfoModR : s_LfoModL;
+		if (State.nLfoSub == 2) return State.nSubCol ? s_LfoClkR : s_LfoClkL;
+		return (State.nSelLfo == 1) ? s_Lfo2Enc : (State.nSelLfo == 2 ? s_Lfo3Enc : s_Lfo1Enc);
+	}
 	if (State.Page == PageFx)   return GetFxKnobs (State.nSelFx);
+	if (State.Page == PageArp)
+	{
+		if (State.nArpSub == 1) return State.nSubCol ? s_VoiceR : s_VoiceL;
+		if (State.nArpSub == 2) return State.nSubCol ? s_VelR   : s_VelL;
+	}
 	return 0;
 }
 
@@ -390,15 +510,27 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 			CopyStr (pValBuf, s_LfoShp[val % 6], 16);
 		else if (State.Page == PageFx && State.nSelFx == 0 && idx == 0)
 			CopyStr (pValBuf, s_DrMode[val % 5], 16);
-		else if (State.Page == PageArp && idx == 0)
+		else if (State.Page == PageArp && State.nArpSub == 0 && idx == 0)
 			CopyStr (pValBuf, s_ArpMode[val % 7], 16);
-		else if (State.Page == PageArp && idx == 2)
+		else if (State.Page == PageArp && State.nArpSub == 0 && idx == 2)
 		{
 			CString s; s.Format ("%d", val + 1);
 			CopyStr (pValBuf, (const char *) s, 16);
 		}
-		else if (State.Page == PageArp && idx == 3)
+		else if (State.Page == PageArp && State.nArpSub == 0 && idx == 3)
 			CopyStr (pValBuf, val ? "ON" : "OFF", 16);
+		else if (d.ucByte == 169u) CopyStr (pValBuf, s_O3Modes[val & 7], 16);
+		else if (d.ucByte == 49u)  CopyStr (pValBuf, s_SatNames[(val >= 0 && val <= 14) ? val : 0], 16);
+		else if (d.ucByte == 94u)  CopyStr (pValBuf, s_KeyModes[val & 3], 16);
+		else if (d.ucByte == 161u) FormatNoteName ((u8) val, pValBuf);
+		else if (d.ucByte >= 145u && d.ucByte <= 149u) CopyStr (pValBuf, s_ClkDivs[(val >= 0 && val <= 16) ? val : 0], 16);
+		else if (d.ucByte == 207u || d.ucByte == 209u) { if (val == 0) CopyStr (pValBuf, "OFF", 16); else { CString s; s.Format ("D%03d", val); CopyStr (pValBuf, (const char *) s, 16); } }
+		else if (d.ucByte == 10u || d.ucByte == 90u || d.ucByte == 189u) FormatPan ((u8) val, pValBuf, 16);
+		else if (d.ucByte == 154u || d.ucByte == 155u) { CString s; s.Format ("%s%dst", d.ucByte == 154u ? "+" : "-", val); CopyStr (pValBuf, (const char *) s, 16); }
+		else if (d.ucByte == 163u) CopyStr (pValBuf, val ? "SYNC" : "FREE", 16);
+		else if (d.ucByte == 158u || d.ucByte == 159u) CopyStr (pValBuf, val ? "+POS" : "-INV", 16);
+		else if (d.ucByte == 70u || d.ucByte == 82u || d.ucByte == 137u) CopyStr (pValBuf, val ? "POLY" : "MONO", 16);
+		else if (d.ucMax == 1u) CopyStr (pValBuf, val ? "ON" : "OFF", 16);
 		else if (bBipolar)
 			FormatSigned (val - 64, pValBuf, 16);
 		else
@@ -1318,12 +1450,43 @@ static T2DColor SubCol (u8 c)
 	return COL_CYAN;
 }
 
+static void FormatSubVal (const TSubParam &p, u8 raw, char *out, unsigned nMax)
+{
+	CString s;
+	if (p.ucByte == 169u)      s = s_O3Modes[raw & 7u];
+	else if (p.ucByte == 49u)  s = s_SatNames[(raw <= 14u) ? raw : 0u];
+	else if (p.ucByte == 94u)  s = s_KeyModes[raw & 3u];
+	else if (p.ucByte == 161u) { char nb[8]; FormatNoteName (raw, nb); s.Format ("%s (%u)", nb, (unsigned) raw); }
+	else if (p.ucByte >= 145u && p.ucByte <= 149u) s = s_ClkDivs[(raw <= 16u) ? raw : 0u];
+	else if (p.ucByte == 207u || p.ucByte == 209u) { if (raw == 0) s = "OFF"; else s.Format ("D%03u", (unsigned) raw); }
+	else if (p.ucByte == 10u || p.ucByte == 90u || p.ucByte == 189u) FormatPan (raw, out, nMax), s = out;
+	else if (p.ucByte == 154u || p.ucByte == 155u) s.Format ("%s%u st", p.ucByte == 154u ? "+" : "-", (unsigned) raw);
+	else if (p.ucByte == 163u) s = raw ? "SYNC" : "FREE";
+	else if (p.ucByte == 158u || p.ucByte == 159u) s = raw ? "+ POS" : "- INV";
+	else if (p.ucByte == 70u || p.ucByte == 82u || p.ucByte == 137u) s = raw ? "POLY" : "MONO";
+	else if (p.ucMax == 1u)    s = raw ? "ON" : "OFF";
+	else if (p.bBip)           s.Format ("%d", (int) raw - 64);
+	else                       s.Format ("%u", (unsigned) raw);
+	CopyStr (out, (const char *) s, nMax);
+}
+
 static void DrawSubParamGrid (C2DGraphics *pG, const TUIState &State, const TSubParam *pItems, unsigned nCount,
 			      void (*pDrawBar)(int,int,int,int,int,int,int,boolean,T2DColor))
 {
+	boolean bTwoCols = (nCount > 6u);
 	unsigned rows = (nCount + 1u) >> 1u;
 	unsigned rowH = (rows > 7u) ? 35u : ((rows > 5u) ? 40u : 48u);
 	unsigned y0 = 84;
+
+	// Draw selectable column wrapper boxes when split across 2 columns (>6 params)
+	if (bTwoCols)
+	{
+		int boxH = (int) (rows * rowH) + 6;
+		pG->DrawRectOutline (10, (int) y0 - 4, 388, boxH, State.nSubCol == 0 ? COL_AMBER : COL_BORDER);
+		pG->DrawRectOutline (402, (int) y0 - 4, 388, boxH, State.nSubCol == 1 ? COL_AMBER : COL_BORDER);
+	}
+
+	const TKnobDef *pActiveKnobs = GetCtxKnobs (State);
 	for (unsigned i = 0; i < nCount; i++)
 	{
 		unsigned col = i & 1u;
@@ -1332,28 +1495,102 @@ static void DrawSubParamGrid (C2DGraphics *pG, const TUIState &State, const TSub
 		int y = (int) (y0 + row * rowH);
 		const TSubParam &p = pItems[i];
 		T2DColor colRGB = SubCol (p.ucCol);
-		u8 val = State.Patch[p.ucByte];
-		if ((unsigned) val > (unsigned) p.ucMax) val = p.ucMax;
+		u8 raw = State.Patch[p.ucByte];
+		u8 val = ((unsigned) raw > (unsigned) p.ucMax) ? p.ucMax : raw;
 
-		pG->DrawRect (x, y, 380, (int) rowH - 5, COL_CARD_BG);
-		pG->DrawRectOutline (x, y, 380, (int) rowH - 5, COL_BORDER);
-		pG->DrawText (x + 12, y + ((int) rowH - 18) / 2, COL_TXT, p.pLbl);
+		// Check if mapped to one of the active physical encoders [1..6]
+		int encNum = -1;
+		if (pActiveKnobs)
+		{
+			for (int k = 0; k < 6; k++)
+				if (pActiveKnobs[k].pLabel[0] != '\0' && pActiveKnobs[k].ucByte == p.ucByte)
+					{ encNum = k; break; }
+		}
+
+		pG->DrawRect (x, y, 380, (int) rowH - 5, encNum >= 0 ? COLOR2D (26, 32, 42) : COL_CARD_BG);
+		pG->DrawRectOutline (x, y, 380, (int) rowH - 5, encNum >= 0 ? COL_BORDER_SEL : COL_BORDER);
+
+		// Encoder badge [1..6] when active
+		int tx = x + 10;
+		if (encNum >= 0)
+		{
+			pG->DrawRect (x + 5, y + ((int) rowH - 22) / 2, 16, 16, s_BadgeCols[encNum]);
+			char nb[2] = { (char) ('1' + encNum), '\0' };
+			pG->DrawText (x + 13, y + ((int) rowH - 20) / 2, COL_BLACK, nb, C2DGraphics::AlignCenter);
+			tx = x + 26;
+		}
+		pG->DrawText (tx, y + ((int) rowH - 18) / 2, COL_TXT, p.pLbl);
+
+		char vBuf[20];
+		FormatSubVal (p, raw, vBuf, sizeof (vBuf));
 
 		if (p.ucMax == 1u)
 		{
-			boolean bOn = (State.Patch[p.ucByte] != 0);
+			boolean bOn = (raw != 0);
 			pG->DrawRect (x + 280, y + 5, 88, (int) rowH - 15, bOn ? colRGB : COL_BG);
 			pG->DrawRectOutline (x + 280, y + 5, 88, (int) rowH - 15, bOn ? colRGB : COL_BORDER);
 			pG->DrawText (x + 324, y + ((int) rowH - 18) / 2, bOn ? COL_BLACK : COL_TXT_DIM,
-				      bOn ? "ON" : "OFF", C2DGraphics::AlignCenter);
+				      vBuf, C2DGraphics::AlignCenter);
+		}
+		else if (p.ucByte == 39u) // NOISE COL: spectrum tilt gradient bar (dark warm -> white -> bright cyan)
+		{
+			int bx = x + 134, bw = 176, by = y + ((int) rowH - 16) / 2;
+			for (int s = 0; s < 16; s++)
+			{
+				int r = 220 - s * 10;
+				int g = 90 + s * 10;
+				int b = 60 + s * 12;
+				pG->DrawRect (bx + s * 11, by + 1, 11, 8, COLOR2D (r, g, b));
+			}
+			pG->DrawRectOutline (bx, by, bw, 10, COL_BORDER);
+			int mx = bx + ((int) val * (bw - 4)) / 127;
+			pG->DrawRect (mx, by - 2, 4, 14, COL_TXT);
+			pG->DrawText (x + 370, y + ((int) rowH - 18) / 2, colRGB, vBuf, C2DGraphics::AlignRight);
+		}
+		else if (p.ucByte == 35u) // SUB SHAPE: mini waveform icon + bar
+		{
+			int bx = x + 134, bw = 132, by = y + ((int) rowH - 16) / 2;
+			pDrawBar (bx, by, bw, 10, (int) val, 0, (int) p.ucMax, FALSE, colRGB);
+			int wx = x + 276, wy = y + ((int) rowH - 18) / 2;
+			pG->DrawRect (wx, wy, 36, 14, COL_BG);
+			pG->DrawRectOutline (wx, wy, 36, 14, COL_BORDER);
+			if (val < 42)
+			{
+				pG->DrawLine (wx + 2, wy + 11, wx + 2, wy + 3, colRGB);
+				pG->DrawLine (wx + 2, wy + 3, wx + 18, wy + 3, colRGB);
+				pG->DrawLine (wx + 18, wy + 3, wx + 18, wy + 11, colRGB);
+				pG->DrawLine (wx + 18, wy + 11, wx + 34, wy + 11, colRGB);
+			}
+			else if (val < 86)
+			{
+				pG->DrawLine (wx + 2, wy + 11, wx + 10, wy + 3, colRGB);
+				pG->DrawLine (wx + 10, wy + 3, wx + 26, wy + 11, colRGB);
+				pG->DrawLine (wx + 26, wy + 11, wx + 34, wy + 3, colRGB);
+			}
+			else
+			{
+				pG->DrawLine (wx + 2, wy + 7, wx + 10, wy + 2, colRGB);
+				pG->DrawLine (wx + 10, wy + 2, wx + 26, wy + 12, colRGB);
+				pG->DrawLine (wx + 26, wy + 12, wx + 34, wy + 7, colRGB);
+			}
+			pG->DrawText (x + 370, y + ((int) rowH - 18) / 2, colRGB, vBuf, C2DGraphics::AlignRight);
+		}
+		else if (p.ucByte == 49u) // SAT TYPE: mini waveshaper transfer curve + label
+		{
+			int bx = x + 134, bw = 132, by = y + ((int) rowH - 16) / 2;
+			pDrawBar (bx, by, bw, 10, (int) val, 0, (int) p.ucMax, FALSE, colRGB);
+			int cx = x + 276, cy = y + ((int) rowH - 18) / 2;
+			pG->DrawRect (cx, cy, 36, 14, COL_BG);
+			pG->DrawRectOutline (cx, cy, 36, 14, COL_BORDER);
+			if (val == 0)      pG->DrawLine (cx + 2, cy + 12, cx + 34, cy + 2, COL_TXT_DIM);
+			else if (val == 5) { pG->DrawLine (cx + 2, cy + 11, cx + 12, cy + 11, colRGB); pG->DrawLine (cx + 12, cy + 11, cx + 24, cy + 3, colRGB); pG->DrawLine (cx + 24, cy + 3, cx + 34, cy + 3, colRGB); }
+			else               { pG->DrawLine (cx + 2, cy + 11, cx + 10, cy + 4, colRGB); pG->DrawLine (cx + 10, cy + 4, cx + 26, cy + 10, colRGB); pG->DrawLine (cx + 26, cy + 10, cx + 34, cy + 3, colRGB); }
+			pG->DrawText (x + 370, y + ((int) rowH - 18) / 2, colRGB, vBuf, C2DGraphics::AlignRight);
 		}
 		else
 		{
-			CString vStr;
-			if (p.bBip) vStr.Format ("%d", (int) State.Patch[p.ucByte] - 64);
-			else        vStr.Format ("%u", (unsigned) State.Patch[p.ucByte]);
-			pG->DrawText (x + 368, y + ((int) rowH - 18) / 2, colRGB, (const char *) vStr, C2DGraphics::AlignRight);
-			pDrawBar (x + 124, y + ((int) rowH - 16) / 2, 200, 10, (int) val, 0, (int) p.ucMax, p.bBip, colRGB);
+			pG->DrawText (x + 370, y + ((int) rowH - 18) / 2, colRGB, vBuf, C2DGraphics::AlignRight);
+			pDrawBar (x + 134, y + ((int) rowH - 16) / 2, 176, 10, (int) val, 0, (int) p.ucMax, p.bBip, colRGB);
 		}
 	}
 }
@@ -1361,9 +1598,22 @@ static void DrawSubParamGrid (C2DGraphics *pG, const TUIState &State, const TSub
 static int HitSubParamGrid (TUIState &State, const TSubParam *pItems, unsigned nCount,
 			    unsigned nX, unsigned nY, int &outByte, int &outVal)
 {
+	boolean bTwoCols = (nCount > 6u);
 	unsigned rows = (nCount + 1u) >> 1u;
 	unsigned rowH = (rows > 7u) ? 35u : ((rows > 5u) ? 40u : 48u);
 	unsigned y0 = 84;
+
+	// First-tap-selects rule on 2-column sub-tabs: tapping inactive column ONLY selects it & switches encoders!
+	if (bTwoCols && (int) nY >= (int) y0 - 4 && (int) nY <= (int) (y0 + rows * rowH) + 2)
+	{
+		unsigned tapCol = (nX >= 402) ? 1u : 0u;
+		if (tapCol != State.nSubCol)
+		{
+			State.nSubCol = tapCol;
+			return UIActRedraw;
+		}
+	}
+
 	for (unsigned i = 0; i < nCount; i++)
 	{
 		unsigned col = i & 1u;
@@ -1379,7 +1629,7 @@ static int HitSubParamGrid (TUIState &State, const TSubParam *pItems, unsigned n
 				outByte = p.ucByte; outVal = State.Patch[p.ucByte];
 				return UIActParam;
 			}
-			int bx = x + 124, bw = 200;
+			int bx = x + 134, bw = (p.ucByte == 35u || p.ucByte == 49u) ? 132 : 176;
 			int nv = (((int) nX - bx) * (int) p.ucMax) / bw;
 			if (nv < 0) nv = 0;
 			if (nv > (int) p.ucMax) nv = (int) p.ucMax;
@@ -2520,7 +2770,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v10.2");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v10.3");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 

@@ -247,6 +247,7 @@ struct TUIState
 	unsigned	nFiltSub;	 // 0 = MAIN, 1 = ADV
 	unsigned	nLfoSub;	 // 0 = MAIN, 1 = MOD, 2 = CLK
 	unsigned	nArpSub;	 // 0 = ARP, 1 = VOICE, 2 = VEL
+	unsigned	nSubCol;	 // 0 = left column box, 1 = right column box (for multi-column sub-tabs)
 	boolean		bHelpMode;	 // TRUE when circular (?) help button is active
 	boolean		bHelpOpen;	 // TRUE when contextual help popup is visible
 	char		HelpTitle[48];

@@ -58,7 +58,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Connected (umidi1)", "Not attached", "(waiting)", "(none)",
 		"LANG", "SAVER", "REBOOT", "Last", "Wheel",
 		// cred.*
-		"ESSENCEX v10.0  -  CREDITS",
+		"ESSENCEX v10.1  -  CREDITS",
 		"Open-source bare-metal firmware for Kodamo EssenceFM MK1  |  GPL v3",
 		"LEAD DEVELOPER & PORT", "EssenceFM HAL, 4-Core Performance & UI", "26 Banks, SD Save, .SYX & Dual-Boot",
 		"INFEKT-FM1 SYNTH ENGINE", "Virtual Analog / Virus-compat DSP", "Circle bare-metal lib by R. Stange",
@@ -102,7 +102,8 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"NOTE", "CC", "PC", "PB", "AT", "CLK", "SYS",
 		"CH", "SRC", "PAUSE", "LIVE", "CLEAR",
 		"LOG USB", "STOP+SAVE", "HEX", "PANIC",
-		"STUCK", "HELD", "No MIDI events matching filters", "No stuck notes"
+		"STUCK", "HELD", "No MIDI events matching filters", "No stuck notes",
+		"MAIN", "EXTRA", "ADV", "MOD", "CLK", "VOICE", "VEL"
 	},
 	// =========================================================================
 	// FR - Francais
@@ -154,7 +155,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Connecte (umidi1)", "Non connecte", "(attente)", "(aucun)",
 		"LANG", "VEILLE", "REDEM.", "Dern", "Molet",
 		// cred.*
-		"ESSENCEX v10.0  -  CREDITS",
+		"ESSENCEX v10.1  -  CREDITS",
 		"Firmware bare-metal open-source pour Kodamo EssenceFM MK1  |  GPL v3",
 		"DEVELOPPEUR PRINCIPAL & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Bancs, SD, .SYX & Dual-Boot",
 		"MOTEUR SYNTH INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle par R. Stange",
@@ -198,7 +199,8 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"NOTE", "CC", "PC", "PB", "AT", "CLK", "SYS",
 		"CH", "SRC", "PAUSE", "LIVE", "EFF.",
 		"LOG USB", "STOP+SAUV", "HEX", "PANIC",
-		"BLOQ.", "TEN.", "Aucun message MIDI filtre", "Aucune note bloquee"
+		"BLOQ.", "TEN.", "Aucun message MIDI filtre", "Aucune note bloquee",
+		"PRINC", "EXTRA", "AVANC", "MOD", "CLK", "VOIX", "VEL"
 	},
 	// =========================================================================
 	// ITA - Italiano
@@ -250,7 +252,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Connesso (umidi1)", "Non collegato", "(attesa)", "(nessuno)",
 		"LING", "SAVER", "RIAVVIA", "Ult.", "Ruota",
 		// cred.*
-		"ESSENCEX v10.0  -  CREDITI",
+		"ESSENCEX v10.1  -  CREDITI",
 		"Firmware bare-metal open-source per Kodamo EssenceFM MK1  |  GPL v3",
 		"SVILUPPATORE PRINCIPALE & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Banchi, SD, .SYX & Dual-Boot",
 		"MOTORE SINT INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle di R. Stange",
@@ -294,7 +296,8 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"NOTE", "CC", "PC", "PB", "AT", "CLK", "SYS",
 		"CH", "SRC", "PAUSA", "LIVE", "SVUOTA",
 		"LOG USB", "STOP+SALVA", "HEX", "PANIC",
-		"STUCK", "ATT.", "Nessun messaggio MIDI filtrato", "Nessuna nota bloccata"
+		"STUCK", "ATT.", "Nessun messaggio MIDI filtrato", "Nessuna nota bloccata",
+		"PRINC", "EXTRA", "AVANZ", "MOD", "CLK", "VOCE", "VEL"
 	},
 	// =========================================================================
 	// DE - Deutsch
@@ -346,7 +349,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Verbunden (umidi1)", "Nicht verb.", "(warten)", "(keine)",
 		"SPR", "SCHON.", "NEUST.", "Ltz.", "Rad",
 		// cred.*
-		"ESSENCEX v10.0  -  CREDITS",
+		"ESSENCEX v10.1  -  CREDITS",
 		"Open-source Bare-Metal-Firmware fuer Kodamo EssenceFM MK1  |  GPL v3",
 		"HAUPTENTWICKLER & PORT", "EssenceFM HAL, 4-Core & UI", "26 Baenke, SD, .SYX & Dual-Boot",
 		"INFEKT-FM1 SYNTH ENGINE", "Virtual Analog / Virus-komp. DSP", "Circle Bare-Metal-Lib v. R. Stange",
@@ -390,7 +393,8 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"NOTE", "CC", "PC", "PB", "AT", "CLK", "SYS",
 		"CH", "SRC", "PAUSE", "LIVE", "LEEREN",
 		"LOG USB", "STOP+SPEI.", "HEX", "PANIC",
-		"HANG.", "AKT.", "Keine gefilterten MIDI-Events", "Keine haengenden Noten"
+		"HANG.", "AKT.", "Keine gefilterten MIDI-Events", "Keine haengenden Noten",
+		"HAUPT", "EXTRA", "ERW.", "MOD", "CLK", "STIMME", "VEL"
 	},
 	// =========================================================================
 	// ES - Espanol
@@ -442,7 +446,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Conectado (umidi1)", "No conectado", "(espera)", "(ninguno)",
 		"IDIO", "AHORRO", "REINIC.", "Ult.", "Rueda",
 		// cred.*
-		"ESSENCEX v10.0  -  CREDITOS",
+		"ESSENCEX v10.1  -  CREDITOS",
 		"Firmware bare-metal open-source para Kodamo EssenceFM MK1  |  GPL v3",
 		"DESARROLLADOR PRINCIPAL & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Bancos, SD, .SYX & Dual-Boot",
 		"MOTOR SINT INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle de R. Stange",
@@ -486,7 +490,8 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"NOTA", "CC", "PC", "PB", "AT", "CLK", "SYS",
 		"CH", "SRC", "PAUSA", "LIVE", "LIMPIAR",
 		"LOG USB", "STOP+GUARD", "HEX", "PANIC",
-		"ATASC.", "ACT.", "Sin eventos MIDI filtrados", "Sin notas atascadas"
+		"ATASC.", "ACT.", "Sin eventos MIDI filtrados", "Sin notas atascadas",
+		"PRINC", "EXTRA", "AVANZ", "MOD", "CLK", "VOZ", "VEL"
 	}
 };
 

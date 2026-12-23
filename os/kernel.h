@@ -114,12 +114,15 @@ private:
 	volatile unsigned	 m_nQTail[PERF_PARTS];
 };
 
-class CInfeKtI2S : public CI2SSoundBaseDevice
+class CInfeKtI2S
 {
 public:
 	CInfeKtI2S (CInterruptSystem *pInterrupt, CPerfWorkers *pWorkers,
 		    unsigned nOutSampleRate, unsigned nChunkSize);
+	~CInfeKtI2S (void);
 
+	boolean Start (void);
+	void StopCleanAligned (void);
 	unsigned GetAndResetPeakL (void);
 	unsigned GetAndResetPeakR (void);
 	void SetTDMShift (unsigned nShift) { m_nTDMShift = nShift & 7u; }
@@ -129,10 +132,19 @@ public:
 	void ResetBlockPos (void) { m_nBlockPos = SY_BLOCK; }
 	unsigned GetCPUPercent (void) const { return m_nCPUPercent; }
 
-protected:
-	unsigned GetChunk (u32 *pBuffer, unsigned nChunkSize) override;
+private:
+	unsigned GetChunk (u32 *pBuffer, unsigned nChunkSize);
+	static unsigned TXCompletedHandler (boolean bStatus, u32 *pBuffer,
+					    unsigned nChunkSize, void *pParam);
 
 private:
+	unsigned	  m_nSampleRate;
+	unsigned	  m_nChunkSize;
+	CGPIOPin	  m_PCMCLKPin;
+	CGPIOPin	  m_PCMFSPin;
+	CGPIOPin	  m_PCMDOUTPin;
+	CGPIOClock	  m_Clock;
+	CDMASoundBuffers  m_TXBuffers;
 	CPerfWorkers	 *m_pWorkers;
 	float		  m_OutL[4][SY_BLOCK];
 	float		  m_OutR[4][SY_BLOCK];
@@ -297,6 +309,10 @@ private:
 	TEditClipboard		m_Clipboard;
 	CCopyDoubleTap		m_CopyTap;
 	unsigned		m_nToastTicks;
+	unsigned		m_nAutoModalUs;		// >0: auto-close encoder-opened modal after N us
+	int			m_nSeqHoldStep;		// -1 = none, 0..15 held step for long-press
+	unsigned		m_nSeqHoldUs;
+	boolean			m_bSeqHoldOpened;
 	unsigned		m_nEditClockMs;
 	u8			m_NoteAuditionPart;
 	boolean			m_bNoteAuditionActive;

@@ -480,6 +480,14 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 			CString s; s.Format ("P%02d", val + 1);
 			CopyStr (pValBuf, (const char *) s, 16);
 		}
+		else if (idx == 2)
+		{
+			pLabel = T (K_PART);
+			val = (int) (State.nActivePart & 3);
+			maxV = 3;
+			CString s; s.Format ("P%d", val + 1);
+			CopyStr (pValBuf, (const char *) s, 16);
+		}
 		else
 		{
 			pLabel = ""; pValBuf[0] = '\0'; val = 0; maxV = 127;
@@ -955,7 +963,7 @@ void CEssenceUI::DrawPerfPage (const TUIState &State)
 		{
 			unsigned sy = mBaseY - s * 7;
 			T2DColor onCol = (s >= 10) ? COL_RED : (s >= 7 ? COL_GREEN : COL_CYAN);
-			T2DColor offCol = COLOR2D (26, 34, 44);
+			T2DColor offCol = Pt.bEnabled ? COLOR2D (26, 34, 44) : COLOR2D (42, 16, 20);
 			m_pG->DrawRect (x + 18, sy, 14, 5, (s < litL) ? onCol : offCol);
 			m_pG->DrawRect (x + 36, sy, 14, 5, (s < litR) ? onCol : offCol);
 		}
@@ -964,24 +972,26 @@ void CEssenceUI::DrawPerfPage (const TUIState &State)
 		int fx = (int) x + 84;
 		int fTop = (int) y + 142;
 		int fH = 88;
-		m_pG->DrawRect (fx - 2, fTop, 4, fH, COLOR2D (24, 32, 42));
+		m_pG->DrawRect (fx - 2, fTop, 4, fH, Pt.bEnabled ? COLOR2D (24, 32, 42) : COLOR2D (48, 16, 20));
 		m_pG->DrawLine (fx - 10, fTop + fH / 2, fx - 5, fTop + fH / 2, COL_BORDER);
 		m_pG->DrawLine (fx + 5,  fTop + fH / 2, fx + 10, fTop + fH / 2, COL_BORDER);
 		int knobY = fTop + fH - ((int) Pt.ucVol * fH) / 127;
-		m_pG->DrawRect (fx - 15, knobY - 9, 30, 18, bSel ? COL_AMBER : COLOR2D (42, 52, 66));
-		m_pG->DrawRectOutline (fx - 15, knobY - 9, 30, 18, bSel ? COL_AMBER : COL_TXT_DIM);
+		m_pG->DrawRect (fx - 15, knobY - 9, 30, 18, bSel ? (Pt.bEnabled ? COL_AMBER : COL_RED) : COLOR2D (42, 52, 66));
+		m_pG->DrawRectOutline (fx - 15, knobY - 9, 30, 18, Pt.bEnabled ? (bSel ? COL_AMBER : COL_TXT_DIM) : COL_RED);
 		m_pG->DrawLine (fx - 8, knobY, fx + 8, knobY, bSel ? COL_BLACK : COL_TXT);
 
-		// === Right VOL readout + dot-grid level hint ===
-		m_pG->DrawText (x + 124, y + 139, COL_TXT_DIM, T (K_MULTI_VOL));
+		// === Right VOL readout + uniform dot-grid level scale (red when muted) ===
+		m_pG->DrawText (x + 124, y + 139, Pt.bEnabled ? COL_TXT_DIM : COL_RED, T (K_MULTI_VOL));
 		CString vs;
 		vs.Format ("%u", (unsigned) Pt.ucVol);
-		m_pG->DrawText (x + 124, y + 157, COL_TXT, (const char *) vs);
+		m_pG->DrawText (x + 124, y + 157, Pt.bEnabled ? COL_TXT : COL_RED, (const char *) vs);
 		unsigned vBars = ((unsigned) Pt.ucVol * 8u) / 127u;
 		for (unsigned b = 0; b < 8; b++)
 		{
 			unsigned by = y + 226 - b * 6;
-			T2DColor dc = (b < vBars) ? (Pt.bEnabled ? COL_CYAN_DIM : COL_BORDER) : COLOR2D (24, 30, 38);
+			T2DColor dc = Pt.bEnabled
+				? ((b < vBars) ? COL_CYAN_DIM : COLOR2D (24, 30, 38))
+				: COLOR2D (64, 18, 22);
 			m_pG->DrawRect (x + 124, by, 44, 4, dc);
 		}
 
@@ -1913,7 +1923,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.7.1");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.8");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -1993,6 +2003,226 @@ void CEssenceUI::DrawModal (const TUIState &State)
 	if (State.Modal == ModalPatchPicker)
 	{
 		DrawPatchPickerModal (State);
+		return;
+	}
+
+	// Quick-Select Full-Screen Modals (MULTI CH/OUT/TR & MOD SRC/DST/AMT)
+	if (State.Modal == ModalPickCh)
+	{
+		unsigned p = State.nActivePart & 3u;
+		u8 cur = State.Parts[p].ucMIDICh;
+		m_pG->DrawRect (20, 26, 760, 424, COLOR2D (14, 18, 24));
+		m_pG->DrawRectOutline (20, 26, 760, 424, COL_CYAN);
+		m_pG->DrawRect (20, 26, 760, 4, COL_CYAN);
+		CString hdr; hdr.Format ("%s %u  -  %s", T (K_PART), p + 1, T (K_PICK_MIDI_CH));
+		m_pG->DrawText (400, 46, COL_CYAN, (const char *) hdr, C2DGraphics::AlignCenter);
+
+		DrawPillButton (48, 86, 704, 46, "OMNI", cur == 0, COL_AMBER);
+		for (unsigned i = 0; i < 16; i++)
+		{
+			unsigned col = i & 3u;
+			unsigned row = i >> 2u;
+			int bx = 48 + (int) col * 180;
+			int by = 148 + (int) row * 56;
+			CString lbl; lbl.Format ("CH %u", i + 1);
+			DrawPillButton (bx, by, 164, 44, (const char *) lbl, cur == (u8) (i + 1), COL_CYAN);
+		}
+		DrawPillButton (572, 384, 180, 46, T (K_CLOSE), FALSE, COL_RED);
+		return;
+	}
+
+	if (State.Modal == ModalPickOut)
+	{
+		static const char *const s_OutLbl[4] = { "OUT 1-2", "OUT 3-4", "OUT 5-6", "OUT 7-8" };
+		unsigned p = State.nActivePart & 3u;
+		u8 cur = State.Parts[p].ucOutput & 3u;
+		m_pG->DrawRect (20, 26, 760, 424, COLOR2D (14, 18, 24));
+		m_pG->DrawRectOutline (20, 26, 760, 424, COL_AMBER);
+		m_pG->DrawRect (20, 26, 760, 4, COL_AMBER);
+		CString hdr; hdr.Format ("%s %u  -  %s", T (K_PART), p + 1, T (K_PICK_AUDIO_OUT));
+		m_pG->DrawText (400, 56, COL_AMBER, (const char *) hdr, C2DGraphics::AlignCenter);
+
+		for (unsigned i = 0; i < 4; i++)
+		{
+			int bx = 48 + (int) i * 180;
+			DrawPillButton (bx, 160, 164, 110, s_OutLbl[i], cur == (u8) i, i == 0 ? COL_GREEN : COL_AMBER);
+		}
+		DrawPillButton (572, 384, 180, 46, T (K_CLOSE), FALSE, COL_RED);
+		return;
+	}
+
+	if (State.Modal == ModalPickTr)
+	{
+		unsigned p = State.nActivePart & 3u;
+		int tr = (int) State.Parts[p].cTranspose;
+		m_pG->DrawRect (20, 26, 760, 424, COLOR2D (14, 18, 24));
+		m_pG->DrawRectOutline (20, 26, 760, 424, COL_CYAN);
+		m_pG->DrawRect (20, 26, 760, 4, COL_CYAN);
+		CString hdr; hdr.Format ("%s %u  -  %s", T (K_PART), p + 1, T (K_PICK_TRANSPOSE));
+		m_pG->DrawText (400, 48, COL_CYAN, (const char *) hdr, C2DGraphics::AlignCenter);
+
+		char vb[16]; FormatSigned (tr, vb, sizeof (vb));
+		CString big; big.Format ("%s st", vb);
+		m_pG->DrawText (400, 108, tr == 0 ? COL_TXT : COL_AMBER, (const char *) big, C2DGraphics::AlignCenter);
+
+		// Quick octave buttons: -24, -12, 0, +12, +24
+		static const int s_Oct[5] = { -24, -12, 0, 12, 24 };
+		static const char *const s_OctLbl[5] = { "-24", "-12", "0", "+12", "+24" };
+		for (unsigned i = 0; i < 5; i++)
+		{
+			DrawPillButton (60 + (int) i * 140, 166, 120, 48, s_OctLbl[i], tr == s_Oct[i], COL_AMBER);
+		}
+		// Full-width draggable bar (-24..+24)
+		DrawBarGauge (60, 250, 680, 28, tr + 24, 0, 48, TRUE, COL_CYAN);
+		// Fine -1 / +1 buttons
+		DrawPillButton (60,  302, 200, 50, "-1", FALSE, COL_CYAN);
+		DrawPillButton (540, 302, 200, 50, "+1", FALSE, COL_CYAN);
+		DrawPillButton (572, 384, 180, 46, T (K_CLOSE), TRUE, COL_GREEN);
+		return;
+	}
+
+	if (State.Modal == ModalPickPan)
+	{
+		unsigned p = State.nActivePart & 3u;
+		int pan = (int) State.Parts[p].ucPan;
+		m_pG->DrawRect (20, 26, 760, 424, COLOR2D (14, 18, 24));
+		m_pG->DrawRectOutline (20, 26, 760, 424, COL_GREEN);
+		m_pG->DrawRect (20, 26, 760, 4, COL_GREEN);
+		CString hdr; hdr.Format ("%s %u  -  %s", T (K_PART), p + 1, T (K_PICK_PAN));
+		m_pG->DrawText (400, 48, COL_GREEN, (const char *) hdr, C2DGraphics::AlignCenter);
+
+		char vb[16]; FormatPan ((u8) pan, vb, sizeof (vb));
+		m_pG->DrawText (400, 108, pan == 64 ? COL_TXT : COL_GREEN, vb, C2DGraphics::AlignCenter);
+
+		static const int s_Pans[5] = { 0, 32, 64, 96, 127 };
+		static const char *const s_PanLbl[5] = { "L64", "L32", "C", "R32", "R63" };
+		for (unsigned i = 0; i < 5; i++)
+		{
+			DrawPillButton (60 + (int) i * 140, 166, 120, 48, s_PanLbl[i], pan == s_Pans[i], COL_AMBER);
+		}
+		DrawBarGauge (60, 250, 680, 28, pan, 0, 127, TRUE, COL_GREEN);
+		DrawPillButton (60,  302, 200, 50, "-1", FALSE, COL_GREEN);
+		DrawPillButton (540, 302, 200, 50, "+1", FALSE, COL_GREEN);
+		DrawPillButton (572, 384, 180, 46, T (K_CLOSE), TRUE, COL_GREEN);
+		return;
+	}
+
+	if (State.Modal == ModalPickModSrc)
+	{
+		unsigned slot = State.nQuickModSlot % 9u;
+		const TModSlotDef &ms = s_ModSlots[slot];
+		u8 cur = State.Patch[ms.ucSrc];
+		m_pG->DrawRect (20, 26, 760, 424, COLOR2D (14, 18, 24));
+		m_pG->DrawRectOutline (20, 26, 760, 424, COL_AMBER);
+		m_pG->DrawRect (20, 26, 760, 4, COL_AMBER);
+		CString hdr; hdr.Format ("%s  -  %s", ms.pName, T (K_PICK_MOD_SRC));
+		m_pG->DrawText (400, 44, COL_AMBER, (const char *) hdr, C2DGraphics::AlignCenter);
+
+		for (unsigned i = 0; i < 23; i++)
+		{
+			unsigned col = i & 3u;
+			unsigned row = i >> 2u;
+			int bx = 48 + (int) col * 180;
+			int by = 80 + (int) row * 48;
+			DrawPillButton (bx, by, 164, 38, GetModSrcName ((u8) i), cur == (u8) i, i == 0 ? COL_RED : COL_AMBER);
+		}
+		DrawPillButton (572, 384, 180, 46, T (K_CLOSE), FALSE, COL_RED);
+		return;
+	}
+
+	if (State.Modal == ModalPickModDst)
+	{
+		unsigned slot = State.nQuickModSlot % 9u;
+		const TModSlotDef &ms = s_ModSlots[slot];
+		u8 cur = State.Patch[ms.ucDst];
+		unsigned top = (State.nModDstTop / 24u) * 24u;
+		if (top > 96u) top = 96u;
+		m_pG->DrawRect (20, 26, 760, 424, COLOR2D (14, 18, 24));
+		m_pG->DrawRectOutline (20, 26, 760, 424, COL_CYAN);
+		m_pG->DrawRect (20, 26, 760, 4, COL_CYAN);
+		CString hdr; hdr.Format ("%s  -  %s (D%03u-D%03u)", ms.pName, T (K_PICK_MOD_DST), top, (top + 23u > 119u ? 119u : top + 23u));
+		m_pG->DrawText (400, 44, COL_CYAN, (const char *) hdr, C2DGraphics::AlignCenter);
+
+		for (unsigned i = 0; i < 24; i++)
+		{
+			unsigned d = top + i;
+			if (d > 119u) break;
+			unsigned col = i & 3u;
+			unsigned row = i >> 2u;
+			int bx = 48 + (int) col * 180;
+			int by = 80 + (int) row * 48;
+			CString lbl; lbl.Format (d == 0 ? "OFF (D000)" : "D%03u", d);
+			DrawPillButton (bx, by, 164, 38, (const char *) lbl, cur == (u8) d, d == 0 ? COL_RED : COL_CYAN);
+		}
+		DrawPillButton (48,  384, 140, 46, T (K_PG_UP_SHORT), FALSE, COL_CYAN);
+		DrawPillButton (200, 384, 140, 46, T (K_PG_DN_SHORT), FALSE, COL_CYAN);
+		DrawPillButton (352, 384, 140, 46, "OFF", cur == 0, COL_RED);
+		DrawPillButton (572, 384, 180, 46, T (K_CLOSE), FALSE, COL_RED);
+		return;
+	}
+
+	if (State.Modal == ModalSeqStep && State.pSeq)
+	{
+		unsigned idx = State.nSeqEditStep & 15u;
+		TSQStep st = State.pSeq->GetStep (idx);
+		m_pG->DrawRect (20, 26, 760, 424, COLOR2D (14, 18, 24));
+		m_pG->DrawRectOutline (20, 26, 760, 424, COL_CYAN);
+		m_pG->DrawRect (20, 26, 760, 4, COL_CYAN);
+		CString hdr; hdr.Format ("STEP %02u  -  %s", idx + 1, T (K_SEQ_STEP_EDIT));
+		m_pG->DrawText (400, 46, COL_CYAN, (const char *) hdr, C2DGraphics::AlignCenter);
+
+		// Volume (Velocity) slider: 1..127
+		CString vl; vl.Format ("%s: %u", T (K_MULTI_VOL), (unsigned) st.ucVelocity);
+		m_pG->DrawText (60, 96, COL_GREEN, (const char *) vl);
+		DrawBarGauge (60, 124, 680, 32, (int) st.ucVelocity, 1, 127, FALSE, COL_GREEN);
+		DrawPillButton (60,  168, 120, 38, "-1", FALSE, COL_GREEN);
+		DrawPillButton (620, 168, 120, 38, "+1", FALSE, COL_GREEN);
+
+		// Note (Offset) slider: -24..+24 semitones relative to C4 (MIDI 60)
+		int off = (int) st.cOffset;
+		if (off < -24) off = -24;
+		if (off > 24) off = 24;
+		char nb[12], sb[12];
+		FormatNoteName ((u8) (60 + off), nb);
+		FormatSigned (off, sb, sizeof (sb));
+		CString nl; nl.Format ("%s: %s st (%s)", T (K_SEQ_NOTE), sb, nb);
+		m_pG->DrawText (60, 228, COL_CYAN, (const char *) nl);
+		DrawBarGauge (60, 256, 680, 32, off + 24, 0, 48, TRUE, COL_CYAN);
+		DrawPillButton (60,  300, 120, 38, "-1", FALSE, COL_CYAN);
+		DrawPillButton (340, 300, 120, 38, "0 (C4)", off == 0, COL_AMBER);
+		DrawPillButton (620, 300, 120, 38, "+1", FALSE, COL_CYAN);
+
+		// Bottom buttons: ON/OFF toggle + CLOSE
+		DrawPillButton (48,  384, 180, 46, st.ucActive ? T (K_ON) : T (K_OFF), st.ucActive != 0, COL_GREEN);
+		DrawPillButton (572, 384, 180, 46, T (K_CLOSE), TRUE, COL_AMBER);
+		return;
+	}
+
+	if (State.Modal == ModalPickModAmt)
+	{
+		unsigned slot = State.nQuickModSlot % 9u;
+		const TModSlotDef &ms = s_ModSlots[slot];
+		int raw = (int) State.Patch[ms.ucAmt];
+		int sVal = raw - 64;
+		m_pG->DrawRect (20, 26, 760, 424, COLOR2D (14, 18, 24));
+		m_pG->DrawRectOutline (20, 26, 760, 424, COL_CYAN);
+		m_pG->DrawRect (20, 26, 760, 4, COL_CYAN);
+		CString hdr; hdr.Format ("%s  -  %s", ms.pName, T (K_PICK_MOD_AMT));
+		m_pG->DrawText (400, 48, COL_CYAN, (const char *) hdr, C2DGraphics::AlignCenter);
+
+		char vb[16]; FormatSigned (sVal, vb, sizeof (vb));
+		m_pG->DrawText (400, 108, sVal > 0 ? COL_CYAN : (sVal < 0 ? COL_RED : COL_TXT), vb, C2DGraphics::AlignCenter);
+
+		static const int s_Amts[5] = { 0, 32, 64, 96, 127 };
+		static const char *const s_AmtLbl[5] = { "-64", "-32", "0", "+32", "+63" };
+		for (unsigned i = 0; i < 5; i++)
+		{
+			DrawPillButton (60 + (int) i * 140, 166, 120, 48, s_AmtLbl[i], raw == s_Amts[i], COL_AMBER);
+		}
+		DrawBarGauge (60, 250, 680, 28, raw, 0, 127, TRUE, COL_CYAN);
+		DrawPillButton (60,  302, 200, 50, "-1", FALSE, COL_CYAN);
+		DrawPillButton (540, 302, 200, 50, "+1", FALSE, COL_CYAN);
+		DrawPillButton (572, 384, 180, 46, T (K_CLOSE), TRUE, COL_GREEN);
 		return;
 	}
 
@@ -2278,11 +2508,12 @@ void CEssenceUI::DrawPerfMgrPage (const TUIState &State)
 	for (unsigned p = 0; p < 4; p++)
 	{
 		unsigned ry = 84 + p * 27;
+		boolean bAct = (p == (State.nActivePart & 3u));
 		const TPerfPartUI *pPt = State.pGetPerfPart ? State.pGetPerfPart (State.nPerfSlot, p) : 0;
 		char pnb[24];
 		const char *pPatch = State.pGetPerfPartPatchName ? State.pGetPerfPartPatchName (State.nPerfSlot, p, pnb) : "---";
-		m_pG->DrawRect (300, ry, 478, 24, COL_BG);
-		m_pG->DrawRectOutline (300, ry, 478, 24, COL_BORDER);
+		m_pG->DrawRect (300, ry, 478, 24, bAct ? COL_PART_SEL_BG : COL_BG);
+		m_pG->DrawRectOutline (300, ry, 478, 24, bAct ? COL_AMBER : COL_BORDER);
 		if (pPt)
 		{
 			char kLo[8], kHi[8];
@@ -2293,12 +2524,12 @@ void CEssenceUI::DrawPerfMgrPage (const TUIState &State)
 				    p + 1, pPatch, (unsigned) pPt->ucMIDICh,
 				    s_OutLbl[pPt->ucOutput & 3], kLo, kHi,
 				    (unsigned) pPt->ucVol, pPt->bEnabled ? "ON" : "M");
-			m_pG->DrawText (308, ry + 4, pPt->bEnabled ? COL_TXT : COL_TXT_DIM, (const char *) row);
+			m_pG->DrawText (308, ry + 4, bAct ? COL_AMBER : (pPt->bEnabled ? COL_TXT : COL_TXT_DIM), (const char *) row);
 		}
 		else
 		{
 			CString row; row.Format ("P%u  %s", p + 1, T (K_PERF_EMPTY_SLOT));
-			m_pG->DrawText (308, ry + 4, COL_TXT_DIM, (const char *) row);
+			m_pG->DrawText (308, ry + 4, bAct ? COL_AMBER : COL_TXT_DIM, (const char *) row);
 		}
 	}
 
@@ -2517,6 +2748,12 @@ int CEssenceUI::HandleStripEncoder (TUIState &State, unsigned nEncIdx, int nDelt
 			State.nPerfDstSlot = (unsigned) nv;
 			return UIActRedraw;
 		}
+		if (nEncIdx == 2)
+		{
+			int np = ((int) (State.nActivePart & 3u) + (nDelta > 0 ? 1 : 3)) & 3;
+			outByte = np;
+			return UIActPerfSelect;
+		}
 		return UIActNone;
 	}
 
@@ -2717,6 +2954,244 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			{
 				if (nX >= 46 && nX <= 226) return UIActModalCancel;
 				if (nX >= 554 && nX <= 754) return UIActModalCancel;
+			}
+			return UIActNone;
+		}
+		if (State.Modal == ModalPickCh)
+		{
+			if (nY >= 384 && nY <= 430 && nX >= 572 && nX <= 752) return UIActModalCancel;
+			if (nY >= 86 && nY <= 132 && nX >= 48 && nX <= 752)
+			{
+				outByte = (int) (State.nActivePart & 3u);
+				outVal = 0;
+				State.Modal = ModalNone;
+				return UIActPerfChSet;
+			}
+			for (unsigned i = 0; i < 16; i++)
+			{
+				unsigned bx = 48 + (i & 3u) * 180;
+				unsigned by = 148 + (i >> 2u) * 56;
+				if (nX >= bx && nX <= bx + 164 && nY >= by && nY <= by + 44)
+				{
+					outByte = (int) (State.nActivePart & 3u);
+					outVal = (int) (i + 1);
+					State.Modal = ModalNone;
+					return UIActPerfChSet;
+				}
+			}
+			return UIActNone;
+		}
+		if (State.Modal == ModalPickOut)
+		{
+			if (nY >= 384 && nY <= 430 && nX >= 572 && nX <= 752) return UIActModalCancel;
+			if (nY >= 160 && nY <= 270)
+			{
+				for (unsigned i = 0; i < 4; i++)
+				{
+					unsigned bx = 48 + i * 180;
+					if (nX >= bx && nX <= bx + 164)
+					{
+						outByte = (int) (State.nActivePart & 3u);
+						outVal = (int) i;
+						State.Modal = ModalNone;
+						return UIActPerfOutSet;
+					}
+				}
+			}
+			return UIActNone;
+		}
+		if (State.Modal == ModalPickTr)
+		{
+			unsigned p = State.nActivePart & 3u;
+			int tr = (int) State.Parts[p].cTranspose;
+			if (nY >= 384 && nY <= 430 && nX >= 572 && nX <= 752) return UIActModalCancel;
+			static const int s_Oct[5] = { -24, -12, 0, 12, 24 };
+			if (nY >= 166 && nY <= 214)
+			{
+				for (unsigned i = 0; i < 5; i++)
+				{
+					unsigned bx = 60 + i * 140;
+					if (nX >= bx && nX <= bx + 120)
+					{
+						outByte = (int) p; outVal = s_Oct[i];
+						return UIActPerfTrSet;
+					}
+				}
+			}
+			if (nY >= 238 && nY <= 290 && nX >= 56 && nX <= 744)
+			{
+				int nv = -24 + (((int) nX - 60) * 48) / 680;
+				if (nv < -24) nv = -24;
+				if (nv > 24) nv = 24;
+				outByte = (int) p; outVal = nv;
+				return UIActPerfTrSet;
+			}
+			if (nY >= 302 && nY <= 352)
+			{
+				if (nX >= 60 && nX <= 260)  { outByte = (int) p; outVal = (tr > -24 ? tr - 1 : -24); return UIActPerfTrSet; }
+				if (nX >= 540 && nX <= 740) { outByte = (int) p; outVal = (tr < 24  ? tr + 1 : 24);  return UIActPerfTrSet; }
+			}
+			return UIActNone;
+		}
+		if (State.Modal == ModalPickPan)
+		{
+			unsigned p = State.nActivePart & 3u;
+			int pan = (int) State.Parts[p].ucPan;
+			if (nY >= 384 && nY <= 430 && nX >= 572 && nX <= 752) return UIActModalCancel;
+			static const int s_Pans[5] = { 0, 32, 64, 96, 127 };
+			if (nY >= 166 && nY <= 214)
+			{
+				for (unsigned i = 0; i < 5; i++)
+				{
+					unsigned bx = 60 + i * 140;
+					if (nX >= bx && nX <= bx + 120)
+					{
+						outByte = (int) p; outVal = s_Pans[i];
+						return UIActPerfPanSet;
+					}
+				}
+			}
+			if (nY >= 238 && nY <= 290 && nX >= 56 && nX <= 744)
+			{
+				int nv = (((int) nX - 60) * 127) / 680;
+				if (nv < 0) nv = 0;
+				if (nv > 127) nv = 127;
+				outByte = (int) p; outVal = nv;
+				return UIActPerfPanSet;
+			}
+			if (nY >= 302 && nY <= 352)
+			{
+				if (nX >= 60 && nX <= 260)  { outByte = (int) p; outVal = (pan > 0 ? pan - 1 : 0);     return UIActPerfPanSet; }
+				if (nX >= 540 && nX <= 740) { outByte = (int) p; outVal = (pan < 127 ? pan + 1 : 127); return UIActPerfPanSet; }
+			}
+			return UIActNone;
+		}
+		if (State.Modal == ModalPickModSrc)
+		{
+			unsigned slot = State.nQuickModSlot % 9u;
+			u8 byte = s_ModSlots[slot].ucSrc;
+			if (nY >= 384 && nY <= 430 && nX >= 572 && nX <= 752) return UIActModalCancel;
+			for (unsigned i = 0; i < 23; i++)
+			{
+				unsigned bx = 48 + (i & 3u) * 180;
+				unsigned by = 80 + (i >> 2u) * 48;
+				if (nX >= bx && nX <= bx + 164 && nY >= by && nY <= by + 38)
+				{
+					State.Patch[byte] = (u8) i;
+					outByte = (int) byte; outVal = (int) i;
+					State.Modal = ModalNone;
+					return UIActParam;
+				}
+			}
+			return UIActNone;
+		}
+		if (State.Modal == ModalPickModDst)
+		{
+			unsigned slot = State.nQuickModSlot % 9u;
+			u8 byte = s_ModSlots[slot].ucDst;
+			unsigned top = (State.nModDstTop / 24u) * 24u;
+			if (top > 96u) top = 96u;
+			if (nY >= 384 && nY <= 430)
+			{
+				if (nX >= 48 && nX <= 188)  { State.nModDstTop = (top >= 24u) ? top - 24u : 0u; return UIActRedraw; }
+				if (nX >= 200 && nX <= 340) { State.nModDstTop = (top + 24u <= 96u) ? top + 24u : 96u; return UIActRedraw; }
+				if (nX >= 352 && nX <= 492) { State.Patch[byte] = 0; outByte = (int) byte; outVal = 0; State.Modal = ModalNone; return UIActParam; }
+				if (nX >= 572 && nX <= 752) return UIActModalCancel;
+			}
+			for (unsigned i = 0; i < 24; i++)
+			{
+				unsigned d = top + i;
+				if (d > 119u) break;
+				unsigned bx = 48 + (i & 3u) * 180;
+				unsigned by = 80 + (i >> 2u) * 48;
+				if (nX >= bx && nX <= bx + 164 && nY >= by && nY <= by + 38)
+				{
+					State.Patch[byte] = (u8) d;
+					outByte = (int) byte; outVal = (int) d;
+					State.Modal = ModalNone;
+					return UIActParam;
+				}
+			}
+			return UIActNone;
+		}
+		if (State.Modal == ModalSeqStep && State.pSeq)
+		{
+			unsigned idx = State.nSeqEditStep & 15u;
+			TSQStep &st = State.pSeq->GetStep (idx);
+			if (nY >= 384 && nY <= 430)
+			{
+				if (nX >= 48 && nX <= 228)   { st.ucActive = !st.ucActive; return UIActRedraw; }
+				if (nX >= 572 && nX <= 752)  return UIActModalCancel;
+			}
+			// Volume slider drag
+			if (nY >= 114 && nY <= 164 && nX >= 56 && nX <= 744)
+			{
+				State.nSeqDragSlider = 0;
+				int nv = 1 + (((int) nX - 60) * 126) / 680;
+				if (nv < 1) nv = 1;
+				if (nv > 127) nv = 127;
+				st.ucVelocity = (u8) nv;
+				return UIActRedraw;
+			}
+			if (nY >= 168 && nY <= 206)
+			{
+				if (nX >= 60 && nX <= 180)  { int nv = (int) st.ucVelocity - 1; if (nv < 1) nv = 1; st.ucVelocity = (u8) nv; return UIActRedraw; }
+				if (nX >= 620 && nX <= 740) { int nv = (int) st.ucVelocity + 1; if (nv > 127) nv = 127; st.ucVelocity = (u8) nv; return UIActRedraw; }
+			}
+			// Note offset slider drag (-24..+24)
+			if (nY >= 246 && nY <= 296 && nX >= 56 && nX <= 744)
+			{
+				State.nSeqDragSlider = 1;
+				int nv = -24 + (((int) nX - 60) * 48) / 680;
+				if (nv < -24) nv = -24;
+				if (nv > 24) nv = 24;
+				st.cOffset = (s8) nv;
+				return UIActRedraw;
+			}
+			if (nY >= 300 && nY <= 338)
+			{
+				if (nX >= 60 && nX <= 180)  { int nv = (int) st.cOffset - 1; if (nv < -24) nv = -24; st.cOffset = (s8) nv; return UIActRedraw; }
+				if (nX >= 340 && nX <= 460) { st.cOffset = 0; return UIActRedraw; }
+				if (nX >= 620 && nX <= 740) { int nv = (int) st.cOffset + 1; if (nv > 24) nv = 24; st.cOffset = (s8) nv; return UIActRedraw; }
+			}
+			return UIActNone;
+		}
+		if (State.Modal == ModalPickModAmt)
+		{
+			unsigned slot = State.nQuickModSlot % 9u;
+			u8 byte = s_ModSlots[slot].ucAmt;
+			int raw = (int) State.Patch[byte];
+			if (nY >= 384 && nY <= 430 && nX >= 572 && nX <= 752) return UIActModalCancel;
+			static const int s_Amts[5] = { 0, 32, 64, 96, 127 };
+			if (nY >= 166 && nY <= 214)
+			{
+				for (unsigned i = 0; i < 5; i++)
+				{
+					unsigned bx = 60 + i * 140;
+					if (nX >= bx && nX <= bx + 120)
+					{
+						State.Patch[byte] = (u8) s_Amts[i];
+						outByte = (int) byte; outVal = s_Amts[i];
+						return UIActParam;
+					}
+				}
+			}
+			if (nY >= 238 && nY <= 290 && nX >= 56 && nX <= 744)
+			{
+				State.nDragBarByte = (int) byte;
+				State.nDragBarX = 60; State.nDragBarW = 680;
+				State.nDragBarMin = 0; State.nDragBarMax = 127;
+				int nv = (((int) nX - 60) * 127) / 680;
+				if (nv < 0) nv = 0;
+				if (nv > 127) nv = 127;
+				State.Patch[byte] = (u8) nv;
+				outByte = (int) byte; outVal = nv;
+				return UIActParam;
+			}
+			if (nY >= 302 && nY <= 352)
+			{
+				if (nX >= 60 && nX <= 260)  { int nv = (raw > 0 ? raw - 1 : 0);     State.Patch[byte] = (u8) nv; outByte = (int) byte; outVal = nv; return UIActParam; }
+				if (nX >= 540 && nX <= 740) { int nv = (raw < 127 ? raw + 1 : 127); State.Patch[byte] = (u8) nv; outByte = (int) byte; outVal = nv; return UIActParam; }
 			}
 			return UIActNone;
 		}
@@ -2956,6 +3431,11 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 						State.nPerfDstSlot = (unsigned) nv;
 						return UIActRedraw;
 					}
+					if (i == 2)
+					{
+						outByte = ((int) (State.nActivePart & 3u) + (bRight ? 1 : 3)) & 3;
+						return UIActPerfSelect;
+					}
 					return UIActNone;
 				}
 
@@ -3017,33 +3497,27 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 					State.Modal = ModalPatchPicker;
 					return UIActPerfPickOpen;
 				}
-				// CH / OUT / TR / PAN row
+				// CH / OUT / TR / PAN row (CH, OUT, TR open full-screen quick-select modals!)
 				if (nY >= y + 64 && nY <= y + 86)
 				{
 					if (nX < x + 76)
 					{
 						State.bPerfEnc6IsTR = FALSE;
-						return UIActPerfChNext;
+						State.Modal = ModalPickCh;
+						return UIActRedraw;
 					}
-					return UIActPerfOutNext;
+					State.Modal = ModalPickOut;
+					return UIActRedraw;
 				}
 				if (nY > y + 86 && nY <= y + 109)
 				{
 					if (nX < x + 76)
 					{
-						// Temporarily assign encoder [6] to TR for this part!
-						if (State.nActivePart == p && State.bPerfEnc6IsTR)
-						{
-							State.bPerfEnc6IsTR = FALSE;
-						}
-						else
-						{
-							State.bPerfEnc6IsTR = TRUE;
-							State.nSelectedKnob = 5;
-						}
-						return UIActPerfSelect;
+						State.Modal = ModalPickTr;
+						return UIActRedraw;
 					}
-					return UIActPerfPanInc;
+					State.Modal = ModalPickPan;
+					return UIActRedraw;
 				}
 				// KEY range button (opens full-width 88-key swipe keyboard!)
 				if (nY >= y + 107 && nY <= y + 129)
@@ -3679,6 +4153,21 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 					State.nModSlot = (int) i;
 					return UIActRedraw;
 				}
+				// Already active slot: SRC / DST / numeric AMT open quick-select modals; AMT bar drags directly
+				if (nX >= 112 && nX <= 246)
+				{
+					State.nQuickModSlot = i;
+					State.Modal = ModalPickModSrc;
+					return UIActRedraw;
+				}
+				if (nX >= 247 && nX <= 372)
+				{
+					State.nQuickModSlot = i;
+					State.nModDstTop = ((unsigned) State.Patch[s_ModSlots[i].ucDst] / 24u) * 24u;
+					if (State.nModDstTop > 96u) State.nModDstTop = 96u;
+					State.Modal = ModalPickModDst;
+					return UIActRedraw;
+				}
 				// Direct horizontal tap/drag on the active slot AMT bar!
 				if (nX >= 376 && nX <= 664)
 				{
@@ -3691,6 +4180,12 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 					State.Patch[byte] = (u8) nv;
 					outByte = (int) byte; outVal = nv;
 					return UIActParam;
+				}
+				if (nX >= 668 && nX <= 742)
+				{
+					State.nQuickModSlot = i;
+					State.Modal = ModalPickModAmt;
+					return UIActRedraw;
 				}
 				return UIActRedraw;
 			}
@@ -3717,6 +4212,7 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			if (nX >= 402 && nX <= 590) { Seq.SetFlag (SQ_FLAG_REC_QUANT, !Seq.GetFlag (SQ_FLAG_REC_QUANT)); return UIActRedraw; }
 			if (nX >= 598 && nX <= 790) { Seq.SetFlag (SQ_FLAG_PATCH_ARP, !Seq.GetFlag (SQ_FLAG_PATCH_ARP)); return UIActRedraw; }
 		}
+		// Step presses are handled by CKernel for short-tap toggle vs long-press ModalSeqStep!
 		for (unsigned i = 0; i < 16; i++)
 		{
 			unsigned col = i % 8;
@@ -3725,9 +4221,7 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			unsigned y = 148 + row * 108;
 			if (nX >= x && nX <= x + 92 && nY >= y && nY <= y + 96)
 			{
-				TSQStep &st = Seq.GetStep (i);
-				st.ucActive = !st.ucActive;
-				return UIActRedraw;
+				return UIActNone;
 			}
 		}
 		return UIActNone;
@@ -3801,7 +4295,57 @@ int CEssenceUI::HandleTouchMove (TUIState &State, unsigned nX, unsigned nY, int 
 		}
 		return UIActNone;
 	}
-	// Unified smooth continuous horizontal drag for EVERY bar gauge & encoder strip [1]..[6]!
+	// Smooth continuous horizontal drag inside ModalPickTr bar!
+	if (State.Modal == ModalPickTr && nY >= 230 && nY <= 298 && nX >= 56 && nX <= 744)
+	{
+		unsigned p = State.nActivePart & 3u;
+		int nv = -24 + (((int) nX - 60) * 48) / 680;
+		if (nv < -24) nv = -24;
+		if (nv > 24) nv = 24;
+		if ((s8) nv != State.Parts[p].cTranspose)
+		{
+			outByte = (int) p;
+			outVal = nv;
+			return UIActPerfTrSet;
+		}
+		return UIActNone;
+	}
+	// Smooth continuous horizontal drag inside ModalSeqStep sliders!
+	if (State.Modal == ModalSeqStep && State.pSeq && State.nSeqDragSlider >= 0)
+	{
+		TSQStep &st = State.pSeq->GetStep (State.nSeqEditStep & 15u);
+		if (State.nSeqDragSlider == 0)
+		{
+			int nv = 1 + (((int) nX - 60) * 126) / 680;
+			if (nv < 1) nv = 1;
+			if (nv > 127) nv = 127;
+			if ((u8) nv != st.ucVelocity) { st.ucVelocity = (u8) nv; return UIActRedraw; }
+		}
+		else if (State.nSeqDragSlider == 1)
+		{
+			int nv = -24 + (((int) nX - 60) * 48) / 680;
+			if (nv < -24) nv = -24;
+			if (nv > 24) nv = 24;
+			if ((s8) nv != st.cOffset) { st.cOffset = (s8) nv; return UIActRedraw; }
+		}
+		return UIActNone;
+	}
+	// Smooth continuous horizontal drag inside ModalPickPan bar!
+	if (State.Modal == ModalPickPan && nY >= 230 && nY <= 298 && nX >= 56 && nX <= 744)
+	{
+		unsigned p = State.nActivePart & 3u;
+		int nv = (((int) nX - 60) * 127) / 680;
+		if (nv < 0) nv = 0;
+		if (nv > 127) nv = 127;
+		if ((u8) nv != State.Parts[p].ucPan)
+		{
+			outByte = (int) p;
+			outVal = nv;
+			return UIActPerfPanSet;
+		}
+		return UIActNone;
+	}
+	// Smooth continuous horizontal drag for EVERY bar gauge & encoder strip [1]..[6]!
 	if (State.nDragBarByte >= 0 && State.nDragBarW > 0)
 	{
 		int range = State.nDragBarMax - State.nDragBarMin;
@@ -3888,4 +4432,5 @@ void CEssenceUI::HandleTouchUp (TUIState &State)
 	State.bDragOutGain = FALSE;
 	State.bDragBacklight = FALSE;
 	State.bKeyDragging = FALSE;
+	State.nSeqDragSlider = -1;
 }

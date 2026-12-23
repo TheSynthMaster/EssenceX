@@ -33,7 +33,9 @@ CKernel::CKernel (void)
 	m_EMMC (&m_Interrupt, &m_Timer, &m_ActLED),
 	m_pTouchDevice (0),
 	m_bTouchAvailable (FALSE),
-	m_bTouchPressed (FALSE)
+	m_bTouchPressed (FALSE),
+	m_nTouchX (0),
+	m_nTouchY (0)
 {
 	s_pThis = this;
 	m_ActLED.Blink (3);
@@ -124,8 +126,75 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 {
 	if (Event == TouchScreenEventFingerDown)
 	{
+		m_nTouchX = nPosX;
+		m_nTouchY = nPosY;
 		m_bTouchPressed = TRUE;
 	}
+}
+
+static boolean FileExistsOnFS (CFATFileSystem *pFS, const char *pFilename)
+{
+	unsigned h = pFS->FileOpen (pFilename);
+	if (h == 0) return FALSE;
+	pFS->FileClose (h);
+	return TRUE;
+}
+
+static void DrawBootMenu (C2DGraphics &G, unsigned nSel, unsigned nSecLeft, unsigned nTotalSec)
+{
+	const T2DColor colBg     = COLOR2D (10, 14, 20);
+	const T2DColor colCard   = COLOR2D (18, 25, 36);
+	const T2DColor colBorder = COLOR2D (48, 66, 90);
+	const T2DColor colCyan   = COLOR2D (0, 210, 255);
+	const T2DColor colAmber  = COLOR2D (255, 180, 0);
+	const T2DColor colGreen  = COLOR2D (60, 220, 130);
+	const T2DColor colTxt    = COLOR2D (235, 240, 248);
+	const T2DColor colDim    = COLOR2D (130, 150, 175);
+
+	G.ClearScreen (colBg);
+
+	// Header
+	G.DrawRect (0, 0, 800, 62, COLOR2D (14, 20, 30));
+	G.DrawLine (0, 62, 800, 62, colBorder);
+	G.DrawText (400, 18, colCyan, "ESSENCEX DUAL-BOOT SELECTOR", C2DGraphics::AlignCenter);
+
+	// Card 0: ESSENCEX (left)
+	boolean bSel0 = (nSel == 0);
+	G.DrawRect (52, 118, 330, 198, bSel0 ? COLOR2D (24, 34, 48) : colCard);
+	G.DrawRectOutline (52, 118, 330, 198, bSel0 ? colAmber : colBorder);
+	if (bSel0)
+	{
+		G.DrawRectOutline (53, 119, 328, 196, colAmber);
+		G.DrawRect (52, 118, 330, 6, colAmber);
+	}
+	G.DrawText (217, 176, bSel0 ? colAmber : colTxt, "ESSENCEX", C2DGraphics::AlignCenter);
+	G.DrawText (217, 212, colCyan, "SD:/ESSENCE.IMG", C2DGraphics::AlignCenter);
+	G.DrawText (217, 260, bSel0 ? colGreen : colDim, "DEFAULT", C2DGraphics::AlignCenter);
+
+	// Card 1: KODAMO ORIGINAL (right)
+	boolean bSel1 = (nSel == 1);
+	G.DrawRect (418, 118, 330, 198, bSel1 ? COLOR2D (24, 34, 48) : colCard);
+	G.DrawRectOutline (418, 118, 330, 198, bSel1 ? colAmber : colBorder);
+	if (bSel1)
+	{
+		G.DrawRectOutline (419, 119, 328, 196, colAmber);
+		G.DrawRect (418, 118, 330, 6, colAmber);
+	}
+	G.DrawText (583, 176, bSel1 ? colAmber : colTxt, "KODAMO ORIGINAL", C2DGraphics::AlignCenter);
+	G.DrawText (583, 212, colGreen, "SD:/KODAMO.IMG", C2DGraphics::AlignCenter);
+
+	// Countdown label & progress bar
+	CString msg;
+	msg.Format ("Auto-booting %s in %u s...", nSel == 0 ? "ESSENCEX" : "KODAMO ORIGINAL", nSecLeft);
+	G.DrawText (400, 356, colTxt, (const char *) msg, C2DGraphics::AlignCenter);
+
+	G.DrawRect (100, 392, 600, 18, COLOR2D (20, 28, 40));
+	G.DrawRectOutline (100, 392, 600, 18, colBorder);
+	unsigned barW = (nTotalSec > 0) ? ((nSecLeft * 596u) / nTotalSec) : 0u;
+	if (barW > 0) G.DrawRect (102, 394, barW, 14, colAmber);
+
+	G.DrawText (400, 434, colDim, "Tap a card to boot immediately", C2DGraphics::AlignCenter);
+	G.UpdateDisplay ();
 }
 
 static void ListRootFiles (CLogger *pLogger, CFATFileSystem *pFS, const char *pLabel)
@@ -391,46 +460,68 @@ TShutdownMode CKernel::Run (void)
 		}
 	}
 
-	// 3. Boot from SD card (tap screen in 3s for EssenceX, default Kodamo original)
+	// 3. Boot from SD card (interactive 10s selector when both images exist, default: EssenceX)
 	if (bSDMounted)
 	{
-		m_Logger.Write (FromBoot, LogNotice,
-				"Tap screen within 3s for EssenceX (default: Kodamo original)...");
+		boolean bHasEssence = FileExistsOnFS (&SDFS, "ESSENCE.IMG");
+		boolean bHasKodamo  = FileExistsOnFS (&SDFS, "KODAMO.IMG");
 
-		for (unsigned s = 3; s > 0; s--)
+		if (bHasEssence && bHasKodamo)
 		{
-			m_Logger.Write (FromBoot, LogNotice, "Booting Kodamo in %u s...", s);
-			for (unsigned ms = 0; ms < 1000; ms += 50)
+			const unsigned nTotalSec = 10;
+			unsigned nSelected = 0; // 0 = EssenceX (default), 1 = Kodamo Original
+			C2DGraphics G (m_Screen.GetWidth (), m_Screen.GetHeight (), FALSE);
+			boolean bGFX = G.Initialize ();
+			m_bTouchPressed = FALSE;
+
+			for (unsigned s = nTotalSec; s > 0; s--)
 			{
-				if (m_bTouchAvailable && m_pTouchDevice != 0)
+				if (bGFX) DrawBootMenu (G, nSelected, s, nTotalSec);
+				else m_Logger.Write (FromBoot, LogNotice, "Booting %s in %u s (tap left=EssenceX, right=Kodamo)...",
+						     nSelected == 0 ? "EssenceX" : "Kodamo", s);
+
+				for (unsigned ms = 0; ms < 1000; ms += 50)
 				{
-					m_pTouchDevice->Update ();
-				}
-				if (m_bTouchPressed)
-				{
-					m_Logger.Write (FromBoot, LogNotice, "Touch -> booting SD:/ESSENCE.IMG");
-					if (LoadAndChainBoot (&SDFS, "ESSENCE.IMG", "SD:/ESSENCE.IMG"))
+					if (m_bTouchAvailable && m_pTouchDevice != 0)
 					{
-						SDFS.UnMount ();
-						return ShutdownReboot;
+						m_pTouchDevice->Update ();
 					}
-					m_Logger.Write (FromBoot, LogWarning, "SD:/ESSENCE.IMG failed! Root files:");
-					ListRootFiles (&m_Logger, &SDFS, "SD:/");
-					m_Timer.MsDelay (3000);
-					m_bTouchPressed = FALSE;
+					if (m_bTouchPressed)
+					{
+						m_bTouchPressed = FALSE;
+						if (m_nTouchY >= 100 && m_nTouchY <= 336)
+						{
+							if (m_nTouchX < 400) nSelected = 0;
+							else                 nSelected = 1;
+
+							const char *pTarget = (nSelected == 0) ? "ESSENCE.IMG" : "KODAMO.IMG";
+							const char *pLbl    = (nSelected == 0) ? "SD:/ESSENCE.IMG" : "SD:/KODAMO.IMG";
+							if (LoadAndChainBoot (&SDFS, pTarget, pLbl))
+							{
+								SDFS.UnMount ();
+								return ShutdownReboot;
+							}
+						}
+					}
+					m_Timer.MsDelay (50);
 				}
-				m_Timer.MsDelay (50);
+			}
+
+			// Timeout after 10s -> boot EssenceX by default
+			if (LoadAndChainBoot (&SDFS, "ESSENCE.IMG", "SD:/ESSENCE.IMG"))
+			{
+				SDFS.UnMount ();
+				return ShutdownReboot;
 			}
 		}
 
-		// Default: SD:/KODAMO.IMG, fallback to SD:/ESSENCE.IMG
-		if (LoadAndChainBoot (&SDFS, "KODAMO.IMG", "SD:/KODAMO.IMG"))
+		// Fallback if only one image exists (or EssenceX failed)
+		if (bHasEssence && LoadAndChainBoot (&SDFS, "ESSENCE.IMG", "SD:/ESSENCE.IMG"))
 		{
 			SDFS.UnMount ();
 			return ShutdownReboot;
 		}
-
-		if (LoadAndChainBoot (&SDFS, "ESSENCE.IMG", "SD:/ESSENCE.IMG"))
+		if (bHasKodamo && LoadAndChainBoot (&SDFS, "KODAMO.IMG", "SD:/KODAMO.IMG"))
 		{
 			SDFS.UnMount ();
 			return ShutdownReboot;

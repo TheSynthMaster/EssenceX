@@ -5,8 +5,10 @@
 #include <circle/bcm2835.h>
 #include <circle/bcmpropertytags.h>
 #include <circle/fs/partitionmanager.h>
+#include <circle/machineinfo.h>
 #include <circle/memio.h>
 #include <circle/string.h>
+#include <circle/synchronize.h>
 #include <circle/util.h>
 #include <circle/types.h>
 
@@ -228,12 +230,56 @@ void CPerfWorkers::StopWorkers (void)
 }
 
 // ============================================================================
-// CInfeKtI2S - Mixes all 4 cores at 48 kHz and upsamples 4x to 192 kHz I2S
+// CInfeKtI2S - Self-contained Clock-Last Hardware-Armed 192 kHz TDM Driver
 // ============================================================================
+
+#define PCM_CS_A_STBY		(1u << 25)
+#define PCM_CS_A_TXE		(1u << 21)
+#define PCM_CS_A_DMAEN		(1u << 9)
+#define PCM_CS_A_RXCLR		(1u << 4)
+#define PCM_CS_A_TXCLR		(1u << 3)
+#define PCM_CS_A_TXON		(1u << 2)
+#define PCM_CS_A_EN		(1u << 0)
+
+#define PCM_MODE_A_CLKI		(1u << 22)
+#define PCM_MODE_A_FLEN_SHIFT	10
+#define PCM_MODE_A_FSLEN_SHIFT	0
+
+#define PCM_TXC_A_CH1WEX	(1u << 31)
+#define PCM_TXC_A_CH1EN		(1u << 30)
+#define PCM_TXC_A_CH1POS_SHIFT	20
+#define PCM_TXC_A_CH2WEX	(1u << 15)
+#define PCM_TXC_A_CH2EN		(1u << 14)
+#define PCM_TXC_A_CH2POS_SHIFT	4
+
+#define CM_PCMCTL_REG		(ARM_CM_BASE + (GPIOClockPCM * 8))
+#define CM_CTL_BUSY		(1u << 7)
+
+static void StopPCMClockGraceful (void)
+{
+	PeripheralEntry ();
+	// Clear ENAB bit without KILL so the clock generator finishes its cycle without a runt pulse
+	u32 ctl = read32 (CM_PCMCTL_REG);
+	if (ctl & (1u << 4))
+	{
+		write32 (CM_PCMCTL_REG, ARM_CM_PASSWD | (ctl & ~((1u << 4) | (1u << 5))));
+		unsigned t0 = CTimer::GetClockTicks ();
+		while ((read32 (CM_PCMCTL_REG) & CM_CTL_BUSY) && (CTimer::GetClockTicks () - t0) < 200u)
+		{
+		}
+	}
+	PeripheralExit ();
+}
 
 CInfeKtI2S::CInfeKtI2S (CInterruptSystem *pInterrupt, CPerfWorkers *pWorkers,
 			unsigned nOutSampleRate, unsigned nChunkSize)
-:	CI2SSoundBaseDevice (pInterrupt, nOutSampleRate, nChunkSize, FALSE, 0, 0, DeviceModeTXOnly, 2),
+:	m_nSampleRate (nOutSampleRate),
+	m_nChunkSize (nChunkSize),
+	m_PCMCLKPin (),
+	m_PCMFSPin (),
+	m_PCMDOUTPin (),
+	m_Clock (GPIOClockPCM, GPIOClockSourcePLLD),
+	m_TXBuffers (TRUE, ARM_PCM_FIFO_A, DREQSourcePCMTX, nChunkSize, pInterrupt),
 	m_pWorkers (pWorkers),
 	m_nBlockPos (SY_BLOCK),
 	m_nSeq (0),
@@ -254,6 +300,115 @@ CInfeKtI2S::CInfeKtI2S (CInterruptSystem *pInterrupt, CPerfWorkers *pWorkers,
 			m_OutR[o][i] = 0.0f;
 		}
 	}
+
+	// Keep PCM clock at 0 Hz while configuring GPIO mux and BCM2837 PCM registers
+	StopPCMClockGraceful ();
+
+	m_PCMCLKPin.AssignPin (18);
+	m_PCMCLKPin.SetMode (GPIOModeAlternateFunction0);
+	m_PCMFSPin.AssignPin (19);
+	m_PCMFSPin.SetMode (GPIOModeAlternateFunction0);
+	m_PCMDOUTPin.AssignPin (21);
+	m_PCMDOUTPin.SetMode (GPIOModeAlternateFunction0);
+
+	PeripheralEntry ();
+	write32 (ARM_PCM_CS_A, 0);
+	CTimer::Get ()->usDelay (10);
+	write32 (ARM_PCM_CS_A, PCM_CS_A_TXCLR | PCM_CS_A_RXCLR);
+	CTimer::Get ()->usDelay (10);
+	write32 (ARM_PCM_TXC_A,   PCM_TXC_A_CH1WEX | PCM_TXC_A_CH1EN | (1u << PCM_TXC_A_CH1POS_SHIFT)
+				| PCM_TXC_A_CH2WEX | PCM_TXC_A_CH2EN | (33u << PCM_TXC_A_CH2POS_SHIFT));
+	// Master mode, CLKI=1, FSI=0, FLEN=63, FSLEN=32 (FSI=0 from the very start — never flipped live!)
+	write32 (ARM_PCM_MODE_A, PCM_MODE_A_CLKI | (63u << PCM_MODE_A_FLEN_SHIFT) | (32u << PCM_MODE_A_FSLEN_SHIFT));
+	write32 (ARM_PCM_CS_A, read32 (ARM_PCM_CS_A) | PCM_CS_A_STBY);
+	CTimer::Get ()->usDelay (50);
+	write32 (ARM_PCM_CS_A, read32 (ARM_PCM_CS_A) | PCM_CS_A_EN);
+	CTimer::Get ()->usDelay (10);
+	write32 (ARM_PCM_CS_A, read32 (ARM_PCM_CS_A) | PCM_CS_A_TXON);
+	CTimer::Get ()->usDelay (10);
+	PeripheralExit ();
+}
+
+CInfeKtI2S::~CInfeKtI2S (void)
+{
+	StopCleanAligned ();
+}
+
+boolean CInfeKtI2S::Start (void)
+{
+	unsigned nClockFreq = CMachineInfo::Get ()->GetGPIOClockSourceRate (GPIOClockSourcePLLD);
+	if (nClockFreq == 0) return FALSE;
+	unsigned nDivI = (nClockFreq / 64u) / m_nSampleRate;
+	unsigned nTemp = (nClockFreq / 64u) % m_nSampleRate;
+	unsigned nDivF = (nTemp * 4096u + m_nSampleRate / 2u) / m_nSampleRate;
+	if (nDivF > 4095u)
+	{
+		nDivI++;
+		nDivF = 0;
+	}
+	unsigned nMASH = (nDivF > 0) ? 1u : 0u;
+
+	// Arm PCM DMA request while PCM clock is still 0 Hz
+	PeripheralEntry ();
+	write32 (ARM_PCM_CS_A, read32 (ARM_PCM_CS_A) | PCM_CS_A_DMAEN);
+	PeripheralExit ();
+
+	// Allocate & fill BOTH DMA buffers (including 4-core render of buffer 1) and
+	// pre-fill the 64-word hardware PCM TX FIFO while PCM clock is still 0 Hz!
+	if (!m_TXBuffers.Start (TXCompletedHandler, this))
+	{
+		return FALSE;
+	}
+
+	// Start PCM clock LAST: first FS edge and word[0] launch locked in hardware
+	return m_Clock.Start (nDivI, nDivF, nMASH);
+}
+
+void CInfeKtI2S::StopCleanAligned (void)
+{
+	if (m_TXBuffers.IsActive ())
+	{
+		m_TXBuffers.Cancel ();
+		unsigned t0 = CTimer::GetClockTicks ();
+		while (m_TXBuffers.IsActive () && (CTimer::GetClockTicks () - t0) < 30000u)
+		{
+			// Wait for current 2048-word (256 x 4 frames) DMA chunk to finish cleanly
+		}
+	}
+
+	// Drain remaining FIFO words (exact multiple of 4 stereo frames total) with IRQs masked
+	EnterCritical (IRQ_LEVEL);
+	PeripheralEntry ();
+	unsigned t1 = CTimer::GetClockTicks ();
+	while (!(read32 (ARM_PCM_CS_A) & PCM_CS_A_TXE) && (CTimer::GetClockTicks () - t1) < 500u)
+	{
+	}
+	// Let the final stereo pair in the serializer complete its 5.2 us frame
+	unsigned t2 = CTimer::GetClockTicks ();
+	while ((CTimer::GetClockTicks () - t2) < 6u)
+	{
+	}
+	write32 (ARM_PCM_CS_A, 0);
+	write32 (ARM_GPIO_GPCLR0, (1u << 18) | (1u << 19) | (1u << 21));
+	PeripheralExit ();
+
+	// Switch to Output mode FIRST (Circle asserts if Write() is called on an ALT0 pin!)
+	m_PCMDOUTPin.SetMode (GPIOModeOutput, TRUE);
+	m_PCMFSPin.SetMode (GPIOModeOutput, TRUE);
+	m_PCMCLKPin.SetMode (GPIOModeOutput, TRUE);
+	m_PCMDOUTPin.Write (LOW);
+	m_PCMFSPin.Write (LOW);
+	m_PCMCLKPin.Write (LOW);
+
+	StopPCMClockGraceful ();
+	LeaveCritical ();
+}
+
+unsigned CInfeKtI2S::TXCompletedHandler (boolean bStatus, u32 *pBuffer,
+					 unsigned nChunkSize, void *pParam)
+{
+	if (!bStatus || pParam == 0) return 0;
+	return ((CInfeKtI2S *) pParam)->GetChunk (pBuffer, nChunkSize);
 }
 
 unsigned CInfeKtI2S::GetAndResetPeakL (void)
@@ -273,7 +428,7 @@ unsigned CInfeKtI2S::GetAndResetPeakR (void)
 unsigned CInfeKtI2S::GetChunk (u32 *pBuffer, unsigned nChunkSize)
 {
 	unsigned nFrames = nChunkSize / 2;
-	float fScale = (float) (GetRangeMax () / 2);
+	float fScale = (float) (((1 << 23) - 1) / 2);
 
 	float fMaxL = 0.0f;
 	float fMaxR = 0.0f;
@@ -513,6 +668,10 @@ CKernel::CKernel (void)
 	m_nPendingRangeFrom (0),
 	m_nPendingRangeTo (15),
 	m_nToastTicks (0),
+	m_nAutoModalUs (0),
+	m_nSeqHoldStep (-1),
+	m_nSeqHoldUs (0),
+	m_bSeqHoldOpened (FALSE),
 	m_nEditClockMs (0),
 	m_NoteAuditionPart (0),
 	m_bNoteAuditionActive (FALSE),
@@ -557,6 +716,7 @@ CKernel::CKernel (void)
 	m_UIState.nPerfTop = 0;
 	m_UIState.nPerfDstSlot = 1;
 	m_UIState.nPerfCopyMask = 0x0Fu;
+	m_UIState.nSeqDragSlider = -1;
 	m_pPerfs = new TPerformance[PERF_BANK_COUNT];
 	InitDefaultPerfs ();
 	m_UIState.pSeq = &m_Seq;
@@ -979,7 +1139,6 @@ boolean CKernel::LoadPrefsFromSD (void)
 	}
 	if (buf[11] < 8)
 	{
-		// Verified hardware-deterministic TDM offset: ((0 + 5) * 2) & 7 = 2
 		m_nTDMShift = 2;
 		m_UIState.nTDMShift = m_nTDMShift;
 	}
@@ -1045,8 +1204,10 @@ void CKernel::SilenceDACForReboot (void)
 		m_Workers.m_bPartEnabled[p] = FALSE;
 	}
 	m_Timer.MsDelay (80);
-	CGPIOPin DoutPin (21, GPIOModeOutput);
-	DoutPin.Write (LOW);
+	if (m_pSound != 0)
+	{
+		m_pSound->StopCleanAligned ();
+	}
 	m_Timer.MsDelay (15);
 }
 
@@ -2142,6 +2303,69 @@ void CKernel::HandleEncoderDelta (int nIndex, int nDelta)
 			m_nIdleMs = 0;
 			m_bUIChanged = TRUE;
 		}
+
+		// Quick-select modal sync with physical encoders:
+		// - Touch-opened modal stays open when turning its OWN encoder.
+		// - Turning a DIFFERENT encoder closes the open quick-select modal, and if the new
+		//   encoder has a linked modal, opens it in encoder mode (auto-close after 300 ms).
+		TModalType autoM = ModalNone;
+		if (m_UIState.Page == PagePerf)
+		{
+			if      (nIndex == 2) autoM = ModalPickPan;
+			else if (nIndex == 3) autoM = ModalPickTr;
+			else if (nIndex == 4) autoM = ModalPickOut;
+			else if (nIndex == 5) autoM = ModalPickCh;
+		}
+		else if (m_UIState.Page == PageMod)
+		{
+			if      (nIndex == 1) autoM = ModalPickModSrc;
+			else if (nIndex == 2) autoM = ModalPickModDst;
+			else if (nIndex == 3) autoM = ModalPickModAmt;
+		}
+		boolean bIsQuickModal = (m_UIState.Modal == ModalPickPan
+				      || m_UIState.Modal == ModalPickTr
+				      || m_UIState.Modal == ModalPickOut
+				      || m_UIState.Modal == ModalPickCh
+				      || m_UIState.Modal == ModalPickModSrc
+				      || m_UIState.Modal == ModalPickModDst
+				      || m_UIState.Modal == ModalPickModAmt
+				      || (m_UIState.Modal == ModalPatchPicker && m_nAutoModalUs > 0));
+		if (autoM == ModalPickModDst)
+		{
+			m_UIState.nQuickModSlot = (unsigned) (m_UIState.nModSlot % 9);
+			unsigned dst = (unsigned) (outVal >= 0 ? outVal : 0);
+			m_UIState.nModDstTop = (dst / 24u) * 24u;
+			if (m_UIState.nModDstTop > 96u) m_UIState.nModDstTop = 96u;
+		}
+		else if (autoM != ModalNone && m_UIState.Page == PageMod)
+		{
+			m_UIState.nQuickModSlot = (unsigned) (m_UIState.nModSlot % 9);
+		}
+		if (m_UIState.Modal == ModalNone)
+		{
+			if (autoM != ModalNone)
+			{
+				m_UIState.Modal = autoM;
+				m_nAutoModalUs = 2000000u;
+				m_bUIChanged = TRUE;
+			}
+		}
+		else if (bIsQuickModal)
+		{
+			if (m_UIState.Modal == autoM)
+			{
+				// Same encoder: keep manual (0) if opened via touch, else refresh 2 s timer
+				if (m_nAutoModalUs > 0) m_nAutoModalUs = 2000000u;
+				m_bUIChanged = TRUE;
+			}
+			else
+			{
+				// Different encoder: close current quick modal, open new one in encoder mode if any
+				m_UIState.Modal = autoM;
+				m_nAutoModalUs = (autoM != ModalNone) ? 2000000u : 0u;
+				m_bUIChanged = TRUE;
+			}
+		}
 		return;
 	}
 
@@ -2150,6 +2374,31 @@ void CKernel::HandleEncoderDelta (int nIndex, int nDelta)
 	{
 		int next = ((int) m_UIState.nPatchIdx + (nDelta > 0 ? 1 : -1)) & 127;
 		LoadBankPatch (m_UIState.nBank, (unsigned) next);
+		if (m_UIState.Page == PagePerf)
+		{
+			boolean bCanAutoOpen = (m_UIState.Modal == ModalNone
+					     || m_nAutoModalUs > 0
+					     || m_UIState.Modal == ModalPatchPicker);
+			if (bCanAutoOpen)
+			{
+				unsigned p = m_UIState.nActivePart & 3u;
+				m_UIState.nPickPart = p;
+				m_UIState.nPickBank = m_UIState.nBank % 26u;
+				m_UIState.nPickIdx  = (unsigned) next;
+				m_UIState.nPickTop  = ((unsigned) next / 16u) * 16u;
+				if (m_UIState.Modal == ModalPatchPicker)
+				{
+					// Already open: keep manual (0) if opened via touch, else refresh 2 s timer
+					if (m_nAutoModalUs > 0) m_nAutoModalUs = 2000000u;
+				}
+				else
+				{
+					m_UIState.Modal = ModalPatchPicker;
+					m_nAutoModalUs = 2000000u;
+				}
+				m_bUIChanged = TRUE;
+			}
+		}
 	}
 	else if (m_UIState.Page == PageSeq || m_UIState.Page == PageGlo)
 	{
@@ -2640,6 +2889,16 @@ boolean CKernel::Initialize (void)
 	if (bOK) bOK = m_Logger.Initialize (&m_Screen);
 	if (bOK) bOK = m_Interrupt.Initialize ();
 	if (bOK) bOK = m_Timer.Initialize ();
+	if (bOK)
+	{
+		PeripheralEntry ();
+		write32 (ARM_PCM_CS_A, 0);
+		PeripheralExit ();
+		StopPCMClockGraceful ();
+		CGPIOPin BclkPin (18, GPIOModeOutput); BclkPin.Write (LOW);
+		CGPIOPin FsPin   (19, GPIOModeOutput); FsPin.Write (LOW);
+		CGPIOPin DoutPin (21, GPIOModeOutput); DoutPin.Write (LOW);
+	}
 
 	if (bOK)
 	{
@@ -2743,7 +3002,8 @@ boolean CKernel::Initialize (void)
 		m_UIState.nBacklightPct = m_nBacklightPct;
 		m_UIState.nAngleComp = m_nAngleComp;
 		m_UIState.nKeyLedLevel = m_nKeyLedLevel;
-		m_UIState.Modal = ModalBootSync;
+		// Boot sync modal hidden for now (kept in code in case needed later)
+		// m_UIState.Modal = ModalBootSync;
 		ApplyBacklight (m_nBacklightPct);
 
 		InitPanelGPIO ();
@@ -2766,9 +3026,7 @@ boolean CKernel::Initialize (void)
 
 		m_USBHCI.Initialize (FALSE);
 
-		// Construct & Start I2S 192 kHz TDM BACK-TO-BACK with ZERO delays in between.
-		// Previously, calling new CInfeKtI2S() before the 350ms USB power-cycle sent
-		// ~70,000 uncounted FS clock pulses into the external DAC demux before DMA started!
+		// Construct & Start I2S 192 kHz TDM with Clock-Last Hardware-Armed startup
 		m_pSound = new CInfeKtI2S (&m_Interrupt, &m_Workers, I2S_RATE, CHUNK_SIZE);
 		bOK = (m_pSound != 0);
 		if (bOK)
@@ -2776,14 +3034,7 @@ boolean CKernel::Initialize (void)
 			m_pSound->SetTDMShift (m_nTDMShift);
 			m_pSound->SetOutGainPct (m_nOutGainPct);
 			m_pSound->ResetBlockPos ();
-			m_pSound->Flush ();
-
-			// Set I2S FS polarity (FSI=0, CLKI=1, FLEN=63, FSLEN=32)
-			PeripheralEntry ();
-			write32 (ARM_PCM_MODE_A, 0x0040FC20u);
-			PeripheralExit ();
-
-			m_pSound->Start ();
+			bOK = m_pSound->Start ();
 		}
 	}
 
@@ -2816,6 +3067,25 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 
 	if (Event == TouchScreenEventFingerDown)
 	{
+		// Any touch switches an open modal to manual mode (stays open until closed explicitly)
+		m_nAutoModalUs = 0;
+		// Track long-press on SEQ step grid (short tap toggles on FingerUp, 450 ms opens ModalSeqStep)
+		if (m_UIState.Page == PageSeq && m_UIState.Modal == ModalNone)
+		{
+			m_nSeqHoldStep = -1;
+			for (unsigned i = 0; i < 16; i++)
+			{
+				unsigned x = 10 + (i % 8) * 98;
+				unsigned y = 148 + (i / 8) * 108;
+				if (nPosX >= x && nPosX <= x + 92 && nPosY >= y && nPosY <= y + 96)
+				{
+					m_nSeqHoldStep = (int) i;
+					m_nSeqHoldUs = 0;
+					m_bSeqHoldOpened = FALSE;
+					return;
+				}
+			}
+		}
 		nRes = m_UI.HandleTouchDown (m_UIState, nPosX, nPosY, outByte, outVal);
 	}
 	else if (Event == TouchScreenEventFingerMove)
@@ -2824,6 +3094,19 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 	}
 	else if (Event == TouchScreenEventFingerUp)
 	{
+		if (m_nSeqHoldStep >= 0)
+		{
+			if (!m_bSeqHoldOpened)
+			{
+				TSQStep &st = m_Seq.GetStep ((unsigned) m_nSeqHoldStep);
+				st.ucActive = !st.ucActive;
+				m_bUIChanged = TRUE;
+			}
+			m_nSeqHoldStep = -1;
+			m_nSeqHoldUs = 0;
+			m_bSeqHoldOpened = FALSE;
+			return;
+		}
 		boolean bSavePrefs = (m_UIState.bDragOutGain || m_UIState.bDragBacklight);
 		m_UI.HandleTouchUp (m_UIState);
 		if (bSavePrefs) SavePrefsToSD ();
@@ -3015,6 +3298,14 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 		m_Workers.m_ucPartOut[p] = o;
 		m_bUIChanged = TRUE;
 	}
+	else if (nRes == UIActPerfOutSet)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		u8 o = (u8) (outVal & 3);
+		m_UIState.Parts[p].ucOutput = o;
+		m_Workers.m_ucPartOut[p] = o;
+		m_bUIChanged = TRUE;
+	}
 	else if (nRes == UIActPerfSolo)
 	{
 		unsigned p = (unsigned) outByte & 3;
@@ -3027,6 +3318,15 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 	{
 		unsigned p = (unsigned) outByte & 3;
 		u8 ch = (u8) ((m_UIState.Parts[p].ucMIDICh + 1) % 17); // 0=OMNI, 1..16
+		m_UIState.Parts[p].ucMIDICh = ch;
+		m_Workers.m_ucPartMIDICh[p] = ch;
+		m_Workers.PushEvent (p, PartEvtAllNotesOff, 0, 0, 0);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActPerfChSet)
+	{
+		unsigned p = (unsigned) outByte & 3;
+		u8 ch = (u8) (outVal % 17); // 0=OMNI, 1..16
 		m_UIState.Parts[p].ucMIDICh = ch;
 		m_Workers.m_ucPartMIDICh[p] = ch;
 		m_Workers.PushEvent (p, PartEvtAllNotesOff, 0, 0, 0);
@@ -3428,6 +3728,31 @@ TShutdownMode CKernel::Run (void)
 			if (m_nToastTicks == 0)
 			{
 				m_UIState.ToastMsg[0] = '\0';
+				m_bUIChanged = TRUE;
+			}
+		}
+		if (m_nAutoModalUs > 0)
+		{
+			if (nDeltaUs >= m_nAutoModalUs)
+			{
+				m_nAutoModalUs = 0;
+				m_UIState.Modal = ModalNone;
+				m_bUIChanged = TRUE;
+			}
+			else
+			{
+				m_nAutoModalUs -= nDeltaUs;
+			}
+		}
+		if (m_nSeqHoldStep >= 0 && !m_bSeqHoldOpened)
+		{
+			m_nSeqHoldUs += nDeltaUs;
+			if (m_nSeqHoldUs >= 450000u)
+			{
+				m_bSeqHoldOpened = TRUE;
+				m_UIState.nSeqEditStep = (unsigned) m_nSeqHoldStep;
+				m_UIState.nSeqDragSlider = -1;
+				m_UIState.Modal = ModalSeqStep;
 				m_bUIChanged = TRUE;
 			}
 		}

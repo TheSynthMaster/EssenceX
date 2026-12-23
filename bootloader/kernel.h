@@ -8,6 +8,7 @@
 #include <circle/koptions.h>
 #include <circle/devicenameservice.h>
 #include <circle/screen.h>
+#include <circle/2dgraphics.h>
 #include <circle/serial.h>
 #include <circle/exceptionhandler.h>
 #include <circle/interrupt.h>
@@ -59,6 +60,8 @@ private:
 
 	boolean			m_bTouchAvailable;
 	volatile boolean	m_bTouchPressed;
+	volatile unsigned	m_nTouchX;
+	volatile unsigned	m_nTouchY;
 	static CKernel		*s_pThis;
 };
 

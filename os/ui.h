@@ -49,7 +49,15 @@ enum TModalType
 	ModalKeyRange,
 	ModalRename,
 	ModalBootSync,
-	ModalPatchPicker
+	ModalPatchPicker,
+	ModalPickCh,
+	ModalPickOut,
+	ModalPickTr,
+	ModalPickPan,
+	ModalPickModSrc,
+	ModalPickModDst,
+	ModalPickModAmt,
+	ModalSeqStep
 };
 
 enum TRenameTarget
@@ -177,6 +185,10 @@ struct TUIState
 	unsigned	nPickBank;		// 0..25 (A..Z)
 	unsigned	nPickIdx;		// 0..127 selected patch slot
 	unsigned	nPickTop;		// scroll offset (multiple of 16)
+	unsigned	nQuickModSlot;		// 0..8 target mod slot for SRC/DST/AMT modals
+	unsigned	nModDstTop;		// 0,24,48,72,96 pagination for ModalPickModDst
+	unsigned	nSeqEditStep;		// 0..15 step edited in ModalSeqStep
+	int		nSeqDragSlider;		// -1 = none, 0 = vel, 1 = note offset
 	const char	*(*pGetPerfName)(unsigned nIdx, char *pBuf);
 	boolean		(*pIsPerfUsed)(unsigned nIdx);
 	const TPerfPartUI *(*pGetPerfPart)(unsigned nIdx, unsigned nPart);
@@ -284,7 +296,9 @@ enum TUIAction
 	UIActPerfCopy = 66,
 	UIActMidiSaverToggle = 67,
 	UIActPerfPickPatchApply = 68,
-	UIActPerfPickOpen = 69
+	UIActPerfPickOpen = 69,
+	UIActPerfChSet = 70,
+	UIActPerfOutSet = 71
 };
 
 class CEssenceUI

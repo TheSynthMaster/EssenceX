@@ -767,8 +767,9 @@ void CEssenceUI::DrawHeader (const TUIState &State)
 	}
 	else if (State.Page == PageGlo)
 	{
-		DrawPillButton (318, 7, 144, 28, T (K_GLO_SUB_GLOBAL), State.nGloSub == 0, COL_CYAN);
-		DrawPillButton (470, 7, 148, 28, T (K_GLO_SUB_MICRO),  State.nGloSub == 1, COL_AMBER);
+		DrawPillButton (318, 7, 96,  28, T (K_GLO_SUB_GLOBAL), State.nGloSub == 0, COL_CYAN);
+		DrawPillButton (419, 7, 96,  28, T (K_GLO_SUB_MICRO),  State.nGloSub == 1, COL_AMBER);
+		DrawPillButton (520, 7, 100, 28, T (K_GLO_SUB_MIDI),   State.nGloSub == 2, COL_GREEN);
 	}
 
 	// BPM + wider L/R meters
@@ -1886,8 +1887,220 @@ static const char *const s_MicroScaleNames[12] = {
 
 static const unsigned s_MasterTuneHz[5] = { 415, 432, 440, 442, 444 };
 
+static const char *const s_MMNotesUI[12] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
+static const T2DColor COL_MM_CLK = COLOR2D (180, 120, 255);
+
+static void FormatMMNote (u8 n, char *out)
+{
+	int oct = (int) (n / 12u) - 1;
+	const char *nm = s_MMNotesUI[n % 12u];
+	unsigned i = 0;
+	while (nm[i]) { out[i] = nm[i]; i++; }
+	if (oct < 0) { out[i++] = '-'; out[i++] = (char) ('0' + (-oct)); }
+	else         { out[i++] = (char) ('0' + oct); }
+	out[i] = '\0';
+}
+
+static boolean MMUIPasses (const TUIState &st, const TMidiMonEntry &e)
+{
+	if (!(st.nMidiMonFilterMask & e.ucFilter)) return FALSE;
+	if (st.nMidiMonSrcFilter == 1u && e.ucSource != 0u) return FALSE;
+	if (st.nMidiMonSrcFilter == 2u && e.ucSource != 1u) return FALSE;
+	if (st.nMidiMonChFilter > 0u && e.ucStatus < 0xF0u)
+	{
+		if (((unsigned) (e.ucStatus & 0x0Fu) + 1u) != st.nMidiMonChFilter) return FALSE;
+	}
+	return TRUE;
+}
+
 void CEssenceUI::DrawGloPage (const TUIState &State)
 {
+	if (State.nGloSub == 2)
+	{
+		// Row 1: Filter pills (NOTE, CC, PC, PB, AT, CLK, SYS | CH | SRC | HEX)
+		static const TI18nKey s_FKeys[7] = { K_MM_NOTE, K_MM_CC, K_MM_PC, K_MM_PB, K_MM_AT, K_MM_CLK, K_MM_SYS };
+		for (unsigned i = 0; i < 7; i++)
+		{
+			boolean bOn = (State.nMidiMonFilterMask & (1u << i)) != 0u;
+			DrawPillButton (10 + (int) i * 62, 48, 58, 28, T (s_FKeys[i]), bOn, i == 5 ? COL_MM_CLK : COL_CYAN);
+		}
+		CString chStr;
+		if (State.nMidiMonChFilter == 0) chStr.Format ("%s:%s", T (K_MM_CH), T (K_ALL));
+		else                             chStr.Format ("%s:%u", T (K_MM_CH), State.nMidiMonChFilter);
+		DrawPillButton (450, 48, 86, 28, (const char *) chStr, State.nMidiMonChFilter > 0, COL_AMBER);
+
+		const char *srcTxt = (State.nMidiMonSrcFilter == 0) ? T (K_ALL) : (State.nMidiMonSrcFilter == 1 ? "DIN" : "USB");
+		CString srcStr; srcStr.Format ("%s:%s", T (K_MM_SRC), srcTxt);
+		DrawPillButton (542, 48, 102, 28, (const char *) srcStr, State.nMidiMonSrcFilter > 0, COL_AMBER);
+
+		DrawPillButton (650, 48, 64, 28, T (K_MM_HEX), State.bMidiMonShowHex, COL_GREEN);
+
+		CString rxStr; rxStr.Format ("RX:%u", State.nMidiMonTotalRx % 100000u);
+		m_pG->DrawText (720, 56, COL_TXT_DIM, (const char *) rxStr);
+
+		// Row 2: Controls (PAUSE/LIVE, CLEAR, LOG USB, PANIC) + status readout
+		DrawPillButton (10,  82, 92,  30, State.bMidiMonPaused ? T (K_MM_RESUME) : T (K_MM_PAUSE),
+				State.bMidiMonPaused, State.bMidiMonPaused ? COL_AMBER : COL_CYAN);
+		DrawPillButton (108, 82, 92,  30, T (K_MM_CLEAR), FALSE, COL_CYAN);
+		DrawPillButton (206, 82, 148, 30, State.bMidiMonLogging ? T (K_MM_LOG_STOP) : T (K_MM_LOG_START),
+				State.bMidiMonLogging, State.bMidiMonLogging ? COL_RED : COL_GREEN);
+		DrawPillButton (360, 82, 96,  30, T (K_MM_PANIC), FALSE, COL_RED);
+
+		m_pG->DrawRect (464, 82, 326, 30, COL_CARD_BG);
+		m_pG->DrawRectOutline (464, 82, 326, 30, State.bMidiMonLogging ? COL_RED : COL_BORDER);
+		CString stat;
+		if (State.bMidiMonLogging)
+		{
+			stat.Format ("REC %u evt (%u.%u KB)  |  CLK:%u BPM",
+				     State.nMidiMonLogEvents, State.nMidiMonLogBytes / 1024u,
+				     ((State.nMidiMonLogBytes % 1024u) * 10u) / 1024u, State.nMidiMonClockBPM);
+			m_pG->DrawText (474, 90, COL_RED, (const char *) stat);
+		}
+		else
+		{
+			stat.Format ("CLK:%u BPM  |  USB: %s",
+				     State.nMidiMonClockBPM, State.bUSBDriveOK ? T (K_OK) : T (K_NO));
+			m_pG->DrawText (474, 90, State.bUSBDriveOK ? COL_GREEN : COL_TXT_DIM, (const char *) stat);
+		}
+
+		// Scrolling event log window (10 visible rows, newest at bottom)
+		m_pG->DrawRect (10, 118, 780, 212, COL_BG);
+		m_pG->DrawRectOutline (10, 118, 780, 212, State.bMidiMonPaused ? COL_AMBER : COL_BORDER);
+
+		const unsigned kMaxRows = 10;
+		TMidiMonEntry visible[kMaxRows];
+		unsigned nVis = 0;
+		if (State.pMidiMonBuf != 0 && State.nMidiMonCount > 0)
+		{
+			for (unsigned back = 0; back < State.nMidiMonCount && nVis < kMaxRows; back++)
+			{
+				unsigned idx = (State.nMidiMonHead + MIDI_MON_CAP - 1u - back) % MIDI_MON_CAP;
+				const TMidiMonEntry &e = State.pMidiMonBuf[idx];
+				if (MMUIPasses (State, e))
+				{
+					visible[nVis++] = e;
+				}
+			}
+		}
+
+		if (nVis == 0)
+		{
+			m_pG->DrawText (400, 216, COL_TXT_DIM, T (K_MM_NO_EVENTS), C2DGraphics::AlignCenter);
+		}
+		else
+		{
+			for (unsigned r = 0; r < nVis; r++)
+			{
+				// Draw oldest at top, newest at bottom
+				const TMidiMonEntry &e = visible[nVis - 1u - r];
+				unsigned ry = 124 + r * 20;
+				if (r & 1u) m_pG->DrawRect (12, ry - 2, 776, 19, COLOR2D (18, 22, 30));
+
+				CString tStr;
+				tStr.Format ("%03u.%03u", (e.nTimeMs / 1000u) % 1000u, e.nTimeMs % 1000u);
+				m_pG->DrawText (18, ry, COL_TXT_DIM, (const char *) tStr);
+				m_pG->DrawText (96, ry, e.ucSource ? COL_GREEN : COL_CYAN, e.ucSource ? "USB" : "DIN");
+
+				if (e.ucStatus < 0xF0u)
+				{
+					CString cStr; cStr.Format ("Ch%02u", (unsigned) (e.ucStatus & 0x0Fu) + 1u);
+					m_pG->DrawText (140, ry, COL_TXT, (const char *) cStr);
+				}
+				else
+				{
+					m_pG->DrawText (140, ry, COL_TXT_DIM, "--");
+				}
+
+				u8 tp = (e.ucStatus < 0xF0u) ? (u8) (e.ucStatus & 0xF0u) : e.ucStatus;
+				T2DColor evCol = COL_TXT;
+				CString ev;
+				char nStr[8];
+				if (tp == 0x90u && e.ucData2 > 0u)
+				{
+					FormatMMNote (e.ucData1 & 127u, nStr);
+					ev.Format ("NoteOn  %-3s (%3u) V%u", nStr, e.ucData1, e.ucData2);
+					evCol = COL_GREEN;
+				}
+				else if (tp == 0x80u || (tp == 0x90u && e.ucData2 == 0u))
+				{
+					FormatMMNote (e.ucData1 & 127u, nStr);
+					ev.Format ("NoteOff %-3s (%3u)", nStr, e.ucData1);
+					evCol = COL_TXT_DIM;
+				}
+				else if (tp == 0xB0u)
+				{
+					ev.Format ("CC #%3u = %3u", e.ucData1, e.ucData2);
+					evCol = COL_AMBER;
+				}
+				else if (tp == 0xC0u)
+				{
+					ev.Format ("PC %03u", e.ucData1);
+					evCol = COL_CYAN;
+				}
+				else if (tp == 0xE0u)
+				{
+					int pb = ((int) e.ucData1 | ((int) e.ucData2 << 7)) - 8192;
+					ev.Format ("PB %s%d", pb > 0 ? "+" : "", pb);
+					evCol = COL_CYAN;
+				}
+				else if (tp == 0xD0u)
+				{
+					ev.Format ("AT %u", e.ucData1);
+					evCol = COL_CYAN;
+				}
+				else if (tp == 0xA0u)
+				{
+					FormatMMNote (e.ucData1 & 127u, nStr);
+					ev.Format ("PolyAT %-3s = %u", nStr, e.ucData2);
+					evCol = COL_CYAN;
+				}
+				else if (e.ucStatus == 0xF8u) { ev = "Clock";    evCol = COL_MM_CLK; }
+				else if (e.ucStatus == 0xFAu) { ev = "Start";    evCol = COL_MM_CLK; }
+				else if (e.ucStatus == 0xFBu) { ev = "Continue"; evCol = COL_MM_CLK; }
+				else if (e.ucStatus == 0xFCu) { ev = "Stop";     evCol = COL_MM_CLK; }
+				else if (e.ucStatus == 0xF0u) { ev = "SysEx Start"; evCol = COL_RED; }
+				else if (e.ucStatus == 0xF7u) { ev = "SysEx End";   evCol = COL_RED; }
+				else { ev.Format ("Sys 0x%02X", e.ucStatus); evCol = COL_RED; }
+				m_pG->DrawText (196, ry, evCol, (const char *) ev);
+
+				if (State.bMidiMonShowHex)
+				{
+					CString hx;
+					if (e.ucLen == 1u)      hx.Format ("%02X", e.ucStatus);
+					else if (e.ucLen == 2u) hx.Format ("%02X %02X", e.ucStatus, e.ucData1);
+					else                    hx.Format ("%02X %02X %02X", e.ucStatus, e.ucData1, e.ucData2);
+					m_pG->DrawText (660, ry, COL_TXT_DIM, (const char *) hx);
+				}
+			}
+		}
+
+		// Bottom Stuck Notes Diagnostic Strip (tap = PANIC)
+		boolean bStuck = (State.nMidiMonStuckCount > 0u);
+		m_pG->DrawRect (10, 336, 780, 30, bStuck ? COLOR2D (56, 16, 16) : COL_CARD_BG);
+		m_pG->DrawRectOutline (10, 336, 780, 30, bStuck ? COL_RED : COL_BORDER);
+		if (bStuck)
+		{
+			CString sStr;
+			sStr.Format ("%s: %u  |  ", T (K_MM_STUCK), State.nMidiMonStuckCount);
+			unsigned show = (State.nMidiMonStuckCount < 4u) ? State.nMidiMonStuckCount : 4u;
+			for (unsigned i = 0; i < show; i++)
+			{
+				char ns[8];
+				FormatMMNote (State.MidiMonStuck[i].ucNote, ns);
+				CString item;
+				item.Format ("Ch%u %s (%us)  ", State.MidiMonStuck[i].ucCh, ns, State.MidiMonStuck[i].nAgeSec);
+				sStr += item;
+			}
+			m_pG->DrawText (22, 344, COL_RED, (const char *) sStr);
+		}
+		else
+		{
+			CString okStr;
+			okStr.Format ("%s: %u   |   %s", T (K_MM_ACTIVE), State.nMidiMonActiveNotes, T (K_MM_NO_STUCK));
+			m_pG->DrawText (22, 344, State.nMidiMonActiveNotes > 0 ? COL_GREEN : COL_TXT_DIM, (const char *) okStr);
+		}
+		return;
+	}
 	if (State.nGloSub == 1)
 	{
 		static const char *const s_Roots[12] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
@@ -2017,7 +2230,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.9");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v10.0");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -3344,8 +3557,9 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		}
 		else if (State.Page == PageGlo)
 		{
-			if (nX >= 318 && nX <= 462) { State.nGloSub = 0; return UIActRedraw; }
-			if (nX >= 470 && nX <= 618) { State.nGloSub = 1; return UIActRedraw; }
+			if (nX >= 318 && nX <= 414) { State.nGloSub = 0; return UIActRedraw; }
+			if (nX >= 419 && nX <= 515) { State.nGloSub = 1; return UIActRedraw; }
+			if (nX >= 520 && nX <= 620) { State.nGloSub = 2; return UIActRedraw; }
 		}
 		return UIActNone;
 	}
@@ -4340,6 +4554,39 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 
 	if (State.Page == PageGlo)
 	{
+		if (State.nGloSub == 2)
+		{
+			// Row 1: Filters
+			if (nY >= 48 && nY <= 76)
+			{
+				for (unsigned i = 0; i < 7; i++)
+				{
+					unsigned bx = 10 + i * 62;
+					if (nX >= bx && nX <= bx + 58)
+					{
+						outVal = (int) i;
+						return UIActMidiMonFilterToggle;
+					}
+				}
+				if (nX >= 450 && nX <= 536) return UIActMidiMonChNext;
+				if (nX >= 542 && nX <= 644) return UIActMidiMonSrcNext;
+				if (nX >= 650 && nX <= 714) return UIActMidiMonHexToggle;
+			}
+			// Row 2: Controls
+			if (nY >= 82 && nY <= 112)
+			{
+				if (nX >= 10 && nX <= 102)  return UIActMidiMonPauseToggle;
+				if (nX >= 108 && nX <= 200) return UIActMidiMonClear;
+				if (nX >= 206 && nX <= 354) return UIActMidiMonLogToggle;
+				if (nX >= 360 && nX <= 456) return UIActMidiMonPanic;
+			}
+			// Bottom stuck-note bar -> PANIC
+			if (nY >= 336 && nY <= 366 && nX >= 10 && nX <= 790)
+			{
+				return UIActMidiMonPanic;
+			}
+			return UIActNone;
+		}
 		if (State.nGloSub == 1)
 		{
 			if (nY >= 55 && nY <= 85)

@@ -221,6 +221,10 @@ private:
 	boolean LoadPrefsFromSD (void);
 	void ApplyMicroTuning (void);
 	boolean LoadSCLFromUSB (void);
+	void RecordMidiMonEvent (u8 ucStatus, u8 ucData1, u8 ucData2, u8 ucLen, u8 ucSource);
+	void UpdateMidiMonStuck (void);
+	void ClearMidiMonitor (void);
+	boolean SaveMidiLogToUSB (void);
 	boolean SavePrefsToSD (void);
 	void ResyncDAC (void);
 	void ApplyBacklight (unsigned nPct);
@@ -332,6 +336,11 @@ private:
 	TPerfPartUI		m_ClipPartMeta;		// source Part metadata for full Part copy in MULTI
 	boolean			m_bClipHasPartMeta;
 	u8			m_NoteHeld[PERF_PARTS][128];	// exact transposed note sent on NoteOn (0xFF = not held)
+	unsigned		m_nMidiMonLastUs;
+	unsigned		m_nMidiMonNowMs;
+	unsigned		m_nMidiClkLastUs;
+	unsigned		m_nMidiClkAvgUs;
+	unsigned		m_nMidiClkCount;
 
 	static CKernel		*s_pThis;
 };

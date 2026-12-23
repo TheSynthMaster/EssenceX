@@ -95,6 +95,38 @@ struct TPerfPartUI
 	unsigned	nPeakR;		// 0..100 live per-core peak R
 };
 
+#define MIDI_MON_CAP     128
+#define MIDI_MON_LOG_MAX 65536
+
+enum EMidiMonFilterBit
+{
+	MMF_NOTE  = (1u << 0),
+	MMF_CC    = (1u << 1),
+	MMF_PC    = (1u << 2),
+	MMF_PB    = (1u << 3),
+	MMF_AT    = (1u << 4),
+	MMF_CLK   = (1u << 5),
+	MMF_SYS   = (1u << 6)
+};
+
+struct TMidiMonEntry
+{
+	unsigned nTimeMs;
+	u8       ucSource;  // 0 = DIN, 1 = USB
+	u8       ucStatus;
+	u8       ucData1;
+	u8       ucData2;
+	u8       ucLen;     // 1, 2, or 3
+	u8       ucFilter;  // MMF_* bit
+};
+
+struct TMidiStuckInfo
+{
+	u8       ucCh;      // 1..16
+	u8       ucNote;    // 0..127
+	unsigned nAgeSec;
+};
+
 struct TUIState
 {
 	TUIPage		Page;
@@ -210,12 +242,30 @@ struct TUIState
 	boolean		bPerfEnc6IsTR;	// Temporary assign of encoder [6] to active part TR
 	unsigned	nScreenSaverMin; // 0 = OFF, 1, 3, 5, 10 minutes
 	unsigned	nModalTimeoutDs; // 10, 15, 20, 25, 30 deciseconds (1.0..3.0 s)
-	unsigned	nGloSub;	 // 0 = GLOBAL, 1 = MICROTONALITY
+	unsigned	nGloSub;	 // 0 = GLOBAL, 1 = MICROTONALITY, 2 = MIDI MONITOR
 	unsigned	nMasterTuneIdx;	 // 0=415, 1=432, 2=440, 3=442, 4=444 Hz
 	unsigned	nMicroScale;	 // 0..11 built-in, 12 = custom .SCL
 	unsigned	nMicroRoot;	 // 0..11 (C..B)
 	char		MicroCustomName[24];
 	float		MicroCents12[12]; // active 12-note cent deviations (C..B) for display
+
+	// MIDI Monitor (GLO -> MIDI)
+	unsigned	nMidiMonFilterMask; // bitmask of MMF_* (default: all except MMF_CLK)
+	unsigned	nMidiMonChFilter;   // 0 = ALL, 1..16 = specific MIDI channel
+	unsigned	nMidiMonSrcFilter;  // 0 = ALL, 1 = DIN, 2 = USB
+	boolean		bMidiMonPaused;
+	boolean		bMidiMonShowHex;
+	boolean		bMidiMonLogging;
+	unsigned	nMidiMonLogBytes;
+	unsigned	nMidiMonLogEvents;
+	unsigned	nMidiMonTotalRx;
+	unsigned	nMidiMonClockBPM;   // estimated BPM from incoming 0xF8 (0 = none)
+	unsigned	nMidiMonActiveNotes;
+	unsigned	nMidiMonStuckCount;
+	TMidiStuckInfo	MidiMonStuck[4];    // first 4 stuck notes (>5s held) for display
+	unsigned	nMidiMonCount;      // valid entries in pMidiMonBuf (0..MIDI_MON_CAP)
+	unsigned	nMidiMonHead;       // next write index in pMidiMonBuf
+	TMidiMonEntry	*pMidiMonBuf;       // ring buffer owned by CKernel
 	unsigned	nTDMShift;	// 0..7 live 32-bit word shift for 192 kHz 4-out TDM alignment
 	boolean		bOutCopy4x;	// A/B test: FALSE = 4-out TDM, TRUE = mirror OUT 1-2 to all 4 slots
 	unsigned	nOutGainPct;	// 0..100% digital master output level (default 60%)
@@ -310,7 +360,15 @@ enum TUIAction
 	UIActMasterTuneNext = 73,
 	UIActMicroScaleSet = 74,
 	UIActMicroRootNext = 75,
-	UIActMicroLoadSCL = 76
+	UIActMicroLoadSCL = 76,
+	UIActMidiMonFilterToggle = 77,
+	UIActMidiMonChNext = 78,
+	UIActMidiMonSrcNext = 79,
+	UIActMidiMonPauseToggle = 80,
+	UIActMidiMonClear = 81,
+	UIActMidiMonLogToggle = 82,
+	UIActMidiMonHexToggle = 83,
+	UIActMidiMonPanic = 84
 };
 
 class CEssenceUI

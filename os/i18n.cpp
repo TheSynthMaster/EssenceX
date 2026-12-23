@@ -58,7 +58,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Connected (umidi1)", "Not attached", "(waiting)", "(none)",
 		"LANG", "SAVER", "REBOOT", "Last", "Wheel",
 		// cred.*
-		"ESSENCEX v9.9  -  CREDITS",
+		"ESSENCEX v10.0  -  CREDITS",
 		"Open-source bare-metal firmware for Kodamo EssenceFM MK1  |  GPL v3",
 		"LEAD DEVELOPER & PORT", "EssenceFM HAL, 4-Core Performance & UI", "26 Banks, SD Save, .SYX & Dual-Boot",
 		"INFEKT-FM1 SYNTH ENGINE", "Virtual Analog / Virus-compat DSP", "Circle bare-metal lib by R. Stange",
@@ -98,7 +98,11 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"MIDI CHANNEL", "AUDIO OUTPUT", "TRANSPOSE", "PAN",
 		"MOD SOURCE", "MOD DESTINATION", "MOD AMOUNT",
 		"STEP EDIT", "NOTE", "MODAL",
-		"GLOBAL", "MICRO", "ROOT", "LOAD .SCL (USB)", "CUSTOM .SCL", "MICROTONAL SCALE"
+		"GLOBAL", "MICRO", "MIDI", "ROOT", "LOAD .SCL (USB)", "CUSTOM .SCL", "MICROTONAL SCALE",
+		"NOTE", "CC", "PC", "PB", "AT", "CLK", "SYS",
+		"CH", "SRC", "PAUSE", "LIVE", "CLEAR",
+		"LOG USB", "STOP+SAVE", "HEX", "PANIC",
+		"STUCK", "HELD", "No MIDI events matching filters", "No stuck notes"
 	},
 	// =========================================================================
 	// FR - Francais
@@ -150,7 +154,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Connecte (umidi1)", "Non connecte", "(attente)", "(aucun)",
 		"LANG", "VEILLE", "REDEM.", "Dern", "Molet",
 		// cred.*
-		"ESSENCEX v9.9  -  CREDITS",
+		"ESSENCEX v10.0  -  CREDITS",
 		"Firmware bare-metal open-source pour Kodamo EssenceFM MK1  |  GPL v3",
 		"DEVELOPPEUR PRINCIPAL & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Bancs, SD, .SYX & Dual-Boot",
 		"MOTEUR SYNTH INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle par R. Stange",
@@ -190,7 +194,11 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"CANAL MIDI", "SORTIE AUDIO", "TRANSPOSITION", "PANORAMIQUE",
 		"SOURCE MOD", "DESTINATION MOD", "QUANTITE MOD",
 		"EDITER STEP", "NOTE", "MODALE",
-		"GLOBAL", "MICRO", "TONIQUE", "CHARGER .SCL", "PERSO .SCL", "GAMME MICROTONALE"
+		"GLOBAL", "MICRO", "MIDI", "TONIQUE", "CHARGER .SCL", "PERSO .SCL", "GAMME MICROTONALE",
+		"NOTE", "CC", "PC", "PB", "AT", "CLK", "SYS",
+		"CH", "SRC", "PAUSE", "LIVE", "EFF.",
+		"LOG USB", "STOP+SAUV", "HEX", "PANIC",
+		"BLOQ.", "TEN.", "Aucun message MIDI filtre", "Aucune note bloquee"
 	},
 	// =========================================================================
 	// ITA - Italiano
@@ -242,7 +250,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Connesso (umidi1)", "Non collegato", "(attesa)", "(nessuno)",
 		"LING", "SAVER", "RIAVVIA", "Ult.", "Ruota",
 		// cred.*
-		"ESSENCEX v9.9  -  CREDITI",
+		"ESSENCEX v10.0  -  CREDITI",
 		"Firmware bare-metal open-source per Kodamo EssenceFM MK1  |  GPL v3",
 		"SVILUPPATORE PRINCIPALE & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Banchi, SD, .SYX & Dual-Boot",
 		"MOTORE SINT INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle di R. Stange",
@@ -282,7 +290,11 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"CANALE MIDI", "USCITA AUDIO", "TRASPOSIZIONE", "PANORAMA",
 		"SORGENTE MOD", "DESTINAZIONE MOD", "QUANTITA MOD",
 		"MODIFICA STEP", "NOTA", "MODALI",
-		"GLOBAL", "MICRO", "TONICA", "CARICA .SCL (USB)", "PERS. .SCL", "SCALA MICROTONALE"
+		"GLOBAL", "MICRO", "MIDI", "TONICA", "CARICA .SCL (USB)", "PERS. .SCL", "SCALA MICROTONALE",
+		"NOTE", "CC", "PC", "PB", "AT", "CLK", "SYS",
+		"CH", "SRC", "PAUSA", "LIVE", "SVUOTA",
+		"LOG USB", "STOP+SALVA", "HEX", "PANIC",
+		"STUCK", "ATT.", "Nessun messaggio MIDI filtrato", "Nessuna nota bloccata"
 	},
 	// =========================================================================
 	// DE - Deutsch
@@ -334,7 +346,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Verbunden (umidi1)", "Nicht verb.", "(warten)", "(keine)",
 		"SPR", "SCHON.", "NEUST.", "Ltz.", "Rad",
 		// cred.*
-		"ESSENCEX v9.9  -  CREDITS",
+		"ESSENCEX v10.0  -  CREDITS",
 		"Open-source Bare-Metal-Firmware fuer Kodamo EssenceFM MK1  |  GPL v3",
 		"HAUPTENTWICKLER & PORT", "EssenceFM HAL, 4-Core & UI", "26 Baenke, SD, .SYX & Dual-Boot",
 		"INFEKT-FM1 SYNTH ENGINE", "Virtual Analog / Virus-komp. DSP", "Circle Bare-Metal-Lib v. R. Stange",
@@ -374,7 +386,11 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"MIDI-KANAL", "AUDIO-AUSGANG", "TRANSPOSE", "PANORAMA",
 		"MOD-QUELLE", "MOD-ZIEL", "MOD-INTENSITAET",
 		"STEP EDIT", "NOTE", "MODALE",
-		"GLOBAL", "MICRO", "GRUNDTON", ".SCL LADEN (USB)", "EIGEN .SCL", "MIKROTON-SKALA"
+		"GLOBAL", "MICRO", "MIDI", "GRUNDTON", ".SCL LADEN (USB)", "EIGEN .SCL", "MIKROTON-SKALA",
+		"NOTE", "CC", "PC", "PB", "AT", "CLK", "SYS",
+		"CH", "SRC", "PAUSE", "LIVE", "LEEREN",
+		"LOG USB", "STOP+SPEI.", "HEX", "PANIC",
+		"HANG.", "AKT.", "Keine gefilterten MIDI-Events", "Keine haengenden Noten"
 	},
 	// =========================================================================
 	// ES - Espanol
@@ -426,7 +442,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Conectado (umidi1)", "No conectado", "(espera)", "(ninguno)",
 		"IDIO", "AHORRO", "REINIC.", "Ult.", "Rueda",
 		// cred.*
-		"ESSENCEX v9.9  -  CREDITOS",
+		"ESSENCEX v10.0  -  CREDITOS",
 		"Firmware bare-metal open-source para Kodamo EssenceFM MK1  |  GPL v3",
 		"DESARROLLADOR PRINCIPAL & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Bancos, SD, .SYX & Dual-Boot",
 		"MOTOR SINT INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle de R. Stange",
@@ -466,7 +482,11 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"CANAL MIDI", "SALIDA AUDIO", "TRANSPOSICION", "PANORAMA",
 		"FUENTE MOD", "DESTINO MOD", "CANTIDAD MOD",
 		"EDITAR STEP", "NOTA", "MODALES",
-		"GLOBAL", "MICRO", "TONICA", "CARGAR .SCL (USB)", "PERS. .SCL", "ESCALA MICROTONAL"
+		"GLOBAL", "MICRO", "MIDI", "TONICA", "CARGAR .SCL (USB)", "PERS. .SCL", "ESCALA MICROTONAL",
+		"NOTA", "CC", "PC", "PB", "AT", "CLK", "SYS",
+		"CH", "SRC", "PAUSA", "LIVE", "LIMPIAR",
+		"LOG USB", "STOP+GUARD", "HEX", "PANIC",
+		"ATASC.", "ACT.", "Sin eventos MIDI filtrados", "Sin notas atascadas"
 	}
 };
 

@@ -67,6 +67,7 @@ boolean CPerfWorkers::InitPart (unsigned nPart)
 {
 	if (nPart >= PERF_PARTS || m_pSynth[nPart] == 0) return FALSE;
 	sy_init (m_pSynth[nPart], (float) ENGINE_RATE);
+	m_pSynth[nPart]->channel = -1; // OMNI inside InfeKt; EssenceX performs per-part MIDI channel filtering
 	return TRUE;
 }
 
@@ -710,6 +711,26 @@ CKernel::CKernel (void)
 	m_UIState.nMicroRoot = 0;
 	m_CustomSCLName[0] = '\0';
 	memset (m_CustomSCLCents, 0, sizeof (m_CustomSCLCents));
+	m_UIState.nMidiMonFilterMask = MMF_NOTE | MMF_CC | MMF_PC | MMF_PB | MMF_AT | MMF_SYS; // CLK off by default
+	m_UIState.nMidiMonChFilter = 0;   // ALL
+	m_UIState.nMidiMonSrcFilter = 0;  // ALL
+	m_UIState.bMidiMonPaused = FALSE;
+	m_UIState.bMidiMonShowHex = TRUE;
+	m_UIState.bMidiMonLogging = FALSE;
+	m_UIState.nMidiMonLogBytes = 0;
+	m_UIState.nMidiMonLogEvents = 0;
+	m_UIState.nMidiMonTotalRx = 0;
+	m_UIState.nMidiMonClockBPM = 0;
+	m_UIState.nMidiMonActiveNotes = 0;
+	m_UIState.nMidiMonStuckCount = 0;
+	m_UIState.nMidiMonCount = 0;
+	m_UIState.nMidiMonHead = 0;
+	m_UIState.pMidiMonBuf = 0;
+	m_nMidiMonLastUs = CTimer::GetClockTicks ();
+	m_nMidiMonNowMs = 0;
+	m_nMidiClkLastUs = 0;
+	m_nMidiClkAvgUs = 0;
+	m_nMidiClkCount = 0;
 	m_UIState.bSoftThru = TRUE;
 	m_UIState.bMidiPreventSaver = TRUE;
 	m_UIState.nSrcBank = 0;		// Default copy source: Bank A
@@ -3017,8 +3038,264 @@ void CKernel::SendDINMIDINote (boolean bOn, u8 ucNote, u8 ucVelocity)
 	SendDINMIDIMsg (bOn ? 0x90 : 0x80, ucNote, ucVelocity);
 }
 
+static TMidiMonEntry s_MidiMonBuf[MIDI_MON_CAP];
+static char s_MidiLogBuf[MIDI_MON_LOG_MAX];
+static unsigned s_NoteOnMs[16][128];
+
+static const char *const s_MMNoteNames[12] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
+
+static void MidiNoteToStr (u8 n, char *out)
+{
+	int oct = (int) (n / 12u) - 1;
+	const char *nm = s_MMNoteNames[n % 12u];
+	unsigned i = 0;
+	while (nm[i]) { out[i] = nm[i]; i++; }
+	if (oct < 0) { out[i++] = '-'; out[i++] = (char) ('0' + (-oct)); }
+	else         { out[i++] = (char) ('0' + oct); }
+	out[i] = '\0';
+}
+
+static boolean MidiMonPassesFilter (const TUIState &st, const TMidiMonEntry &e)
+{
+	if (!(st.nMidiMonFilterMask & e.ucFilter)) return FALSE;
+	if (st.nMidiMonSrcFilter == 1u && e.ucSource != 0u) return FALSE;
+	if (st.nMidiMonSrcFilter == 2u && e.ucSource != 1u) return FALSE;
+	if (st.nMidiMonChFilter > 0u && e.ucStatus < 0xF0u)
+	{
+		unsigned ch = (unsigned) (e.ucStatus & 0x0Fu) + 1u;
+		if (ch != st.nMidiMonChFilter) return FALSE;
+	}
+	return TRUE;
+}
+
+void CKernel::ClearMidiMonitor (void)
+{
+	m_UIState.nMidiMonCount = 0;
+	m_UIState.nMidiMonHead = 0;
+	m_UIState.nMidiMonTotalRx = 0;
+	m_UIState.nMidiMonClockBPM = 0;
+	m_nMidiClkLastUs = 0;
+	m_nMidiClkAvgUs = 0;
+	m_nMidiClkCount = 0;
+	m_nMidiMonLastUs = CTimer::GetClockTicks ();
+	m_nMidiMonNowMs = 0;
+}
+
+void CKernel::UpdateMidiMonStuck (void)
+{
+	unsigned nowUs = CTimer::GetClockTicks ();
+	unsigned dtUs = nowUs - m_nMidiMonLastUs;
+	if (dtUs >= 1000u)
+	{
+		unsigned dMs = dtUs / 1000u;
+		m_nMidiMonNowMs += dMs;
+		m_nMidiMonLastUs += dMs * 1000u;
+	}
+
+	unsigned active = 0;
+	unsigned stuck = 0;
+	for (unsigned ch = 0; ch < 16; ch++)
+	{
+		for (unsigned n = 0; n < 128; n++)
+		{
+			unsigned tOn = s_NoteOnMs[ch][n];
+			if (tOn == 0) continue;
+			active++;
+			unsigned ageMs = m_nMidiMonNowMs - tOn;
+			if (ageMs >= 5000u)
+			{
+				if (stuck < 4u)
+				{
+					m_UIState.MidiMonStuck[stuck].ucCh = (u8) (ch + 1u);
+					m_UIState.MidiMonStuck[stuck].ucNote = (u8) n;
+					m_UIState.MidiMonStuck[stuck].nAgeSec = ageMs / 1000u;
+				}
+				stuck++;
+			}
+		}
+	}
+	m_UIState.nMidiMonActiveNotes = active;
+	m_UIState.nMidiMonStuckCount = stuck;
+}
+
+boolean CKernel::SaveMidiLogToUSB (void)
+{
+	CDevice *pDev = m_DeviceNameService.GetDevice ("umsd1-1", TRUE);
+	if (pDev == 0) pDev = m_DeviceNameService.GetDevice ("umsd1", TRUE);
+	if (pDev == 0)
+	{
+		ShowToast (I18nT (m_Lang, K_TOAST_NO_USB), TRUE);
+		return FALSE;
+	}
+	CFATFileSystem FS;
+	if (!FS.Mount (pDev))
+	{
+		ShowToast (I18nT (m_Lang, K_TOAST_USB_MOUNT), TRUE);
+		return FALSE;
+	}
+	unsigned h = FS.FileCreate ("MIDILOG.TXT");
+	if (h == 0)
+	{
+		FS.UnMount ();
+		ShowToast ("Cannot create MIDILOG.TXT", TRUE);
+		return FALSE;
+	}
+	const char *pHdr = "EssenceX MIDI Monitor Log (ms | src | ch | message | hex)\r\n";
+	FS.FileWrite (h, pHdr, strlen (pHdr));
+	if (m_UIState.nMidiMonLogBytes > 0)
+	{
+		FS.FileWrite (h, s_MidiLogBuf, m_UIState.nMidiMonLogBytes);
+	}
+	FS.FileClose (h);
+	FS.UnMount ();
+
+	CString msg;
+	msg.Format ("Saved USB:/MIDILOG.TXT (%u evt)", m_UIState.nMidiMonLogEvents);
+	ShowToast ((const char *) msg, FALSE);
+	return TRUE;
+}
+
+void CKernel::RecordMidiMonEvent (u8 ucStatus, u8 ucData1, u8 ucData2, u8 ucLen, u8 ucSource)
+{
+	if (m_UIState.pMidiMonBuf == 0) m_UIState.pMidiMonBuf = s_MidiMonBuf;
+
+	unsigned nowUs = CTimer::GetClockTicks ();
+	unsigned dtUs = nowUs - m_nMidiMonLastUs;
+	if (dtUs >= 1000u)
+	{
+		unsigned dMs = dtUs / 1000u;
+		m_nMidiMonNowMs += dMs;
+		m_nMidiMonLastUs += dMs * 1000u;
+	}
+
+	u8 ucType = (ucStatus < 0xF0u) ? (u8) (ucStatus & 0xF0u) : ucStatus;
+	u8 ucFilter = MMF_SYS;
+	if (ucType == 0x90u || ucType == 0x80u)      ucFilter = MMF_NOTE;
+	else if (ucType == 0xB0u)                    ucFilter = MMF_CC;
+	else if (ucType == 0xC0u)                    ucFilter = MMF_PC;
+	else if (ucType == 0xE0u)                    ucFilter = MMF_PB;
+	else if (ucType == 0xD0u || ucType == 0xA0u) ucFilter = MMF_AT;
+	else if (ucStatus >= 0xF8u && ucStatus <= 0xFCu) ucFilter = MMF_CLK;
+
+	// Clock BPM estimator (24 PPQN)
+	if (ucStatus == 0xF8u)
+	{
+		if (m_nMidiClkLastUs != 0)
+		{
+			unsigned tickUs = nowUs - m_nMidiClkLastUs;
+			if (tickUs > 5000u && tickUs < 150000u)
+			{
+				m_nMidiClkAvgUs = (m_nMidiClkAvgUs == 0) ? tickUs : ((m_nMidiClkAvgUs * 7u + tickUs) >> 3u);
+				m_nMidiClkCount++;
+				if (m_nMidiClkCount >= 6u)
+				{
+					m_nMidiClkCount = 0;
+					unsigned bpm = 60000000u / (m_nMidiClkAvgUs * 24u);
+					if (bpm >= 20u && bpm <= 300u) m_UIState.nMidiMonClockBPM = bpm;
+				}
+			}
+		}
+		m_nMidiClkLastUs = nowUs;
+	}
+
+	// Track active / stuck notes across all 16 MIDI channels
+	if (ucStatus < 0xF0u)
+	{
+		unsigned ch = ucStatus & 0x0Fu;
+		if (ucType == 0x90u && ucData2 > 0u)
+		{
+			s_NoteOnMs[ch][ucData1 & 127u] = m_nMidiMonNowMs | 1u;
+		}
+		else if (ucType == 0x80u || (ucType == 0x90u && ucData2 == 0u))
+		{
+			s_NoteOnMs[ch][ucData1 & 127u] = 0u;
+		}
+		else if (ucType == 0xB0u && (ucData1 == 120u || ucData1 == 123u))
+		{
+			memset (s_NoteOnMs[ch], 0, sizeof (s_NoteOnMs[ch]));
+		}
+	}
+
+	m_UIState.nMidiMonTotalRx++;
+
+	TMidiMonEntry e;
+	e.nTimeMs  = m_nMidiMonNowMs;
+	e.ucSource = ucSource;
+	e.ucStatus = ucStatus;
+	e.ucData1  = ucData1;
+	e.ucData2  = ucData2;
+	e.ucLen    = ucLen;
+	e.ucFilter = ucFilter;
+
+	// Avoid flooding the 128-slot ring buffer with hidden 0xF8 clock pulses
+	if (!m_UIState.bMidiMonPaused && (ucStatus != 0xF8u || (m_UIState.nMidiMonFilterMask & MMF_CLK)))
+	{
+		s_MidiMonBuf[m_UIState.nMidiMonHead] = e;
+		m_UIState.nMidiMonHead = (m_UIState.nMidiMonHead + 1u) % MIDI_MON_CAP;
+		if (m_UIState.nMidiMonCount < MIDI_MON_CAP) m_UIState.nMidiMonCount++;
+		if (m_UIState.Page == PageGlo && m_UIState.nGloSub == 2u) m_bUIChanged = TRUE;
+	}
+
+	// Append filtered event to USB RAM log buffer
+	if (m_UIState.bMidiMonLogging && MidiMonPassesFilter (m_UIState, e))
+	{
+		char nStr[8];
+		CString line;
+		const char *src = ucSource ? "USB" : "DIN";
+		unsigned ch = (ucStatus < 0xF0u) ? ((unsigned) (ucStatus & 0x0Fu) + 1u) : 0u;
+		if (ucType == 0x90u && ucData2 > 0u)
+		{
+			MidiNoteToStr (ucData1 & 127u, nStr);
+			line.Format ("%05u.%03u %s Ch%02u NoteOn  %-3s (%u) V%u [%02X %02X %02X]\r\n",
+				     e.nTimeMs / 1000u, e.nTimeMs % 1000u, src, ch, nStr, ucData1, ucData2, ucStatus, ucData1, ucData2);
+		}
+		else if (ucType == 0x80u || (ucType == 0x90u && ucData2 == 0u))
+		{
+			MidiNoteToStr (ucData1 & 127u, nStr);
+			line.Format ("%05u.%03u %s Ch%02u NoteOff %-3s (%u) [%02X %02X %02X]\r\n",
+				     e.nTimeMs / 1000u, e.nTimeMs % 1000u, src, ch, nStr, ucData1, ucStatus, ucData1, ucData2);
+		}
+		else if (ucType == 0xB0u)
+		{
+			line.Format ("%05u.%03u %s Ch%02u CC #%03u=%u [%02X %02X %02X]\r\n",
+				     e.nTimeMs / 1000u, e.nTimeMs % 1000u, src, ch, ucData1, ucData2, ucStatus, ucData1, ucData2);
+		}
+		else if (ucType == 0xC0u)
+		{
+			line.Format ("%05u.%03u %s Ch%02u PC %03u [%02X %02X]\r\n",
+				     e.nTimeMs / 1000u, e.nTimeMs % 1000u, src, ch, ucData1, ucStatus, ucData1);
+		}
+		else if (ucType == 0xE0u)
+		{
+			int pb = ((int) ucData1 | ((int) ucData2 << 7)) - 8192;
+			line.Format ("%05u.%03u %s Ch%02u PB %s%d [%02X %02X %02X]\r\n",
+				     e.nTimeMs / 1000u, e.nTimeMs % 1000u, src, ch, pb > 0 ? "+" : "", pb, ucStatus, ucData1, ucData2);
+		}
+		else
+		{
+			line.Format ("%05u.%03u %s -- %02X %02X %02X\r\n",
+				     e.nTimeMs / 1000u, e.nTimeMs % 1000u, src, ucStatus, ucData1, ucData2);
+		}
+		unsigned ln = (unsigned) line.GetLength ();
+		if (m_UIState.nMidiMonLogBytes + ln < MIDI_MON_LOG_MAX - 16u)
+		{
+			memcpy (s_MidiLogBuf + m_UIState.nMidiMonLogBytes, (const char *) line, ln);
+			m_UIState.nMidiMonLogBytes += ln;
+			m_UIState.nMidiMonLogEvents++;
+		}
+		else
+		{
+			m_UIState.bMidiMonLogging = FALSE;
+			SaveMidiLogToUSB ();
+		}
+	}
+}
+
 void CKernel::HandleMIDIMessage (u8 ucStatus, u8 ucData1, u8 ucData2, const char *pSource)
 {
+	u8 ucSrc = (pSource && pSource[0] == 'U') ? 1u : 0u;
+	u8 ucMsgLen = ((ucStatus & 0xF0u) == 0xC0u || (ucStatus & 0xF0u) == 0xD0u) ? 2u : 3u;
+	RecordMidiMonEvent (ucStatus, ucData1, ucData2, ucMsgLen, ucSrc);
 	if (m_bMidiPreventSaver)
 	{
 		WakeScreen ();
@@ -3075,12 +3352,14 @@ void CKernel::HandleMIDIByte (u8 ucByte)
 {
 	if (ucByte >= 0xF8)
 	{
+		RecordMidiMonEvent (ucByte, 0, 0, 1u, 0u);
 		BroadcastClock (ucByte);
 		return;
 	}
 	// System Common / SysEx (0xF0..0xF7) cancels running status (MIDI 1.0 spec)
 	if (ucByte >= 0xF0)
 	{
+		RecordMidiMonEvent (ucByte, 0, 0, 1u, 0u);
 		m_ucRunningStatus = 0;
 		m_nMIDIBufIdx = 0;
 		return;
@@ -3807,6 +4086,62 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 		LoadSCLFromUSB ();
 		m_bUIChanged = TRUE;
 	}
+	else if (nRes == UIActMidiMonFilterToggle)
+	{
+		if (outVal >= 0 && outVal < 7)
+			m_UIState.nMidiMonFilterMask ^= (1u << (unsigned) outVal);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiMonChNext)
+	{
+		m_UIState.nMidiMonChFilter = (m_UIState.nMidiMonChFilter + 1u) % 17u; // 0=ALL, 1..16
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiMonSrcNext)
+	{
+		m_UIState.nMidiMonSrcFilter = (m_UIState.nMidiMonSrcFilter + 1u) % 3u; // ALL/DIN/USB
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiMonPauseToggle)
+	{
+		m_UIState.bMidiMonPaused = !m_UIState.bMidiMonPaused;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiMonClear)
+	{
+		ClearMidiMonitor ();
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiMonLogToggle)
+	{
+		if (!m_UIState.bMidiMonLogging)
+		{
+			m_UIState.nMidiMonLogBytes = 0;
+			m_UIState.nMidiMonLogEvents = 0;
+			m_UIState.bMidiMonLogging = TRUE;
+			ShowToast ("MIDI LOG: REC -> USB", FALSE);
+		}
+		else
+		{
+			m_UIState.bMidiMonLogging = FALSE;
+			SaveMidiLogToUSB ();
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiMonHexToggle)
+	{
+		m_UIState.bMidiMonShowHex = !m_UIState.bMidiMonShowHex;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiMonPanic)
+	{
+		BroadcastAllNotesOff ();
+		m_Seq.AllNotesOff (m_Workers.GetSynth (0));
+		memset (s_NoteOnMs, 0, sizeof (s_NoteOnMs));
+		UpdateMidiMonStuck ();
+		ShowToast ("PANIC: ALL NOTES OFF", FALSE);
+		m_bUIChanged = TRUE;
+	}
 	else if (nRes == UIActMidiSaverToggle)
 	{
 		m_bMidiPreventSaver = !m_bMidiPreventSaver;
@@ -4139,6 +4474,17 @@ TShutdownMode CKernel::Run (void)
 		{
 			m_Pin27.Write (LOW);
 			m_UIState.bMIDIActivity = FALSE;
+		}
+
+		if (m_UIState.Page == PageGlo && m_UIState.nGloSub == 2u && (nTicks % 15) == 0)
+		{
+			unsigned prevStuck = m_UIState.nMidiMonStuckCount;
+			unsigned prevAct = m_UIState.nMidiMonActiveNotes;
+			UpdateMidiMonStuck ();
+			if (m_UIState.nMidiMonStuckCount != prevStuck || m_UIState.nMidiMonActiveNotes != prevAct || m_UIState.nMidiMonStuckCount > 0)
+			{
+				m_bUIChanged = TRUE;
+			}
 		}
 
 		if (!m_bScreenBlanked && m_nScreenSaverMin > 0)

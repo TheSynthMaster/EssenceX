@@ -219,6 +219,8 @@ private:
 	static const TPerfPartUI *GetPerfPart (unsigned nIdx, unsigned nPart);
 	static const char *GetPerfPartPatchName (unsigned nIdx, unsigned nPart, char *pBuf);
 	boolean LoadPrefsFromSD (void);
+	void ApplyMicroTuning (void);
+	boolean LoadSCLFromUSB (void);
 	boolean SavePrefsToSD (void);
 	void ResyncDAC (void);
 	void ApplyBacklight (unsigned nPct);
@@ -285,6 +287,13 @@ private:
 	boolean			m_bScreenBlanked;
 	unsigned		m_nIdleMs;
 	unsigned		m_nScreenSaverMin;
+	unsigned		m_nModalTimeoutDs;	// 10, 15, 20, 25, 30 deciseconds (1.0..3.0 s)
+	unsigned		m_nMasterTuneIdx;	// 0=415, 1=432, 2=440, 3=442, 4=444 Hz
+	unsigned		m_nMicroScale;		// 0..11 built-in, 12 = custom .SCL
+	unsigned		m_nMicroRoot;		// 0..11 (C..B)
+	boolean			m_bHasCustomSCL;
+	float			m_CustomSCLCents[128];	// full 128-note offsets loaded from USB:/ .SCL
+	char			m_CustomSCLName[24];
 	unsigned		m_nTDMShift;
 	unsigned		m_nOutGainPct;
 	unsigned		m_nBacklightPct;

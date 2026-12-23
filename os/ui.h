@@ -209,6 +209,13 @@ struct TUIState
 	unsigned	nPerfView;	// 0 = MAIN, 1 = SPLIT/MIDI/PAN
 	boolean		bPerfEnc6IsTR;	// Temporary assign of encoder [6] to active part TR
 	unsigned	nScreenSaverMin; // 0 = OFF, 1, 3, 5, 10 minutes
+	unsigned	nModalTimeoutDs; // 10, 15, 20, 25, 30 deciseconds (1.0..3.0 s)
+	unsigned	nGloSub;	 // 0 = GLOBAL, 1 = MICROTONALITY
+	unsigned	nMasterTuneIdx;	 // 0=415, 1=432, 2=440, 3=442, 4=444 Hz
+	unsigned	nMicroScale;	 // 0..11 built-in, 12 = custom .SCL
+	unsigned	nMicroRoot;	 // 0..11 (C..B)
+	char		MicroCustomName[24];
+	float		MicroCents12[12]; // active 12-note cent deviations (C..B) for display
 	unsigned	nTDMShift;	// 0..7 live 32-bit word shift for 192 kHz 4-out TDM alignment
 	boolean		bOutCopy4x;	// A/B test: FALSE = 4-out TDM, TRUE = mirror OUT 1-2 to all 4 slots
 	unsigned	nOutGainPct;	// 0..100% digital master output level (default 60%)
@@ -298,7 +305,12 @@ enum TUIAction
 	UIActPerfPickPatchApply = 68,
 	UIActPerfPickOpen = 69,
 	UIActPerfChSet = 70,
-	UIActPerfOutSet = 71
+	UIActPerfOutSet = 71,
+	UIActModalTimeoutNext = 72,
+	UIActMasterTuneNext = 73,
+	UIActMicroScaleSet = 74,
+	UIActMicroRootNext = 75,
+	UIActMicroLoadSCL = 76
 };
 
 class CEssenceUI

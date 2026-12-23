@@ -125,13 +125,15 @@ static const TKnobDef s_Osc2Enc[6] = {
 	{ "",          0, 0,   0, FALSE }
 };
 
+static const char *const s_FmModes[4] = { "POS-TRI", "TRI", "WAVE", "NOISE" };
+
 static const TKnobDef s_OscMixEnc[6] = {
 	{ "BAL",      33, 0, 127, TRUE  },
 	{ "SUB LVL",  34, 0, 127, FALSE },
 	{ "NOISE",    37, 0, 127, FALSE },
 	{ "DRIVE",    36, 0, 127, FALSE },
 	{ "FM AMT",   27, 0, 127, FALSE },
-	{ "",          0, 0,   0, FALSE }
+	{ "FM MODE", 162, 0,   3, FALSE }
 };
 
 static const TKnobDef *GetOscKnobs (int nSelOsc)
@@ -376,7 +378,9 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 		maxV = (int) d.ucMax;
 		bBipolar = d.bBipolar;
 
-		if (State.Page == PageFilt && idx == 4)
+		if (State.Page == PageOsc && State.nSelOsc == 2 && idx == 5)
+			CopyStr (pValBuf, s_FmModes[(val > 3) ? 0 : val], 16);
+		else if (State.Page == PageFilt && idx == 4)
 			CopyStr (pValBuf, s_FltModes[val & 3], 16);
 		else if (State.Page == PageFilt && idx == 5)
 			CopyStr (pValBuf, s_FltRout[val & 3], 16);
@@ -732,28 +736,39 @@ void CEssenceUI::DrawHeader (const TUIState &State)
 	m_pG->DrawRectOutline (6, 7, 76, 28, COL_CYAN);
 	m_pG->DrawText (44, 14, COL_CYAN, "EssenceX", C2DGraphics::AlignCenter);
 
-	// Active patch name (no BOOT button in header anymore!)
-	char nameBuf[24];
-	const char *pName = State.pGetPatchName
-		? State.pGetPatchName (State.nBank, State.nPatchIdx, nameBuf)
-		: "Init";
-	CString ps;
-	ps.Format ("%c%03u %s", (char) ('A' + (State.nBank % 26)), State.nPatchIdx + 1, pName);
-	m_pG->DrawText (90, 14, COL_TXT, (const char *) ps);
-
-	// Persistent PART 1 | PART 2 | PART 3 | PART 4 selector
-	for (unsigned p = 0; p < 4; p++)
+	// Active patch name (hidden on GLO and CRED system pages)
+	if (State.Page != PageGlo && State.Page != PageCredits)
 	{
-		unsigned px = 318 + p * 76;
-		boolean bAct = (State.nActivePart == p);
-		boolean bEn  = State.Parts[p].bEnabled;
-		m_pG->DrawRect (px, 7, 72, 28, bAct ? COL_AMBER : COL_CARD_BG);
-		m_pG->DrawRectOutline (px, 7, 72, 28, bAct ? COL_AMBER : (bEn ? COL_GREEN : COL_BORDER));
-		m_pG->DrawRect (px + 5, 17, 6, 8, bEn ? (bAct ? COL_BLACK : COL_GREEN) : COL_BORDER);
-		CString pl;
-		pl.Format ("%s %u", T (K_PART), p + 1);
-		m_pG->DrawText (px + 42, 14, bAct ? COL_BLACK : (bEn ? COL_TXT : COL_TXT_DIM),
-				(const char *) pl, C2DGraphics::AlignCenter);
+		char nameBuf[24];
+		const char *pName = State.pGetPatchName
+			? State.pGetPatchName (State.nBank, State.nPatchIdx, nameBuf)
+			: "Init";
+		CString ps;
+		ps.Format ("%c%03u %s", (char) ('A' + (State.nBank % 26)), State.nPatchIdx + 1, pName);
+		m_pG->DrawText (90, 14, COL_TXT, (const char *) ps);
+	}
+
+	// Persistent PART 1..4 selector (replaced by GLOBAL / MICRO on GLO; hidden on CRED)
+	if (State.Page != PageGlo && State.Page != PageCredits)
+	{
+		for (unsigned p = 0; p < 4; p++)
+		{
+			unsigned px = 318 + p * 76;
+			boolean bAct = (State.nActivePart == p);
+			boolean bEn  = State.Parts[p].bEnabled;
+			m_pG->DrawRect (px, 7, 72, 28, bAct ? COL_AMBER : COL_CARD_BG);
+			m_pG->DrawRectOutline (px, 7, 72, 28, bAct ? COL_AMBER : (bEn ? COL_GREEN : COL_BORDER));
+			m_pG->DrawRect (px + 5, 17, 6, 8, bEn ? (bAct ? COL_BLACK : COL_GREEN) : COL_BORDER);
+			CString pl;
+			pl.Format ("%s %u", T (K_PART), p + 1);
+			m_pG->DrawText (px + 42, 14, bAct ? COL_BLACK : (bEn ? COL_TXT : COL_TXT_DIM),
+					(const char *) pl, C2DGraphics::AlignCenter);
+		}
+	}
+	else if (State.Page == PageGlo)
+	{
+		DrawPillButton (318, 7, 144, 28, T (K_GLO_SUB_GLOBAL), State.nGloSub == 0, COL_CYAN);
+		DrawPillButton (470, 7, 148, 28, T (K_GLO_SUB_MICRO),  State.nGloSub == 1, COL_AMBER);
 	}
 
 	// BPM + wider L/R meters
@@ -906,8 +921,6 @@ void CEssenceUI::DrawPerfPage (const TUIState &State)
 		CString ps;
 		ps.Format ("%s %u", T (K_PART), p + 1);
 		m_pG->DrawText (x + 10, y + 7, bSel ? COL_BLACK : COL_TXT, (const char *) ps);
-		ps.Format ("%s %u", T (K_CORE), p);
-		m_pG->DrawText (x + w - 10, y + 7, bSel ? COL_BLACK : COL_TXT_DIM, (const char *) ps, C2DGraphics::AlignRight);
 
 		// Patch box with crisp active border
 		m_pG->DrawRect (x + 8, y + 32, w - 16, 28, COL_BG);
@@ -947,7 +960,7 @@ void CEssenceUI::DrawPerfPage (const TUIState &State)
 
 		// Compact KEY range pill button (opens full-width 88-key swipe keyboard!)
 		boolean bRestricted = (Pt.ucKeyLo > 0 || Pt.ucKeyHi < 127);
-		CString kr; kr.Format ("KEY %s-%s", kLo, kHi);
+		CString kr; kr.Format ("KEY %s..%s", kLo, kHi);
 		m_pG->DrawRect (x + 8, y + 109, w - 16, 18, bRestricted ? COLOR2D (46, 36, 12) : COL_BG);
 		m_pG->DrawRectOutline (x + 8, y + 109, w - 16, 18, bRestricted ? COL_AMBER : COL_BORDER);
 		m_pG->DrawText (x + w / 2, y + 110, bRestricted ? COL_AMBER : COL_CYAN, (const char *) kr, C2DGraphics::AlignCenter);
@@ -1224,12 +1237,20 @@ void CEssenceUI::DrawOscPage (const TUIState &State)
 	DrawBarGauge (286, 300, 228, 10, (int) State.Patch[27], 0, 127, FALSE, COL_AMBER);
 	if (State.nSelOsc == 1) m_pG->DrawText (286, 328, COL_AMBER, "[1]SHP [2]PW [3]DET [4]FM");
 
-	// MIX / SUB / NOISE / DRIVE (selectable — ALL 4 parameters touch-draggable + dynamic encoders [1..5]!)
+	// MIX / SUB / NOISE / DRIVE (selectable — ALL 4 parameters touch-draggable + dynamic encoders [1..6]!)
 	DrawSelCard (538, 50, 252, 314, State.nSelOsc == 2, COL_CYAN_DIM);
 	m_pG->DrawText (550, 60, COL_AMBER, T (K_OSC_MIX_SUB_FM));
-	m_pG->DrawRect (550, 88, 228, 44, COL_BG);
-	m_pG->DrawRectOutline (550, 88, 228, 44, COL_CYAN_DIM);
-	m_pG->DrawText (664, 102, COL_CYAN, "OSC1 -> FM -> OSC2", C2DGraphics::AlignCenter);
+	u8 fmMode = (State.Patch[162] > 3) ? 0 : State.Patch[162];
+	u8 fmAmt  = State.Patch[27];
+	boolean bFmOn = (fmAmt > 0);
+	m_pG->DrawRect (550, 88, 228, 44, bFmOn ? COLOR2D (38, 30, 12) : COL_BG);
+	m_pG->DrawRectOutline (550, 88, 228, 44, bFmOn ? COL_AMBER : COL_BORDER);
+	m_pG->DrawText (664, 94, bFmOn ? COL_AMBER : COL_TXT_DIM,
+			fmMode == 3 ? "NOISE -> FM -> OSC2" : "OSC1 -> FM -> OSC2",
+			C2DGraphics::AlignCenter);
+	CString fmInfo; fmInfo.Format ("%s  (FM %u)", s_FmModes[fmMode], (unsigned) fmAmt);
+	m_pG->DrawText (664, 113, bFmOn ? COL_CYAN : COL_TXT_DIM,
+			(const char *) fmInfo, C2DGraphics::AlignCenter);
 
 	char bb[12]; FormatSigned ((int) State.Patch[33] - 64, bb, 12);
 	s.Format ("%s: %s", T (K_OSC_BAL), bb); m_pG->DrawText (550, 168, COL_TXT, (const char *) s);
@@ -1857,8 +1878,73 @@ void CEssenceUI::DrawSeqPage (const TUIState &State)
 	}
 }
 
+static const char *const s_MicroScaleNames[12] = {
+	"12-TET", "JUST (PTOLEMY)", "PYTHAGOREAN", "MEANTONE 1/4",
+	"WERCKMEISTER", "KIRNBERGER", "VALLOTTI", "YOUNG",
+	"MAQAM RAST", "MAQAM BAYATI", "PELOG GAMELAN", "PARTCH 12"
+};
+
+static const unsigned s_MasterTuneHz[5] = { 415, 432, 440, 442, 444 };
+
 void CEssenceUI::DrawGloPage (const TUIState &State)
 {
+	if (State.nGloSub == 1)
+	{
+		static const char *const s_Roots[12] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
+		unsigned cur = State.nMicroScale;
+		if (cur > 12u) cur = 0u;
+		unsigned root = State.nMicroRoot % 12u;
+
+		// Top control bar: Scale title | ROOT selector | LOAD .SCL (USB)
+		m_pG->DrawRect (10, 50, 780, 40, COL_CARD_BG);
+		m_pG->DrawRectOutline (10, 50, 780, 40, COL_AMBER);
+		CString hdr;
+		hdr.Format ("%s: %s", T (K_MICRO_SCALE_HDR),
+			    cur < 12u ? s_MicroScaleNames[cur] : (State.MicroCustomName[0] ? State.MicroCustomName : T (K_MICRO_CUSTOM)));
+		m_pG->DrawText (22, 62, COL_AMBER, (const char *) hdr);
+
+		CString rLbl; rLbl.Format ("%s: %s", T (K_MICRO_ROOT), s_Roots[root]);
+		DrawPillButton (450, 55, 130, 30, (const char *) rLbl, TRUE, COL_CYAN);
+		DrawPillButton (588, 55, 192, 30, T (K_MICRO_LOAD_SCL), TRUE, COL_GREEN);
+
+		// 3x4 grid of 12 built-in microtonal scales
+		for (unsigned i = 0; i < 12; i++)
+		{
+			unsigned col = i & 3u;
+			unsigned row = i >> 2u;
+			int bx = 10 + (int) col * 197;
+			int by = 100 + (int) row * 48;
+			DrawPillButton (bx, by, 189, 40, s_MicroScaleNames[i], cur == i, i == 0 ? COL_GREEN : COL_CYAN);
+		}
+
+		// Row 4: CUSTOM .SCL slot button
+		CString cLbl;
+		if (State.MicroCustomName[0])
+			cLbl.Format ("%s: %s", T (K_MICRO_CUSTOM), State.MicroCustomName);
+		else
+			cLbl.Format ("%s  (USB:/ .SCL)", T (K_MICRO_CUSTOM));
+		DrawPillButton (10, 248, 780, 38, (const char *) cLbl, cur == 12u, COL_AMBER);
+
+		// Bottom strip: 12-note cent deviation readout (C..B)
+		m_pG->DrawRect (10, 296, 780, 68, COL_CARD_BG);
+		m_pG->DrawRectOutline (10, 296, 780, 68, COL_BORDER);
+		for (unsigned n = 0; n < 12; n++)
+		{
+			int nx = 14 + (int) n * 64;
+			int cents = (int) (State.MicroCents12[n] + (State.MicroCents12[n] >= 0.0f ? 0.5f : -0.5f));
+			boolean bIsRoot = (n == root);
+			m_pG->DrawRect (nx, 302, 60, 56, bIsRoot ? COLOR2D (38, 30, 12) : COL_BG);
+			m_pG->DrawRectOutline (nx, 302, 60, 56, bIsRoot ? COL_AMBER : COL_BORDER);
+			m_pG->DrawText (nx + 30, 309, bIsRoot ? COL_AMBER : COL_TXT, s_Roots[n], C2DGraphics::AlignCenter);
+			CString cb;
+			if (cents > 0) cb.Format ("+%d", cents);
+			else           cb.Format ("%d", cents);
+			m_pG->DrawText (nx + 30, 333, cents == 0 ? COL_TXT_DIM : (cents > 0 ? COL_CYAN : COL_GREEN),
+					(const char *) cb, C2DGraphics::AlignCenter);
+		}
+		return;
+	}
+
 	struct { const char *pK; CString V; } rows[3];
 	rows[0].pK = T (K_GLO_AUDIO);    rows[0].V = "48 kHz -> 192 kHz I2S Master (4x) | 4-Core";
 	rows[1].pK = T (K_GLO_MIDI_IN);  rows[1].V = State.LastMIDI[0] ? State.LastMIDI : T (K_GLO_WAITING);
@@ -1872,6 +1958,10 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 		m_pG->DrawText (24, y + 11, COL_TXT_DIM, rows[i].pK);
 		m_pG->DrawText (180, y + 11, i == 2 && State.bUSBMIDIOK ? COL_GREEN : COL_TXT, (const char *) rows[i].V);
 	}
+	// Right side of Row 0 (AUDIO): Master Tune A4 (415 / 432 / 440 / 442 / 444 Hz)
+	unsigned tIdx = (State.nMasterTuneIdx < 5u) ? State.nMasterTuneIdx : 2u;
+	CString mtStr; mtStr.Format ("A4: %u Hz", s_MasterTuneHz[tIdx]);
+	DrawPillButton (568, 54, 212, 28, (const char *) mtStr, tIdx != 2u, COL_AMBER);
 	// Right side of Row 1 (MIDI IN): Prevent screensaver on incoming DIN/USB MIDI
 	DrawPillButton (568, 96, 212, 28,
 			State.bMidiPreventSaver ? T (K_GLO_MIDI_NOSAVER_ON) : T (K_GLO_MIDI_NOSAVER_OFF),
@@ -1908,22 +1998,26 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	CString bs; bs.Format ("%u%%", bp);
 	m_pG->DrawText (774, by + 11, COL_CYAN, (const char *) bs, C2DGraphics::AlignRight);
 
-	// Row 5: Viewing Angle Compensation (0..6) + KEY LED (ON/OFF, active-LOW) + DAC SYNC [0..7]
+	// Row 5: Viewing Angle Comp (0..6) | KEY LED | MODAL TIMEOUT (1..3s) | DAC SYNC [0..7]
 	unsigned ay = 260;
 	CString angLbl; angLbl.Format ("%s: %u / 6", T (K_GLO_ANGLE_COMP), State.nAngleComp <= 6u ? State.nAngleComp : 0u);
-	DrawPillButton (10, ay, 330, 38, (const char *) angLbl, State.nAngleComp != 0, COL_CYAN);
+	DrawPillButton (10, ay, 204, 38, (const char *) angLbl, State.nAngleComp != 0, COL_CYAN);
 	CString klLbl; klLbl.Format ("%s: %s", T (K_GLO_KEY_LED), State.nKeyLedLevel ? T (K_ON) : T (K_OFF));
-	DrawPillButton (352, ay, 210, 38, (const char *) klLbl,
+	DrawPillButton (222, ay, 164, 38, (const char *) klLbl,
 			State.nKeyLedLevel != 0, COL_AMBER);
+	unsigned mtDs = State.nModalTimeoutDs;
+	if (mtDs < 10u || mtDs > 30u) mtDs = 20u;
+	CString mtLbl; mtLbl.Format ("%s: %u.%us", T (K_GLO_MODAL_TIME), mtDs / 10u, mtDs % 10u);
+	DrawPillButton (394, ay, 206, 38, (const char *) mtLbl, TRUE, COL_CYAN);
 	CString syncLbl; syncLbl.Format ("%s [%u]", T (K_GLO_DAC_SYNC), State.nTDMShift & 7u);
-	DrawPillButton (574, ay, 216, 38, (const char *) syncLbl, State.nTDMShift != 5, COL_GREEN);
+	DrawPillButton (608, ay, 182, 38, (const char *) syncLbl, State.nTDMShift != 5, COL_GREEN);
 
 	// Row 6: SYSTEM | OS->SD | LANG | SAVER | REBOOT
 	unsigned y4 = 310;
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.8");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v9.9");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -2520,7 +2614,7 @@ void CEssenceUI::DrawPerfMgrPage (const TUIState &State)
 			FormatNoteName (pPt->ucKeyLo, kLo);
 			FormatNoteName (pPt->ucKeyHi, kHi);
 			CString row;
-			row.Format ("P%u  %-10s  CH%02u  %s  %s-%s  V%03u  %s",
+			row.Format ("P%u  %-10s  CH%02u  %s  %s..%s  V%03u  %s",
 				    p + 1, pPatch, (unsigned) pPt->ucMIDICh,
 				    s_OutLbl[pPt->ucOutput & 3], kLo, kHi,
 				    (unsigned) pPt->ucVol, pPt->bEnabled ? "ON" : "M");
@@ -3225,7 +3319,7 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 	// Header: tap patch name -> open Bank + Patch Picker modal; PART 1..4 selector
 	if (nY <= 42)
 	{
-		if (nX >= 86 && nX <= 314)
+		if (State.Page != PageGlo && State.Page != PageCredits && nX >= 86 && nX <= 314)
 		{
 			unsigned p = State.nActivePart & 3u;
 			State.nPickPart = p;
@@ -3236,14 +3330,22 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			outByte = (int) p;
 			return UIActPerfPickOpen;
 		}
-		for (unsigned p = 0; p < 4; p++)
+		if (State.Page != PageGlo && State.Page != PageCredits)
 		{
-			unsigned px = 318 + p * 76;
-			if (nX >= px && nX <= px + 72)
+			for (unsigned p = 0; p < 4; p++)
 			{
-				outByte = (int) p;
-				return UIActPerfSelect;
+				unsigned px = 318 + p * 76;
+				if (nX >= px && nX <= px + 72)
+				{
+					outByte = (int) p;
+					return UIActPerfSelect;
+				}
 			}
+		}
+		else if (State.Page == PageGlo)
+		{
+			if (nX >= 318 && nX <= 462) { State.nGloSub = 0; return UIActRedraw; }
+			if (nX >= 470 && nX <= 618) { State.nGloSub = 1; return UIActRedraw; }
 		}
 		return UIActNone;
 	}
@@ -3922,6 +4024,15 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		}
 		else if (nX >= 546 && nX <= 782)
 		{
+			// Tap FM mode box (only when MIX card is already active) to cycle B_FM_MODE (byte 162)
+			if (nY >= 86 && nY <= 134)
+			{
+				u8 cur = (State.Patch[162] > 3) ? 0 : State.Patch[162];
+				u8 nxt = (u8) ((cur + 1) & 3);
+				State.Patch[162] = nxt;
+				outByte = 162; outVal = (int) nxt;
+				return UIActParam;
+			}
 			fX = 550;
 			if      (nY >= 166 && nY <= 202) fByte = 33; // OSC BAL
 			else if (nY >= 203 && nY <= 240) fByte = 34; // SUB LVL
@@ -4229,6 +4340,35 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 
 	if (State.Page == PageGlo)
 	{
+		if (State.nGloSub == 1)
+		{
+			if (nY >= 55 && nY <= 85)
+			{
+				if (nX >= 450 && nX <= 580) return UIActMicroRootNext;
+				if (nX >= 588 && nX <= 780) return UIActMicroLoadSCL;
+			}
+			for (unsigned i = 0; i < 12; i++)
+			{
+				unsigned bx = 10 + (i & 3u) * 197;
+				unsigned by = 100 + (i >> 2u) * 48;
+				if (nX >= bx && nX <= bx + 189 && nY >= by && nY <= by + 40)
+				{
+					outVal = (int) i;
+					return UIActMicroScaleSet;
+				}
+			}
+			if (nY >= 248 && nY <= 286 && nX >= 10 && nX <= 790)
+			{
+				outVal = 12;
+				return UIActMicroScaleSet;
+			}
+			return UIActNone;
+		}
+		// Row 0 right: Master Tune A4 pill
+		if (nY >= 54 && nY <= 82 && nX >= 568 && nX <= 780)
+		{
+			return UIActMasterTuneNext;
+		}
 		// Row 1 right: MIDI NO-SAVER toggle pill
 		if (nY >= 96 && nY <= 124 && nX >= 568 && nX <= 780)
 		{
@@ -4259,12 +4399,13 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			outVal = pct;
 			return UIActBacklightSet;
 		}
-		// Row 5: Viewing Angle Comp (0..6), KEY LED ON/OFF & DAC SYNC
+		// Row 5: Viewing Angle Comp (0..6), KEY LED, MODAL TIMEOUT & DAC SYNC
 		if (nY >= 260 && nY <= 298)
 		{
-			if (nX >= 10 && nX <= 340)  return UIActAngleCompNext;
-			if (nX >= 352 && nX <= 562) return UIActKeyBacklightToggle;
-			if (nX >= 574 && nX <= 790) return UIActDACSync;
+			if (nX >= 10 && nX <= 214)  return UIActAngleCompNext;
+			if (nX >= 222 && nX <= 386) return UIActKeyBacklightToggle;
+			if (nX >= 394 && nX <= 600) return UIActModalTimeoutNext;
+			if (nX >= 608 && nX <= 790) return UIActDACSync;
 		}
 		// Row 6: OS->SD | LANG | SAVER | REBOOT
 		if (nY >= 310 && nY <= 362)

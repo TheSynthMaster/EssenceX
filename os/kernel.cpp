@@ -652,6 +652,11 @@ CKernel::CKernel (void)
 	m_bScreenBlanked (FALSE),
 	m_nIdleMs (0),
 	m_nScreenSaverMin (5),
+	m_nModalTimeoutDs (20),
+	m_nMasterTuneIdx (2),	// 440 Hz default
+	m_nMicroScale (0),	// 12-TET default
+	m_nMicroRoot (0),	// C default
+	m_bHasCustomSCL (FALSE),
 	m_nTDMShift (2),
 	m_nOutGainPct (60),
 	m_nBacklightPct (100),
@@ -699,6 +704,12 @@ CKernel::CKernel (void)
 	m_UIState.nBrowserTop = 0;
 	m_UIState.nActivePart = 0;
 	m_UIState.nScreenSaverMin = 5;
+	m_UIState.nModalTimeoutDs = 20;
+	m_UIState.nMasterTuneIdx = 2;
+	m_UIState.nMicroScale = 0;
+	m_UIState.nMicroRoot = 0;
+	m_CustomSCLName[0] = '\0';
+	memset (m_CustomSCLCents, 0, sizeof (m_CustomSCLCents));
 	m_UIState.bSoftThru = TRUE;
 	m_UIState.bMidiPreventSaver = TRUE;
 	m_UIState.nSrcBank = 0;		// Default copy source: Bank A
@@ -1109,7 +1120,7 @@ boolean CKernel::LoadPrefsFromSD (void)
 		return FALSE;
 	}
 
-	u8 buf[18];
+	u8 buf[22];
 	unsigned nr = FS.FileRead (h, buf, sizeof (buf));
 	FS.FileClose (h);
 	FS.UnMount ();
@@ -1125,6 +1136,21 @@ boolean CKernel::LoadPrefsFromSD (void)
 	{
 		m_bMidiPreventSaver = (buf[17] != 0) ? TRUE : FALSE;
 		m_UIState.bMidiPreventSaver = m_bMidiPreventSaver;
+	}
+	if (nr >= 19 && buf[8] >= 7)
+	{
+		u8 d = buf[18];
+		if (d == 10 || d == 15 || d == 20 || d == 25 || d == 30)
+		{
+			m_nModalTimeoutDs = (unsigned) d;
+			m_UIState.nModalTimeoutDs = m_nModalTimeoutDs;
+		}
+	}
+	if (nr >= 22 && buf[8] >= 8)
+	{
+		if (buf[19] < 5u) { m_nMasterTuneIdx = (unsigned) buf[19]; m_UIState.nMasterTuneIdx = m_nMasterTuneIdx; }
+		if (buf[20] < 12u) { m_nMicroScale = (unsigned) buf[20]; m_UIState.nMicroScale = m_nMicroScale; }
+		if (buf[21] < 12u) { m_nMicroRoot = (unsigned) buf[21]; m_UIState.nMicroRoot = m_nMicroRoot; }
 	}
 
 	if (buf[9] < (u8) LangCount)
@@ -1208,6 +1234,31 @@ void CKernel::SilenceDACForReboot (void)
 	{
 		m_pSound->StopCleanAligned ();
 	}
+	// Mark warm software reboot so next boot selects DAC SYNC = 6 (cold boot uses 2)
+	if (m_bSDReady)
+	{
+		CPartitionManager PM (&m_EMMC, "emmc1");
+		if (PM.Initialize ())
+		{
+			CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+			if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+			if (pPart != 0)
+			{
+				CFATFileSystem FS;
+				if (FS.Mount (pPart))
+				{
+					unsigned h = FS.FileCreate ("ESSOSRBT.FLG");
+					if (h != 0)
+					{
+						u8 flg = 'R';
+						FS.FileWrite (h, &flg, 1);
+						FS.FileClose (h);
+					}
+					FS.UnMount ();
+				}
+			}
+		}
+	}
 	m_Timer.MsDelay (15);
 }
 
@@ -1232,10 +1283,10 @@ boolean CKernel::SavePrefsToSD (void)
 		return FALSE;
 	}
 
-	u8 buf[18];
+	u8 buf[22];
 	memset (buf, 0, sizeof (buf));
 	memcpy (buf, "ESOSCFG1", 8);
-	buf[8] = 6; // version 6 (adds MidiPreventSaver)
+	buf[8] = 8; // version 8 (adds MasterTuneIdx, MicroScale, MicroRoot)
 	buf[9] = (u8) m_Lang;
 	buf[10] = (u8) m_nScreenSaverMin;
 	buf[11] = (u8) (m_nTDMShift & 7u);
@@ -1245,11 +1296,234 @@ boolean CKernel::SavePrefsToSD (void)
 	buf[15] = m_nKeyLedLevel ? 1 : 0;
 	buf[16] = m_bSoftThru ? 1 : 0;
 	buf[17] = m_bMidiPreventSaver ? 1 : 0;
+	buf[18] = (u8) m_nModalTimeoutDs;
+	buf[19] = (u8) (m_nMasterTuneIdx < 5u ? m_nMasterTuneIdx : 2u);
+	buf[20] = (u8) (m_nMicroScale < 12u ? m_nMicroScale : 0u);
+	buf[21] = (u8) (m_nMicroRoot % 12u);
 
-	boolean bOK = (FS.FileWrite (h, buf, 18) == 18);
+	boolean bOK = (FS.FileWrite (h, buf, 22) == 22);
 	FS.FileClose (h);
 	FS.UnMount ();
 	return bOK;
+}
+
+static float FastLog2f (float x)
+{
+	if (x <= 0.0f) return 0.0f;
+	float res = 0.0f;
+	while (x >= 2.0f) { x *= 0.5f; res += 1.0f; }
+	while (x < 1.0f)  { x *= 2.0f; res -= 1.0f; }
+	// x in [1, 2): log2(x) = ln(x) / ln(2) via atanh series on y = (x-1)/(x+1)
+	float y = (x - 1.0f) / (x + 1.0f);
+	float y2 = y * y;
+	float ln = 2.0f * y * (1.0f + y2 * (0.3333333f + y2 * (0.2f + y2 * 0.1428571f)));
+	return res + ln * 1.44269504f;
+}
+
+static const float s_MicroScales[12][12] = {
+	// 0: 12-TET
+	{ 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f },
+	// 1: Just Intonation (Ptolemy 5-limit)
+	{ 0.f, 11.73f, 3.91f, 15.64f, -13.69f, -1.96f, -9.78f, 1.96f, 13.69f, -15.64f, -3.91f, -11.73f },
+	// 2: Pythagorean (3-limit)
+	{ 0.f, -9.78f, 3.91f, -5.87f, 7.82f, -1.96f, 11.73f, 1.96f, -7.82f, 5.87f, -3.91f, 9.78f },
+	// 3: Quarter-Comma Meantone
+	{ 0.f, -24.0f, -6.84f, 10.26f, -13.69f, 3.42f, -20.53f, -3.42f, -27.37f, -10.26f, 6.84f, -17.11f },
+	// 4: Werckmeister III
+	{ 0.f, -9.78f, -7.82f, -5.87f, -9.78f, -1.96f, -11.73f, -3.91f, -7.82f, -11.73f, -3.91f, -7.82f },
+	// 5: Kirnberger III
+	{ 0.f, -9.78f, -6.84f, -5.87f, -13.69f, -1.96f, -9.78f, -3.42f, -7.82f, -10.26f, -3.91f, -11.73f },
+	// 6: Vallotti & Young
+	{ 0.f, -5.87f, -3.91f, -1.96f, -7.82f, 1.96f, -7.82f, -1.96f, -3.91f, -5.87f, 0.f, -5.87f },
+	// 7: Young (1799)
+	{ 0.f, -9.78f, -3.91f, -5.87f, -7.82f, -1.96f, -11.73f, -1.96f, -7.82f, -5.87f, -3.91f, -9.78f },
+	// 8: Arabic Maqam Rast (E half-flat, B half-flat)
+	{ 0.f, 0.f, 3.91f, 0.f, -50.0f, -1.96f, 0.f, 1.96f, 0.f, 0.f, 0.f, -50.0f },
+	// 9: Arabic Maqam Bayati (D half-flat, Bb)
+	{ 0.f, 0.f, -50.0f, 0.f, 0.f, -1.96f, 0.f, 1.96f, 0.f, -50.0f, -3.91f, 0.f },
+	// 10: Pelog Gamelan inspired 12-note mapping
+	{ 0.f, 20.f, -35.f, 0.f, 15.f, -25.f, 30.f, -15.f, 10.f, -40.f, -5.f, 25.f },
+	// 11: Harry Partch 12-tone subset
+	{ 0.f, -2.0f, 3.91f, 15.64f, -13.69f, -1.96f, -48.68f, 1.96f, 40.53f, -15.64f, -3.91f, -11.73f }
+};
+
+void CKernel::ApplyMicroTuning (void)
+{
+	static const float s_Hz[5] = { 415.0f, 432.0f, 440.0f, 442.0f, 444.0f };
+	unsigned tIdx = (m_nMasterTuneIdx < 5u) ? m_nMasterTuneIdx : 2u;
+	sy_set_master_tune (s_Hz[tIdx]);
+
+	float cents128[128];
+	unsigned root = m_nMicroRoot % 12u;
+	if (m_nMicroScale == 12u && m_bHasCustomSCL)
+	{
+		for (unsigned n = 0; n < 128; n++) cents128[n] = m_CustomSCLCents[n];
+		for (unsigned k = 0; k < 12; k++) m_UIState.MicroCents12[k] = m_CustomSCLCents[60u + k];
+	}
+	else
+	{
+		unsigned sc = (m_nMicroScale < 12u) ? m_nMicroScale : 0u;
+		for (unsigned n = 0; n < 128; n++)
+		{
+			unsigned deg = (n + 12u - root) % 12u;
+			cents128[n] = s_MicroScales[sc][deg];
+		}
+		for (unsigned k = 0; k < 12; k++)
+		{
+			unsigned deg = (k + 12u - root) % 12u;
+			m_UIState.MicroCents12[k] = s_MicroScales[sc][deg];
+		}
+	}
+	sy_set_micro_cents (cents128);
+}
+
+static boolean EndsWithSCL (const char *pName)
+{
+	unsigned len = strlen (pName);
+	if (len < 4) return FALSE;
+	char a = pName[len - 4], b = pName[len - 3], c = pName[len - 2], d = pName[len - 1];
+	if (b >= 'a' && b <= 'z') b = (char) (b - 32);
+	if (c >= 'a' && c <= 'z') c = (char) (c - 32);
+	if (d >= 'a' && d <= 'z') d = (char) (d - 32);
+	return (a == '.' && b == 'S' && c == 'C' && d == 'L');
+}
+
+static float ParseFloatSimple (const char *&p)
+{
+	while (*p == ' ' || *p == '\t') p++;
+	float sign = 1.0f;
+	if (*p == '-') { sign = -1.0f; p++; }
+	else if (*p == '+') p++;
+	float v = 0.0f;
+	while (*p >= '0' && *p <= '9') { v = v * 10.0f + (float) (*p - '0'); p++; }
+	if (*p == '.')
+	{
+		p++;
+		float f = 0.1f;
+		while (*p >= '0' && *p <= '9') { v += (float) (*p - '0') * f; f *= 0.1f; p++; }
+	}
+	return sign * v;
+}
+
+boolean CKernel::LoadSCLFromUSB (void)
+{
+	m_USBHCI.UpdatePlugAndPlay ();
+	CDevice *pUSB = m_DeviceNameService.GetDevice ("umsd1-1", TRUE);
+	if (pUSB == 0) pUSB = m_DeviceNameService.GetDevice ("umsd1", TRUE);
+	if (pUSB == 0) { ShowToast ("No USB drive found", TRUE); return FALSE; }
+
+	CFATFileSystem FS;
+	if (!FS.Mount (pUSB)) { ShowToast ("USB mount failed", TRUE); return FALSE; }
+
+	TDirentry Entry;
+	TFindCurrentEntry Cur;
+	char foundName[16]; foundName[0] = '\0';
+	for (unsigned ok = FS.RootFindFirst (&Entry, &Cur); ok != 0; ok = FS.RootFindNext (&Entry, &Cur))
+	{
+		if (EndsWithSCL (Entry.chTitle))
+		{
+			strncpy (foundName, Entry.chTitle, sizeof (foundName) - 1);
+			foundName[sizeof (foundName) - 1] = '\0';
+			break;
+		}
+	}
+	if (!foundName[0])
+	{
+		FS.UnMount ();
+		ShowToast ("No .SCL file on USB:/", TRUE);
+		return FALSE;
+	}
+
+	unsigned h = FS.FileOpen (foundName);
+	if (h == 0) { FS.UnMount (); ShowToast ("Cannot open .SCL", TRUE); return FALSE; }
+
+	static char s_SCLBuf[4096];
+	unsigned nr = FS.FileRead (h, s_SCLBuf, sizeof (s_SCLBuf) - 1);
+	FS.FileClose (h);
+	FS.UnMount ();
+	if (nr == 0 || nr >= sizeof (s_SCLBuf)) { ShowToast ("Invalid .SCL file", TRUE); return FALSE; }
+	s_SCLBuf[nr] = '\0';
+
+	// Parse Scala format: skip '!' comment lines; line 0 = desc, line 1 = count, next N = cents/ratios
+	float degrees[128];
+	unsigned nDeg = 0;
+	unsigned stage = 0; // 0=desc, 1=count, 2=values
+	unsigned expected = 0;
+	const char *p = s_SCLBuf;
+	while (*p)
+	{
+		const char *ls = p;
+		while (*p && *p != '\n' && *p != '\r') p++;
+		const char *le = p;
+		while (*p == '\n' || *p == '\r') p++;
+		while (ls < le && (*ls == ' ' || *ls == '\t')) ls++;
+		if (ls >= le || *ls == '!') continue;
+
+		if (stage == 0) { stage = 1; continue; }
+		if (stage == 1)
+		{
+			const char *q = ls;
+			expected = (unsigned) ParseFloatSimple (q);
+			if (expected == 0 || expected > 128) { ShowToast ("Bad .SCL note count", TRUE); return FALSE; }
+			stage = 2;
+			continue;
+		}
+		if (nDeg < expected && nDeg < 128)
+		{
+			const char *q = ls;
+			boolean hasDot = FALSE, hasSlash = FALSE;
+			for (const char *t = ls; t < le && *t != ' ' && *t != '\t'; t++)
+			{
+				if (*t == '.') hasDot = TRUE;
+				else if (*t == '/') hasSlash = TRUE;
+			}
+			float cents = 0.0f;
+			if (hasDot)
+			{
+				cents = ParseFloatSimple (q);
+			}
+			else if (hasSlash)
+			{
+				float num = ParseFloatSimple (q);
+				if (*q == '/') q++;
+				float den = ParseFloatSimple (q);
+				if (den > 0.0f && num > 0.0f) cents = 1200.0f * FastLog2f (num / den);
+			}
+			else
+			{
+				float num = ParseFloatSimple (q);
+				if (num > 0.0f) cents = 1200.0f * FastLog2f (num);
+			}
+			degrees[nDeg++] = cents;
+		}
+	}
+	if (nDeg == 0) { ShowToast ("Empty .SCL scale", TRUE); return FALSE; }
+
+	float period = degrees[nDeg - 1];
+	if (period <= 0.0f) period = 1200.0f;
+	int rootNote = 60 + (int) (m_nMicroRoot % 12u);
+	for (int n = 0; n < 128; n++)
+	{
+		int rel = n - rootNote;
+		int oct = 0;
+		while (rel < 0) { rel += (int) nDeg; oct--; }
+		while (rel >= (int) nDeg) { rel -= (int) nDeg; oct++; }
+		float degCents = (rel == 0) ? 0.0f : degrees[rel - 1];
+		float totalCents = (float) oct * period + degCents;
+		float eqCents = (float) (n - rootNote) * 100.0f;
+		m_CustomSCLCents[n] = totalCents - eqCents;
+	}
+	m_bHasCustomSCL = TRUE;
+	strncpy (m_CustomSCLName, foundName, sizeof (m_CustomSCLName) - 1);
+	m_CustomSCLName[sizeof (m_CustomSCLName) - 1] = '\0';
+	strncpy (m_UIState.MicroCustomName, m_CustomSCLName, sizeof (m_UIState.MicroCustomName) - 1);
+	m_UIState.MicroCustomName[sizeof (m_UIState.MicroCustomName) - 1] = '\0';
+	m_nMicroScale = 12u;
+	m_UIState.nMicroScale = 12u;
+	ApplyMicroTuning ();
+	CString msg; msg.Format ("Loaded %s (%u notes)", foundName, nDeg);
+	ShowToast ((const char *) msg, FALSE);
+	return TRUE;
 }
 
 boolean CKernel::LoadBanksFromSD (void)
@@ -2346,7 +2620,7 @@ void CKernel::HandleEncoderDelta (int nIndex, int nDelta)
 			if (autoM != ModalNone)
 			{
 				m_UIState.Modal = autoM;
-				m_nAutoModalUs = 2000000u;
+				m_nAutoModalUs = m_nModalTimeoutDs * 100000u;
 				m_bUIChanged = TRUE;
 			}
 		}
@@ -2354,15 +2628,15 @@ void CKernel::HandleEncoderDelta (int nIndex, int nDelta)
 		{
 			if (m_UIState.Modal == autoM)
 			{
-				// Same encoder: keep manual (0) if opened via touch, else refresh 2 s timer
-				if (m_nAutoModalUs > 0) m_nAutoModalUs = 2000000u;
+				// Same encoder: keep manual (0) if opened via touch, else refresh configured timer
+				if (m_nAutoModalUs > 0) m_nAutoModalUs = m_nModalTimeoutDs * 100000u;
 				m_bUIChanged = TRUE;
 			}
 			else
 			{
 				// Different encoder: close current quick modal, open new one in encoder mode if any
 				m_UIState.Modal = autoM;
-				m_nAutoModalUs = (autoM != ModalNone) ? 2000000u : 0u;
+				m_nAutoModalUs = (autoM != ModalNone) ? (m_nModalTimeoutDs * 100000u) : 0u;
 				m_bUIChanged = TRUE;
 			}
 		}
@@ -2388,13 +2662,13 @@ void CKernel::HandleEncoderDelta (int nIndex, int nDelta)
 				m_UIState.nPickTop  = ((unsigned) next / 16u) * 16u;
 				if (m_UIState.Modal == ModalPatchPicker)
 				{
-					// Already open: keep manual (0) if opened via touch, else refresh 2 s timer
-					if (m_nAutoModalUs > 0) m_nAutoModalUs = 2000000u;
+					// Already open: keep manual (0) if opened via touch, else refresh configured timer
+					if (m_nAutoModalUs > 0) m_nAutoModalUs = m_nModalTimeoutDs * 100000u;
 				}
 				else
 				{
 					m_UIState.Modal = ModalPatchPicker;
-					m_nAutoModalUs = 2000000u;
+					m_nAutoModalUs = m_nModalTimeoutDs * 100000u;
 				}
 				m_bUIChanged = TRUE;
 			}
@@ -2972,6 +3246,33 @@ boolean CKernel::Initialize (void)
 			if (m_bSDReady)
 			{
 				LoadPrefsFromSD ();
+				// Detect warm software reboot vs cold power-on via SD:/ESSOSRBT.FLG
+				boolean bWarmReboot = FALSE;
+				{
+					CPartitionManager PM (&m_EMMC, "emmc1");
+					if (PM.Initialize ())
+					{
+						CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+						if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+						if (pPart != 0)
+						{
+							CFATFileSystem FS;
+							if (FS.Mount (pPart))
+							{
+								unsigned h = FS.FileOpen ("ESSOSRBT.FLG");
+								if (h != 0)
+								{
+									bWarmReboot = TRUE;
+									FS.FileClose (h);
+									FS.FileDelete ("ESSOSRBT.FLG");
+								}
+								FS.UnMount ();
+							}
+						}
+					}
+				}
+				m_nTDMShift = bWarmReboot ? 6u : 2u;
+				m_UIState.nTDMShift = m_nTDMShift;
 				if (LoadBanksFromSD ())
 				{
 					SetStatusToast (I18nT (m_Lang, K_TOAST_SD_LOADED));
@@ -2990,6 +3291,7 @@ boolean CKernel::Initialize (void)
 		asm volatile ("mrs %0, fpcr" : "=r" (fpcr));
 		__atomic_store_n (&m_Workers.m_nMasterFPCR, fpcr, __ATOMIC_RELEASE);
 		ApplyPatchDefaults ();
+		ApplyMicroTuning ();
 
 		// Start Cores 1, 2, 3 (each initializes its own per-core TLS synth!)
 		bOK = m_Workers.Initialize ();
@@ -3456,6 +3758,53 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 	else if (nRes == UIActDACSync)
 	{
 		ResyncDAC ();
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActModalTimeoutNext)
+	{
+		static const unsigned s_MtOpts[5] = { 10u, 15u, 20u, 25u, 30u };
+		unsigned cur = 2;
+		for (unsigned i = 0; i < 5; i++) if (s_MtOpts[i] == m_nModalTimeoutDs) { cur = i; break; }
+		m_nModalTimeoutDs = s_MtOpts[(cur + 1u) % 5u];
+		m_UIState.nModalTimeoutDs = m_nModalTimeoutDs;
+		SavePrefsToSD ();
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMasterTuneNext)
+	{
+		m_nMasterTuneIdx = (m_nMasterTuneIdx + 1u) % 5u;
+		m_UIState.nMasterTuneIdx = m_nMasterTuneIdx;
+		ApplyMicroTuning ();
+		SavePrefsToSD ();
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMicroScaleSet)
+	{
+		unsigned sc = (unsigned) outVal;
+		if (sc == 12u && !m_bHasCustomSCL)
+		{
+			LoadSCLFromUSB ();
+		}
+		else if (sc <= 12u)
+		{
+			m_nMicroScale = sc;
+			m_UIState.nMicroScale = sc;
+			ApplyMicroTuning ();
+			if (sc < 12u) SavePrefsToSD ();
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMicroRootNext)
+	{
+		m_nMicroRoot = (m_nMicroRoot + 1u) % 12u;
+		m_UIState.nMicroRoot = m_nMicroRoot;
+		ApplyMicroTuning ();
+		SavePrefsToSD ();
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMicroLoadSCL)
+	{
+		LoadSCLFromUSB ();
 		m_bUIChanged = TRUE;
 	}
 	else if (nRes == UIActMidiSaverToggle)

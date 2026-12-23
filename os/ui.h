@@ -247,6 +247,10 @@ struct TUIState
 	unsigned	nFiltSub;	 // 0 = MAIN, 1 = ADV
 	unsigned	nLfoSub;	 // 0 = MAIN, 1 = MOD, 2 = CLK
 	unsigned	nArpSub;	 // 0 = ARP, 1 = VOICE, 2 = VEL
+	boolean		bHelpMode;	 // TRUE when circular (?) help button is active
+	boolean		bHelpOpen;	 // TRUE when contextual help popup is visible
+	char		HelpTitle[48];
+	char		HelpBody[320];
 	unsigned	nMasterTuneIdx;	 // 0=415, 1=432, 2=440, 3=442, 4=444 Hz
 	unsigned	nMicroScale;	 // 0..11 built-in, 12 = custom .SCL
 	unsigned	nMicroRoot;	 // 0..11 (C..B)

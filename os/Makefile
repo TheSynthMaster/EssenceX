@@ -4,7 +4,7 @@
 CIRCLEHOME = ../external/circle
 INFEKT_ENG = ../external/InfeKt-FM1/firmware/cleaner/engine
 
-OBJS	= main.o kernel.o ui.o i18n.o edit_ctx.o seq.o \
+OBJS	= main.o kernel.o ui.o i18n.o help.o edit_ctx.o seq.o \
 	  $(INFEKT_ENG)/synth.o \
 	  $(INFEKT_ENG)/sy_voice.o \
 	  $(INFEKT_ENG)/sy_tables.o \

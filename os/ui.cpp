@@ -3,6 +3,7 @@
 //          Persistent PART 1..4 selector + Contextual 6-Encoder Strip [1]..[6]
 //
 #include "ui.h"
+#include "help.h"
 #include <circle/string.h>
 
 // ============================================================================
@@ -773,17 +774,24 @@ void CEssenceUI::DrawHeader (const TUIState &State)
 		DrawPillButton (520, 7, 100, 28, T (K_GLO_SUB_MIDI),   State.nGloSub == 2, COL_GREEN);
 	}
 
-	// BPM + wider L/R meters
+	// BPM + compact L/R meters + persistent circular (?) Help button (top-right on EVERY page)
 	CString bpm;
 	bpm.Format ("%u BPM", State.pSeq ? State.pSeq->GetBPM () : State.nBPM);
-	m_pG->DrawText (632, 14, COL_TXT_DIM, (const char *) bpm);
+	m_pG->DrawText (624, 14, COL_TXT_DIM, (const char *) bpm);
 
-	unsigned mL = (State.nPeakL * 78u) / 100u;
-	unsigned mR = (State.nPeakR * 78u) / 100u;
-	m_pG->DrawRect (710, 12, 78, 7, COL_BG);
-	m_pG->DrawRect (710, 23, 78, 7, COL_BG);
-	if (mL > 0) m_pG->DrawRect (710, 12, mL, 7, mL > 65 ? COL_RED : COL_GREEN);
-	if (mR > 0) m_pG->DrawRect (710, 23, mR, 7, mR > 65 ? COL_RED : COL_GREEN);
+	unsigned mL = (State.nPeakL * 56u) / 100u;
+	unsigned mR = (State.nPeakR * 56u) / 100u;
+	m_pG->DrawRect (694, 12, 56, 7, COL_BG);
+	m_pG->DrawRect (694, 23, 56, 7, COL_BG);
+	if (mL > 0) m_pG->DrawRect (694, 12, mL, 7, mL > 46 ? COL_RED : COL_GREEN);
+	if (mR > 0) m_pG->DrawRect (694, 23, mR, 7, mR > 46 ? COL_RED : COL_GREEN);
+
+	// Circular (?) Help icon centered at (777, 21), r = 14
+	T2DColor hcBg = State.bHelpMode ? COL_AMBER : COL_CARD_BG;
+	T2DColor hcOl = State.bHelpMode ? COL_AMBER : COL_CYAN;
+	m_pG->DrawCircle (777, 21, 14, hcBg);
+	m_pG->DrawCircleOutline (777, 21, 14, hcOl);
+	m_pG->DrawText (777, 14, State.bHelpMode ? COL_BLACK : COL_CYAN, "?", C2DGraphics::AlignCenter);
 }
 
 void CEssenceUI::DrawEncoderStrip (const TUIState &State)
@@ -2512,7 +2520,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v10.1");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v10.2");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -3254,6 +3262,49 @@ void CEssenceUI::Draw (const TUIState &State)
 	DrawTabBar (State);
 	DrawToast (State);
 	DrawModal (State);
+
+	// Help Mode visual indicator & contextual Help popup overlay
+	if (State.bHelpMode)
+	{
+		m_pG->DrawRectOutline (0, 0, 800, 480, COL_AMBER);
+		m_pG->DrawRectOutline (1, 1, 798, 478, COL_AMBER);
+	}
+	if (State.bHelpOpen)
+	{
+		m_pG->DrawRect (70, 96, 660, 250, COLOR2D (12, 18, 28));
+		m_pG->DrawRectOutline (70, 96, 660, 250, COL_AMBER);
+		m_pG->DrawRect (70, 96, 660, 38, COLOR2D (28, 38, 56));
+		m_pG->DrawCircle (96, 115, 11, COL_AMBER);
+		m_pG->DrawText (96, 108, COL_BLACK, "?", C2DGraphics::AlignCenter);
+		m_pG->DrawText (118, 108, COL_AMBER, State.HelpTitle);
+
+		// Simple word-wrap into ~64 chars/line inside body card
+		const char *p = State.HelpBody;
+		int ly = 156;
+		while (*p && ly < 280)
+		{
+			char line[72];
+			unsigned n = 0;
+			unsigned lastSpace = 0;
+			while (p[n] && n < 66)
+			{
+				if (p[n] == ' ') lastSpace = n;
+				line[n] = p[n];
+				n++;
+			}
+			if (p[n] != '\0' && lastSpace > 16)
+			{
+				n = lastSpace;
+			}
+			line[n] = '\0';
+			m_pG->DrawText (94, ly, COL_TXT, line);
+			ly += 22;
+			p += n;
+			while (*p == ' ') p++;
+		}
+		DrawPillButton (330, 294, 140, 36, T (K_CLOSE), TRUE, COL_AMBER);
+	}
+
 	DrawMouseCursor (State);
 	m_pG->UpdateDisplay ();
 }
@@ -3419,6 +3470,28 @@ boolean CEssenceUI::NudgeSelectedKnob (TUIState &State, int nDelta, int &outByte
 
 int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int &outByte, int &outVal)
 {
+	// Contextual Help popup closes on any tap
+	if (State.bHelpOpen)
+	{
+		State.bHelpOpen = FALSE;
+		return UIActRedraw;
+	}
+	// Persistent top-right circular (?) Help button (x=756..799, y=0..43)
+	if (nY < 44 && nX >= 756)
+	{
+		State.bHelpMode = !State.bHelpMode;
+		State.bHelpOpen = FALSE;
+		return UIActRedraw;
+	}
+	// Help Mode intercepts EVERY tap on any screen/tab/sub-tab/element
+	if (State.bHelpMode)
+	{
+		HelpResolve (State, nX, nY, State.HelpTitle, sizeof (State.HelpTitle),
+			     State.HelpBody, sizeof (State.HelpBody));
+		State.bHelpOpen = TRUE;
+		return UIActRedraw;
+	}
+
 	// Modal confirmation intercepts ALL touches!
 	if (State.Modal != ModalNone)
 	{

@@ -70,14 +70,14 @@ static const char *const s_ArpMode[7]  = { "OFF", "UP", "DN", "U/D", "DNU", "RND
 static const char *const s_DrMode[5]   = { "OFF", "REV", "DLY", "D+R", "SHM" };
 static const char *const s_DivNames[5] = { "1/4", "1/2", "1x", "2x", "4x" };
 
-// Badge colors for physical encoders [1]..[6]
+// Badge colors for physical encoders [1]..[6] (Orange, White, Green, Gray, Light Blue, Black)
 static const T2DColor s_BadgeCols[6] = {
-	COLOR2D (  0, 212, 255),	// [1] Cyan
-	COLOR2D (  0, 172, 255),	// [2] Azure
-	COLOR2D ( 34, 229, 122),	// [3] Green
-	COLOR2D (255, 176,  32),	// [4] Amber
-	COLOR2D (255, 110,  64),	// [5] Coral
-	COLOR2D (180, 120, 255)		// [6] Violet
+	COLOR2D (255, 140,   0),	// [1] Orange  (Arancione)
+	COLOR2D (245, 245, 245),	// [2] White   (Bianco)
+	COLOR2D ( 34, 229, 122),	// [3] Green   (Verde)
+	COLOR2D (148, 156, 168),	// [4] Gray    (Grigio)
+	COLOR2D (  0, 196, 255),	// [5] Sky     (Azzurro)
+	COLOR2D ( 18,  20,  24)		// [6] Black   (Nero)
 };
 
 // Verified Virus/InfeKt Mod Matrix slots (synth.c:2798-2799)
@@ -683,12 +683,16 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 // ============================================================================
 void CEssenceUI::DrawBadge (int x, int y, unsigned nNum, boolean bActive)
 {
-	T2DColor c = s_BadgeCols[nNum % 6];
+	unsigned idx = nNum % 6;
+	boolean bBlack = (idx == 5);
+	T2DColor c = s_BadgeCols[idx];
+	T2DColor ol = bBlack ? COL_TXT : c;
 	m_pG->DrawRect (x, y, 18, 16, bActive ? c : COL_BLUE_DARK);
-	if (!bActive) m_pG->DrawRectOutline (x, y, 18, 16, c);
+	if (!bActive || bBlack) m_pG->DrawRectOutline (x, y, 18, 16, ol);
 	CString s;
-	s.Format ("%u", (nNum % 6) + 1);
-	m_pG->DrawText (x + 9, y + 1, bActive ? COL_BG : c, (const char *) s, C2DGraphics::AlignCenter);
+	s.Format ("%u", idx + 1);
+	T2DColor tc = bActive ? (bBlack ? COL_TXT : COL_BLACK) : ol;
+	m_pG->DrawText (x + 9, y + 1, tc, (const char *) s, C2DGraphics::AlignCenter);
 }
 
 void CEssenceUI::DrawBarGauge (int x, int y, int w, int h, int val, int minV, int maxV,
@@ -860,6 +864,30 @@ void CEssenceUI::DrawLFOWave (int x, int y, int w, int h, u8 ucShape, T2DColor C
 // ============================================================================
 // Persistent Header (y=0..42), 6-Encoder Strip (y=374..431), Nav Bar (y=434..479)
 // ============================================================================
+static void DrawProHelpIcon (C2DGraphics *pG, int cx, int cy, boolean bActive)
+{
+	// Outer recessed hardware bezel & subtle glow halo when active
+	pG->DrawCircle (cx, cy, 15, bActive ? COLOR2D (96, 62, 10) : COLOR2D (10, 14, 20));
+	// Inner disc fill
+	T2DColor fill = bActive ? COL_AMBER : COLOR2D (26, 40, 60);
+	T2DColor rim  = bActive ? COLOR2D (255, 224, 130) : COL_CYAN;
+	T2DColor ink  = bActive ? COL_BLACK : COLOR2D (235, 248, 255);
+	pG->DrawCircle (cx, cy, 13, fill);
+	pG->DrawCircleOutline (cx, cy, 13, rim);
+	pG->DrawCircleOutline (cx, cy, 12, bActive ? COL_AMBER : COLOR2D (20, 110, 150));
+
+	// Subtle top specular highlight
+	pG->DrawLine (cx - 5, cy - 10, cx + 4, cy - 10, bActive ? COLOR2D (255, 240, 185) : COLOR2D (80, 185, 220));
+
+	// Crisp centered geometric '?' (2px thick, balanced optically inside r=13)
+	pG->DrawRect (cx - 3, cy - 7, 6, 2, ink);
+	pG->DrawRect (cx - 5, cy - 5, 2, 2, ink);
+	pG->DrawRect (cx + 3, cy - 5, 2, 3, ink);
+	pG->DrawRect (cx + 1, cy - 2, 2, 2, ink);
+	pG->DrawRect (cx - 1, cy,     2, 3, ink);
+	pG->DrawRect (cx - 1, cy + 5, 2, 2, ink);
+}
+
 void CEssenceUI::DrawHeader (const TUIState &State)
 {
 	m_pG->DrawRect (0, 0, 800, 42, COL_HDR_BG);
@@ -918,12 +946,8 @@ void CEssenceUI::DrawHeader (const TUIState &State)
 	if (mL > 0) m_pG->DrawRect (694, 12, mL, 7, mL > 46 ? COL_RED : COL_GREEN);
 	if (mR > 0) m_pG->DrawRect (694, 23, mR, 7, mR > 46 ? COL_RED : COL_GREEN);
 
-	// Circular (?) Help icon centered at (777, 21), r = 14
-	T2DColor hcBg = State.bHelpMode ? COL_AMBER : COL_CARD_BG;
-	T2DColor hcOl = State.bHelpMode ? COL_AMBER : COL_CYAN;
-	m_pG->DrawCircle (777, 21, 14, hcBg);
-	m_pG->DrawCircleOutline (777, 21, 14, hcOl);
-	m_pG->DrawText (777, 14, State.bHelpMode ? COL_BLACK : COL_CYAN, "?", C2DGraphics::AlignCenter);
+	// Circular (?) Help icon centered at (777, 21)
+	DrawProHelpIcon (m_pG, 777, 21, State.bHelpMode);
 }
 
 void CEssenceUI::DrawEncoderStrip (const TUIState &State)
@@ -1378,21 +1402,23 @@ static const TSubParam s_FiltAdvParams[6] = {
 };
 
 static const TSubParam s_LfoModParams[16] = {
+	// Left column box: LFO 1 (all 8)
 	{ "L1 ENV",      69,   1, FALSE, 0 },
-	{ "L2 ENV",      81,   1, FALSE, 1 },
 	{ "L1 MODE",     70,   1, FALSE, 0 },
-	{ "L2 MODE",     82,   1, FALSE, 1 },
 	{ "L1 KEYTRK",   72, 127, FALSE, 0 },
-	{ "L2 KEYTRK",   84, 127, FALSE, 1 },
 	{ "L1 TRIG",     73, 127, FALSE, 0 },
-	{ "L2 TRIG",     85, 127, FALSE, 1 },
 	{ "L1->OSC2",    75, 127, TRUE,  0 },
-	{ "L2->FM",      87, 127, TRUE,  1 },
 	{ "L1->PW",      76, 127, TRUE,  0 },
-	{ "L2->CUT1",    88, 127, TRUE,  1 },
 	{ "L1->RESO",    77, 127, TRUE,  0 },
-	{ "L2->CUT2",    89, 127, TRUE,  1 },
 	{ "L1->FGAIN",   78, 127, TRUE,  0 },
+	// Right column box: LFO 2 (all 8)
+	{ "L2 ENV",      81,   1, FALSE, 1 },
+	{ "L2 MODE",     82,   1, FALSE, 1 },
+	{ "L2 KEYTRK",   84, 127, FALSE, 1 },
+	{ "L2 TRIG",     85, 127, FALSE, 1 },
+	{ "L2->FM",      87, 127, TRUE,  1 },
+	{ "L2->CUT1",    88, 127, TRUE,  1 },
+	{ "L2->CUT2",    89, 127, TRUE,  1 },
 	{ "L2->PAN",     90, 127, TRUE,  1 }
 };
 
@@ -1487,10 +1513,11 @@ static void DrawSubParamGrid (C2DGraphics *pG, const TUIState &State, const TSub
 	}
 
 	const TKnobDef *pActiveKnobs = GetCtxKnobs (State);
+	unsigned nLeft = (nCount + 1u) >> 1u;
 	for (unsigned i = 0; i < nCount; i++)
 	{
-		unsigned col = i & 1u;
-		unsigned row = i >> 1u;
+		unsigned col = (i < nLeft) ? 0u : 1u;
+		unsigned row = (i < nLeft) ? i : (i - nLeft);
 		int x = (col == 0) ? 14 : 406;
 		int y = (int) (y0 + row * rowH);
 		const TSubParam &p = pItems[i];
@@ -1510,13 +1537,15 @@ static void DrawSubParamGrid (C2DGraphics *pG, const TUIState &State, const TSub
 		pG->DrawRect (x, y, 380, (int) rowH - 5, encNum >= 0 ? COLOR2D (26, 32, 42) : COL_CARD_BG);
 		pG->DrawRectOutline (x, y, 380, (int) rowH - 5, encNum >= 0 ? COL_BORDER_SEL : COL_BORDER);
 
-		// Encoder badge [1..6] when active
+		// Encoder badge [1..6] when active (exact hardware colors incl. white outline on black [6])
 		int tx = x + 10;
 		if (encNum >= 0)
 		{
+			boolean bBlk = (encNum == 5);
 			pG->DrawRect (x + 5, y + ((int) rowH - 22) / 2, 16, 16, s_BadgeCols[encNum]);
+			if (bBlk) pG->DrawRectOutline (x + 5, y + ((int) rowH - 22) / 2, 16, 16, COL_TXT);
 			char nb[2] = { (char) ('1' + encNum), '\0' };
-			pG->DrawText (x + 13, y + ((int) rowH - 20) / 2, COL_BLACK, nb, C2DGraphics::AlignCenter);
+			pG->DrawText (x + 13, y + ((int) rowH - 20) / 2, bBlk ? COL_TXT : COL_BLACK, nb, C2DGraphics::AlignCenter);
 			tx = x + 26;
 		}
 		pG->DrawText (tx, y + ((int) rowH - 18) / 2, COL_TXT, p.pLbl);
@@ -1614,10 +1643,11 @@ static int HitSubParamGrid (TUIState &State, const TSubParam *pItems, unsigned n
 		}
 	}
 
+	unsigned nLeft = (nCount + 1u) >> 1u;
 	for (unsigned i = 0; i < nCount; i++)
 	{
-		unsigned col = i & 1u;
-		unsigned row = i >> 1u;
+		unsigned col = (i < nLeft) ? 0u : 1u;
+		unsigned row = (i < nLeft) ? i : (i - nLeft);
 		int x = (col == 0) ? 14 : 406;
 		int y = (int) (y0 + row * rowH);
 		if ((int) nX >= x && (int) nX <= x + 380 && (int) nY >= y && (int) nY <= y + (int) rowH - 5)
@@ -1694,17 +1724,21 @@ void CEssenceUI::DrawOscPage (const TUIState &State)
 	DrawPillButton (202, 54, 52, 22, "O3",            FALSE, COL_GREEN);
 	DrawOscWave (22, 82, 228, 76, State.Patch[17], State.Patch[18], COL_CYAN);
 
-	s.Format ("%s: %u", T (K_OSC_SHAPE), State.Patch[17]); m_pG->DrawText (22, 168, COL_TXT, (const char *) s);
+	s.Format ("%s: %u", T (K_OSC_SHAPE), State.Patch[17]); m_pG->DrawText (State.nSelOsc == 0 ? 44 : 22, 168, COL_TXT, (const char *) s);
+	if (State.nSelOsc == 0) DrawBadge (22, 167, 0, TRUE);
 	DrawBarGauge (22, 186, 228, 10, (int) State.Patch[17], 0, 127, FALSE, COL_CYAN);
 
-	s.Format ("%s: %u", T (K_OSC_PW), State.Patch[18]); m_pG->DrawText (22, 206, COL_TXT, (const char *) s);
+	s.Format ("%s: %u", T (K_OSC_PW), State.Patch[18]); m_pG->DrawText (State.nSelOsc == 0 ? 44 : 22, 206, COL_TXT, (const char *) s);
+	if (State.nSelOsc == 0) DrawBadge (22, 205, 1, TRUE);
 	DrawBarGauge (22, 224, 228, 10, (int) State.Patch[18], 0, 127, FALSE, COL_CYAN);
 
-	s.Format ("%s: %u", T (K_OSC_WAVE), State.Patch[19]); m_pG->DrawText (22, 244, COL_TXT, (const char *) s);
+	s.Format ("%s: %u", T (K_OSC_WAVE), State.Patch[19]); m_pG->DrawText (State.nSelOsc == 0 ? 44 : 22, 244, COL_TXT, (const char *) s);
+	if (State.nSelOsc == 0) DrawBadge (22, 243, 2, TRUE);
 	DrawBarGauge (22, 262, 228, 10, (int) State.Patch[19], 0, 127, FALSE, COL_GREEN);
 
 	char tb[12]; FormatSigned ((int) State.Patch[20] - 64, tb, 12);
-	s.Format ("%s: %s", T (K_OSC_SEMI), tb); m_pG->DrawText (22, 282, COL_TXT, (const char *) s);
+	s.Format ("%s: %s", T (K_OSC_SEMI), tb); m_pG->DrawText (State.nSelOsc == 0 ? 44 : 22, 282, COL_TXT, (const char *) s);
+	if (State.nSelOsc == 0) DrawBadge (22, 281, 3, TRUE);
 	DrawBarGauge (22, 300, 228, 10, (int) State.Patch[20], 0, 127, TRUE, COL_AMBER);
 	if (State.nSelOsc == 0) m_pG->DrawText (22, 328, COL_AMBER, "[1]SHP [2]PW [3]WAV [4]SEM");
 
@@ -1713,16 +1747,21 @@ void CEssenceUI::DrawOscPage (const TUIState &State)
 	m_pG->DrawText (286, 60, State.nSelOsc == 1 ? COL_AMBER : COL_GREEN, "OSC 2");
 	DrawOscWave (286, 82, 228, 76, State.Patch[22], State.Patch[23], COL_GREEN);
 
-	s.Format ("%s: %u", T (K_OSC_SHAPE), State.Patch[22]); m_pG->DrawText (286, 168, COL_TXT, (const char *) s);
+	s.Format ("%s: %u", T (K_OSC_SHAPE), State.Patch[22]); m_pG->DrawText (State.nSelOsc == 1 ? 308 : 286, 168, COL_TXT, (const char *) s);
+	if (State.nSelOsc == 1) DrawBadge (286, 167, 0, TRUE);
 	DrawBarGauge (286, 186, 228, 10, (int) State.Patch[22], 0, 127, FALSE, COL_GREEN);
 
-	s.Format ("%s: %u", T (K_OSC_PW), State.Patch[23]); m_pG->DrawText (286, 206, COL_TXT, (const char *) s);
+	s.Format ("%s: %u", T (K_OSC_PW), State.Patch[23]); m_pG->DrawText (State.nSelOsc == 1 ? 308 : 286, 206, COL_TXT, (const char *) s);
+	if (State.nSelOsc == 1) DrawBadge (286, 205, 1, TRUE);
 	DrawBarGauge (286, 224, 228, 10, (int) State.Patch[23], 0, 127, FALSE, COL_GREEN);
 
-	s.Format ("%s: %u", T (K_OSC_DETUNE), State.Patch[26]); m_pG->DrawText (286, 244, COL_TXT, (const char *) s);
+	s.Format ("%s: %u", T (K_OSC_DETUNE), State.Patch[26]); m_pG->DrawText (State.nSelOsc == 1 ? 308 : 286, 244, COL_TXT, (const char *) s);
+	if (State.nSelOsc == 1) DrawBadge (286, 243, 2, TRUE);
 	DrawBarGauge (286, 262, 228, 10, (int) State.Patch[26], 0, 127, FALSE, COL_CYAN);
 
-	s.Format ("%s: %u", T (K_OSC_FM_AMT), State.Patch[27]); m_pG->DrawText (286, 282, COL_CYAN, (const char *) s);
+	s.Format ("%s: %u", T (K_OSC_FM_AMT), State.Patch[27]); m_pG->DrawText ((State.nSelOsc == 1 || State.nSelOsc == 2) ? 308 : 286, 282, COL_CYAN, (const char *) s);
+	if (State.nSelOsc == 1) DrawBadge (286, 281, 3, TRUE);
+	else if (State.nSelOsc == 2) DrawBadge (286, 281, 4, TRUE);
 	DrawBarGauge (286, 300, 228, 10, (int) State.Patch[27], 0, 127, FALSE, COL_AMBER);
 	if (State.nSelOsc == 1) m_pG->DrawText (286, 328, COL_AMBER, "[1]SHP [2]PW [3]DET [4]FM");
 
@@ -1734,6 +1773,7 @@ void CEssenceUI::DrawOscPage (const TUIState &State)
 	boolean bFmOn = (fmAmt > 0);
 	m_pG->DrawRect (550, 88, 228, 44, bFmOn ? COLOR2D (38, 30, 12) : COL_BG);
 	m_pG->DrawRectOutline (550, 88, 228, 44, bFmOn ? COL_AMBER : COL_BORDER);
+	if (State.nSelOsc == 2) DrawBadge (554, 92, 5, TRUE);
 	m_pG->DrawText (664, 94, bFmOn ? COL_AMBER : COL_TXT_DIM,
 			fmMode == 3 ? "NOISE -> FM -> OSC2" : "OSC1 -> FM -> OSC2",
 			C2DGraphics::AlignCenter);
@@ -1742,16 +1782,20 @@ void CEssenceUI::DrawOscPage (const TUIState &State)
 			(const char *) fmInfo, C2DGraphics::AlignCenter);
 
 	char bb[12]; FormatSigned ((int) State.Patch[33] - 64, bb, 12);
-	s.Format ("%s: %s", T (K_OSC_BAL), bb); m_pG->DrawText (550, 168, COL_TXT, (const char *) s);
+	s.Format ("%s: %s", T (K_OSC_BAL), bb); m_pG->DrawText (State.nSelOsc == 2 ? 572 : 550, 168, COL_TXT, (const char *) s);
+	if (State.nSelOsc == 2) DrawBadge (550, 167, 0, TRUE);
 	DrawBarGauge (550, 186, 228, 10, (int) State.Patch[33], 0, 127, TRUE, COL_CYAN);
 
-	s.Format ("%s: %u", T (K_OSC_SUB_LVL), State.Patch[34]); m_pG->DrawText (550, 206, COL_TXT, (const char *) s);
+	s.Format ("%s: %u", T (K_OSC_SUB_LVL), State.Patch[34]); m_pG->DrawText (State.nSelOsc == 2 ? 572 : 550, 206, COL_TXT, (const char *) s);
+	if (State.nSelOsc == 2) DrawBadge (550, 205, 1, TRUE);
 	DrawBarGauge (550, 224, 228, 10, (int) State.Patch[34], 0, 127, FALSE, COL_AMBER);
 
-	s.Format ("%s: %u", T (K_OSC_NOISE), State.Patch[37]); m_pG->DrawText (550, 244, COL_TXT, (const char *) s);
+	s.Format ("%s: %u", T (K_OSC_NOISE), State.Patch[37]); m_pG->DrawText (State.nSelOsc == 2 ? 572 : 550, 244, COL_TXT, (const char *) s);
+	if (State.nSelOsc == 2) DrawBadge (550, 243, 2, TRUE);
 	DrawBarGauge (550, 262, 228, 10, (int) State.Patch[37], 0, 127, FALSE, COL_GREEN);
 
-	s.Format ("%s: %u", T (K_OSC_DRIVE), State.Patch[36]); m_pG->DrawText (550, 282, COL_RED, (const char *) s);
+	s.Format ("%s: %u", T (K_OSC_DRIVE), State.Patch[36]); m_pG->DrawText (State.nSelOsc == 2 ? 572 : 550, 282, COL_RED, (const char *) s);
+	if (State.nSelOsc == 2) DrawBadge (550, 281, 3, TRUE);
 	DrawBarGauge (550, 300, 228, 10, (int) State.Patch[36], 0, 127, FALSE, COL_RED);
 	if (State.nSelOsc == 2) m_pG->DrawText (550, 328, COL_AMBER, "[1]BAL [2]SUB [3]NOIS [4]DRV");
 }
@@ -1778,10 +1822,13 @@ void CEssenceUI::DrawFiltPage (const TUIState &State)
 	DrawPillButton (278, 54, 94, 24, bLink ? "LINK: ON" : "LINK: OFF", bLink, COL_AMBER);
 	CString m1; m1.Format ("F1: %s", s_Flt1Modes[State.Patch[51] & 7]);
 	DrawPillButton (380, 54, 110, 24, (const char *) m1, State.Patch[51] != 6, State.Patch[51] == 5 || State.Patch[51] == 7 ? COL_AMBER : COL_CYAN);
+	if (State.nSelFilt == 0) DrawBadge (383, 58, 4, TRUE);
 	CString m2; m2.Format ("F2: %s", s_FltModes[State.Patch[52] & 3]);
 	DrawPillButton (500, 54, 110, 24, (const char *) m2, TRUE, COL_GREEN);
+	if (State.nSelFilt == 1) DrawBadge (503, 58, 4, TRUE);
 	CString rt; rt.Format ("%s: %s", T (K_FILT_ROUTING), s_FltRout[State.Patch[53] & 3]);
 	DrawPillButton (620, 54, 154, 24, (const char *) rt, TRUE, COL_AMBER);
+	DrawBadge (623, 58, 5, TRUE);
 
 	DrawFilterCurve (24, 84, 366, 130, State.Patch[40], State.Patch[42], State.Patch[51] & 7, COL_CYAN);
 	if (State.nSelFilt == 0) m_pG->DrawRectOutline (23, 83, 368, 132, COL_AMBER);
@@ -1793,13 +1840,17 @@ void CEssenceUI::DrawFiltPage (const TUIState &State)
 	// FILTER 1 (selectable — ALL 4 parameters touch-draggable!)
 	DrawSelCard (10, 238, 384, 126, State.nSelFilt == 0, COL_CYAN);
 	m_pG->DrawText (24, 246, State.nSelFilt == 0 ? COL_AMBER : COL_CYAN, T (K_FILT_1));
-	s.Format ("%s: %u", T (K_FILT_CUTOFF), State.Patch[40]); m_pG->DrawText (24, 268, COL_TXT, (const char *) s);
+	s.Format ("%s: %u", T (K_FILT_CUTOFF), State.Patch[40]); m_pG->DrawText (State.nSelFilt == 0 ? 46 : 24, 268, COL_TXT, (const char *) s);
+	if (State.nSelFilt == 0) DrawBadge (24, 267, 0, TRUE);
 	DrawBarGauge (24, 286, 170, 10, (int) State.Patch[40], 0, 127, FALSE, COL_CYAN);
-	s.Format ("%s: %u", T (K_FILT_RESO), State.Patch[42]); m_pG->DrawText (208, 268, COL_TXT, (const char *) s);
+	s.Format ("%s: %u", T (K_FILT_RESO), State.Patch[42]); m_pG->DrawText (State.nSelFilt == 0 ? 230 : 208, 268, COL_TXT, (const char *) s);
+	if (State.nSelFilt == 0) DrawBadge (208, 267, 1, TRUE);
 	DrawBarGauge (208, 286, 170, 10, (int) State.Patch[42], 0, 127, FALSE, COL_CYAN);
-	s.Format ("%s: %u", T (K_FILT_ENV_AMT), State.Patch[44]); m_pG->DrawText (24, 308, COL_TXT, (const char *) s);
+	s.Format ("%s: %u", T (K_FILT_ENV_AMT), State.Patch[44]); m_pG->DrawText (State.nSelFilt == 0 ? 46 : 24, 308, COL_TXT, (const char *) s);
+	if (State.nSelFilt == 0) DrawBadge (24, 307, 2, TRUE);
 	DrawBarGauge (24, 326, 170, 10, (int) State.Patch[44], 0, 127, FALSE, COL_AMBER);
-	s.Format ("%s: %d", T (K_FILT_KEY_TRK), (int) State.Patch[46] - 64); m_pG->DrawText (208, 308, COL_TXT, (const char *) s);
+	s.Format ("%s: %d", T (K_FILT_KEY_TRK), (int) State.Patch[46] - 64); m_pG->DrawText (State.nSelFilt == 0 ? 230 : 208, 308, COL_TXT, (const char *) s);
+	if (State.nSelFilt == 0) DrawBadge (208, 307, 3, TRUE);
 	DrawBarGauge (208, 326, 170, 10, (int) State.Patch[46], 0, 127, TRUE, COL_GREEN);
 
 	// FILTER 2 / SAT (selectable — ALL 4 parameters touch-draggable!)
@@ -1809,13 +1860,17 @@ void CEssenceUI::DrawFiltPage (const TUIState &State)
 		s.Format ("%s: %d", T (K_FILT_CUT_OFS), (int) State.Patch[41] - 64);
 	else
 		s.Format ("%s: %u", T (K_FILT_CUTOFF), State.Patch[41]);
-	m_pG->DrawText (420, 268, COL_TXT, (const char *) s);
+	m_pG->DrawText (State.nSelFilt == 1 ? 442 : 420, 268, COL_TXT, (const char *) s);
+	if (State.nSelFilt == 1) DrawBadge (420, 267, 0, TRUE);
 	DrawBarGauge (420, 286, 170, 10, (int) State.Patch[41], 0, 127, bLink, COL_GREEN);
-	s.Format ("%s: %u", T (K_FILT_RESO), State.Patch[43]); m_pG->DrawText (604, 268, COL_TXT, (const char *) s);
+	s.Format ("%s: %u", T (K_FILT_RESO), State.Patch[43]); m_pG->DrawText (State.nSelFilt == 1 ? 626 : 604, 268, COL_TXT, (const char *) s);
+	if (State.nSelFilt == 1) DrawBadge (604, 267, 1, TRUE);
 	DrawBarGauge (604, 286, 170, 10, (int) State.Patch[43], 0, 127, FALSE, COL_GREEN);
-	s.Format ("%s: %d", T (K_FILT_BAL), (int) State.Patch[48] - 64); m_pG->DrawText (420, 308, COL_TXT, (const char *) s);
+	s.Format ("%s: %d", T (K_FILT_BAL), (int) State.Patch[48] - 64); m_pG->DrawText (State.nSelFilt == 1 ? 442 : 420, 308, COL_TXT, (const char *) s);
+	if (State.nSelFilt == 1) DrawBadge (420, 307, 2, TRUE);
 	DrawBarGauge (420, 326, 170, 10, (int) State.Patch[48], 0, 127, TRUE, COL_CYAN);
-	s.Format ("%s: %u", T (K_FILT_DRIVE_SAT), State.Patch[36]); m_pG->DrawText (604, 308, COL_RED, (const char *) s);
+	s.Format ("%s: %u", T (K_FILT_DRIVE_SAT), State.Patch[36]); m_pG->DrawText (State.nSelFilt == 1 ? 626 : 604, 308, COL_RED, (const char *) s);
+	if (State.nSelFilt == 1) DrawBadge (604, 307, 3, TRUE);
 	DrawBarGauge (604, 326, 170, 10, (int) State.Patch[36], 0, 127, FALSE, COL_RED);
 }
 
@@ -1831,9 +1886,10 @@ void CEssenceUI::DrawEnvPage (const TUIState &State)
 	for (unsigned k = 0; k < 5; k++)
 	{
 		int ry = 72 + (int) k * 24;
+		if (State.nSelEnv == 0) DrawBadge (458, ry + 2, k, TRUE);
 		if (k == 3) s.Format ("%s %d", aLbl[k], (int) State.Patch[aBytes[k]] - 64);
 		else        s.Format ("%s %u", aLbl[k], State.Patch[aBytes[k]]);
-		m_pG->DrawText (472, ry + 2, COL_TXT, (const char *) s);
+		m_pG->DrawText (State.nSelEnv == 0 ? 482 : 472, ry + 2, COL_TXT, (const char *) s);
 		DrawBarGauge (566, ry + 4, 204, 11, (int) State.Patch[aBytes[k]], 0, 127, k == 3, COL_GREEN);
 	}
 
@@ -1845,9 +1901,10 @@ void CEssenceUI::DrawEnvPage (const TUIState &State)
 	for (unsigned k = 0; k < 5; k++)
 	{
 		int ry = 234 + (int) k * 24;
+		if (State.nSelEnv == 1) DrawBadge (458, ry + 2, k, TRUE);
 		if (k == 3) s.Format ("%s %d", aLbl[k], (int) State.Patch[fBytes[k]] - 64);
 		else        s.Format ("%s %u", aLbl[k], State.Patch[fBytes[k]]);
-		m_pG->DrawText (472, ry + 2, COL_TXT, (const char *) s);
+		m_pG->DrawText (State.nSelEnv == 1 ? 482 : 472, ry + 2, COL_TXT, (const char *) s);
 		DrawBarGauge (566, ry + 4, 204, 11, (int) State.Patch[fBytes[k]], 0, 127, k == 3, COL_CYAN);
 	}
 }
@@ -1890,21 +1947,25 @@ void CEssenceUI::DrawLfoPage (const TUIState &State)
 		CString s;
 
 		s.Format ("%s: %u", T (K_LFO_RATE), State.Patch[lfoBytes[i][0]]);
-		m_pG->DrawText (x + 14, 168, COL_TXT, (const char *) s);
+		if (bSel) DrawBadge (x + 14, 167, 0, TRUE);
+		m_pG->DrawText (bSel ? x + 36 : x + 14, 168, COL_TXT, (const char *) s);
 		DrawBarGauge (x + 14, 186, 224, 10, (int) State.Patch[lfoBytes[i][0]], 0, 127, FALSE, lfoCols[i]);
 
 		s.Format ("%s: %s", T (K_LFO_SHAPE), s_LfoShp[State.Patch[lfoBytes[i][1]] % 6]);
-		m_pG->DrawText (x + 14, 206, COL_TXT, (const char *) s);
+		if (bSel) DrawBadge (x + 14, 205, 1, TRUE);
+		m_pG->DrawText (bSel ? x + 36 : x + 14, 206, COL_TXT, (const char *) s);
 		DrawBarGauge (x + 14, 224, 224, 10, (int) State.Patch[lfoBytes[i][1]] % 6, 0, 5, FALSE, lfoCols[i]);
 
 		s.Format ("%s: %u", i == 2 ? T (K_LFO_DEST) : T (K_LFO_SYM), State.Patch[lfoBytes[i][2]]);
-		m_pG->DrawText (x + 14, 244, COL_TXT, (const char *) s);
+		if (bSel) DrawBadge (x + 14, 243, 2, TRUE);
+		m_pG->DrawText (bSel ? x + 36 : x + 14, 244, COL_TXT, (const char *) s);
 		DrawBarGauge (x + 14, 262, 224, 10, (int) State.Patch[lfoBytes[i][2]], 0, 127, FALSE, lfoCols[i]);
 
 		char ab[12];
 		if (i == 2) { s.Format ("%s: %u", T (K_LFO_AMT), State.Patch[lfoBytes[i][3]]); }
 		else { FormatSigned ((int) State.Patch[lfoBytes[i][3]] - 64, ab, 12); s.Format ("%s: %s", T (K_LFO_AMT), ab); }
-		m_pG->DrawText (x + 14, 282, lfoCols[i], (const char *) s);
+		if (bSel) DrawBadge (x + 14, 281, 3, TRUE);
+		m_pG->DrawText (bSel ? x + 36 : x + 14, 282, lfoCols[i], (const char *) s);
 		DrawBarGauge (x + 14, 300, 224, 10, (int) State.Patch[lfoBytes[i][3]], 0, 127, i < 2, lfoCols[i]);
 	}
 }
@@ -1933,12 +1994,15 @@ void CEssenceUI::DrawModPage (const TUIState &State)
 		m_pG->DrawRect (18, y + 10, 9, 9, bAct ? COL_GREEN : COL_BORDER);
 		m_pG->DrawText (36, y + 7, bSel ? COL_CYAN : COL_TXT, ms.pName);
 
+		if (bSel) DrawBadge (98, y + 6, 0, TRUE);
 		CString ss; ss.Format ("%s: %s", T (K_MOD_SRC), GetModSrcName (src));
 		m_pG->DrawText (120, y + 7, src ? COL_TXT : COL_TXT_DIM, (const char *) ss);
 
+		if (bSel) DrawBadge (228, y + 6, 1, TRUE);
 		CString ds; ds.Format ("%s: D%03u", T (K_MOD_DST), (unsigned) dst);
 		m_pG->DrawText (250, y + 7, dst ? COL_CYAN : COL_TXT_DIM, (const char *) ds);
 
+		if (bSel) DrawBadge (358, y + 6, 2, TRUE);
 		DrawBarGauge (380, y + 8, 280, 13, (int) State.Patch[ms.ucAmt], 0, 127, TRUE, COL_CYAN);
 
 		char ab[12]; FormatSigned (amt, ab, 12);
@@ -2770,7 +2834,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v10.3");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v10.4");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -3524,8 +3588,7 @@ void CEssenceUI::Draw (const TUIState &State)
 		m_pG->DrawRect (70, 96, 660, 250, COLOR2D (12, 18, 28));
 		m_pG->DrawRectOutline (70, 96, 660, 250, COL_AMBER);
 		m_pG->DrawRect (70, 96, 660, 38, COLOR2D (28, 38, 56));
-		m_pG->DrawCircle (96, 115, 11, COL_AMBER);
-		m_pG->DrawText (96, 108, COL_BLACK, "?", C2DGraphics::AlignCenter);
+		DrawProHelpIcon (m_pG, 96, 115, TRUE);
 		m_pG->DrawText (118, 108, COL_AMBER, State.HelpTitle);
 
 		// Simple word-wrap into ~64 chars/line inside body card

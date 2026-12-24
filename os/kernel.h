@@ -219,6 +219,10 @@ private:
 	static const TPerfPartUI *GetPerfPart (unsigned nIdx, unsigned nPart);
 	static const char *GetPerfPartPatchName (unsigned nIdx, unsigned nPart, char *pBuf);
 	boolean LoadPrefsFromSD (void);
+	void BuildVelCurveLUT (unsigned nIdx, u8 outLUT[128]);
+	void ApplyVelCurve (unsigned nIdx);
+	boolean LoadVelCurvesFromSD (void);
+	boolean SaveVelCurvesToSD (void);
 	void ApplyMicroTuning (void);
 	boolean LoadSCLFromUSB (void);
 	void RecordMidiMonEvent (u8 ucStatus, u8 ucData1, u8 ucData2, u8 ucLen, u8 ucSource);

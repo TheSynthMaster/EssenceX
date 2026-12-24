@@ -64,7 +64,8 @@ enum TRenameTarget
 {
 	RenameNone = 0,
 	RenamePatch,
-	RenamePerf
+	RenamePerf,
+	RenameVelCurve
 };
 
 struct TKnobDef
@@ -242,7 +243,7 @@ struct TUIState
 	boolean		bPerfEnc6IsTR;	// Temporary assign of encoder [6] to active part TR
 	unsigned	nScreenSaverMin; // 0 = OFF, 1, 3, 5, 10 minutes
 	unsigned	nModalTimeoutDs; // 10, 15, 20, 25, 30 deciseconds (1.0..3.0 s)
-	unsigned	nGloSub;	 // 0 = GLOBAL, 1 = MICROTONALITY, 2 = MIDI MONITOR
+	unsigned	nGloSub;	 // 0 = GLOBAL, 1 = MICROTONALITY, 2 = MIDI MONITOR, 3 = VELOCITY CURVE
 	unsigned	nOscSub;	 // 0 = MAIN, 1 = EXTRA, 2 = OSC 3
 	unsigned	nFiltSub;	 // 0 = MAIN, 1 = ADV
 	unsigned	nLfoSub;	 // 0 = MAIN, 1 = MOD, 2 = CLK
@@ -257,6 +258,17 @@ struct TUIState
 	unsigned	nMicroRoot;	 // 0..11 (C..B)
 	char		MicroCustomName[24];
 	float		MicroCents12[12]; // active 12-note cent deviations (C..B) for display
+
+	// Velocity Curves (GLO -> VEL, SD:/ESSOSVEL.BIN)
+	unsigned	nVelCurveIdx;       // 0..5 built-in, 6..9 custom slot 0..3
+	unsigned	nVelCustomSel;      // 0..3 selected custom slot
+	u8		VelActiveLUT[128];  // live LUT applied to incoming MIDI NoteOn velocity
+	u8		VelCustomLUT[4][128]; // 4 saved custom drawable curves
+	char		VelCustomNames[4][16];
+	boolean		bVelDrawing;        // TRUE while finger is dragging on the curve graph
+	int		nVelLastX;          // last drawn MIDI in (0..127) for smooth interpolation
+	u8		nLastVelIn;         // last incoming MIDI NoteOn velocity (live dot)
+	u8		nLastVelOut;        // mapped output velocity (live dot)
 
 	// MIDI Monitor (GLO -> MIDI)
 	unsigned	nMidiMonFilterMask; // bitmask of MMF_* (default: all except MMF_CLK)
@@ -377,7 +389,11 @@ enum TUIAction
 	UIActMidiMonClear = 81,
 	UIActMidiMonLogToggle = 82,
 	UIActMidiMonHexToggle = 83,
-	UIActMidiMonPanic = 84
+	UIActMidiMonPanic = 84,
+	UIActVelCurveSet = 85,
+	UIActVelCustomSave = 86,
+	UIActVelCustomReset = 87,
+	UIActVelCustomDraw = 88
 };
 
 class CEssenceUI

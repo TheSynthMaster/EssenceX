@@ -929,9 +929,10 @@ void CEssenceUI::DrawHeader (const TUIState &State)
 	}
 	else if (State.Page == PageGlo)
 	{
-		DrawPillButton (318, 7, 96,  28, T (K_GLO_SUB_GLOBAL), State.nGloSub == 0, COL_CYAN);
-		DrawPillButton (419, 7, 96,  28, T (K_GLO_SUB_MICRO),  State.nGloSub == 1, COL_AMBER);
-		DrawPillButton (520, 7, 100, 28, T (K_GLO_SUB_MIDI),   State.nGloSub == 2, COL_GREEN);
+		DrawPillButton (318, 7, 72, 28, T (K_GLO_SUB_GLOBAL), State.nGloSub == 0, COL_CYAN);
+		DrawPillButton (394, 7, 72, 28, T (K_GLO_SUB_MICRO),  State.nGloSub == 1, COL_AMBER);
+		DrawPillButton (470, 7, 72, 28, T (K_GLO_SUB_VEL),    State.nGloSub == 3, COL_CYAN);
+		DrawPillButton (546, 7, 72, 28, T (K_GLO_SUB_MIDI),   State.nGloSub == 2, COL_GREEN);
 	}
 
 	// BPM + compact L/R meters + persistent circular (?) Help button (top-right on EVERY page)
@@ -2517,8 +2518,109 @@ static boolean MMUIPasses (const TUIState &st, const TMidiMonEntry &e)
 	return TRUE;
 }
 
+static const char *const s_VelPresetNames[6] = { "LINEAR", "SOFT", "HARD", "LOG", "EXP", "FIXED" };
+
+static void VelDrawPoint (TUIState &State, int mx, int my)
+{
+	// Graph box: x=24..360 (w=336), y=78..322 (h=244)
+	int vx = ((mx - 24) * 127) / 336;
+	int vy = 127 - (((my - 78) * 127) / 244);
+	if (vx < 1) vx = 1;
+	if (vx > 127) vx = 127;
+	if (vy < 1) vy = 1;
+	if (vy > 127) vy = 127;
+	if (State.nVelLastX >= 1 && State.nVelLastX != vx)
+	{
+		int x0 = State.nVelLastX;
+		int y0 = (int) State.VelActiveLUT[x0];
+		int step = (vx > x0) ? 1 : -1;
+		int span = (vx > x0) ? (vx - x0) : (x0 - vx);
+		for (int x = x0; x != vx; x += step)
+		{
+			int d = (x > x0) ? (x - x0) : (x0 - x);
+			int iy = y0 + ((vy - y0) * d) / span;
+			if (iy < 1) iy = 1;
+			if (iy > 127) iy = 127;
+			State.VelActiveLUT[x] = (u8) iy;
+		}
+	}
+	State.VelActiveLUT[vx] = (u8) vy;
+	State.VelActiveLUT[0] = 0;
+	State.nVelLastX = vx;
+}
+
 void CEssenceUI::DrawGloPage (const TUIState &State)
 {
+	if (State.nGloSub == 3)
+	{
+		boolean bCustom = (State.nVelCurveIdx >= 6u);
+		// Left card: Interactive X-Y Velocity Curve Graph
+		m_pG->DrawRect (10, 50, 362, 314, COL_CARD_BG);
+		m_pG->DrawRectOutline (10, 50, 362, 314, bCustom ? COL_AMBER : COL_CYAN);
+		CString hdr;
+		if (State.nVelCurveIdx < 6u) hdr.Format ("VEL: %s", s_VelPresetNames[State.nVelCurveIdx]);
+		else                         hdr.Format ("VEL: %s", State.VelCustomNames[State.nVelCurveIdx - 6u]);
+		m_pG->DrawText (24, 57, bCustom ? COL_AMBER : COL_CYAN, (const char *) hdr);
+
+		int gx = 24, gy = 78, gw = 336, gh = 244;
+		m_pG->DrawRect (gx, gy, gw, gh, COL_BG);
+		m_pG->DrawRectOutline (gx, gy, gw, gh, COL_BORDER);
+		for (int g = 1; g < 4; g++)
+		{
+			m_pG->DrawLine (gx + (gw * g) / 4, gy, gx + (gw * g) / 4, gy + gh, COLOR2D (26, 34, 46));
+			m_pG->DrawLine (gx, gy + (gh * g) / 4, gx + gw, gy + (gh * g) / 4, COLOR2D (26, 34, 46));
+		}
+		// Linear reference diagonal
+		m_pG->DrawLine (gx, gy + gh - 1, gx + gw - 1, gy, COLOR2D (56, 66, 80));
+
+		// Plotted velocity curve (thick 2px line)
+		T2DColor cCol = bCustom ? COL_AMBER : COL_CYAN;
+		int px0 = gx, py0 = gy + gh - 1 - ((int) State.VelActiveLUT[0] * (gh - 2)) / 127;
+		for (int i = 1; i < 128; i++)
+		{
+			int px = gx + (i * (gw - 2)) / 127;
+			int py = gy + gh - 1 - ((int) State.VelActiveLUT[i] * (gh - 2)) / 127;
+			m_pG->DrawLine (px0, py0, px, py, cCol);
+			if (py0 > gy) m_pG->DrawLine (px0, py0 - 1, px, (py > gy) ? py - 1 : py, cCol);
+			px0 = px; py0 = py;
+		}
+		// Live playing velocity dot
+		if (State.nLastVelIn > 0)
+		{
+			int dx = gx + ((int) State.nLastVelIn * (gw - 2)) / 127;
+			int dy = gy + gh - 1 - ((int) State.nLastVelOut * (gh - 2)) / 127;
+			m_pG->DrawCircle (dx, dy, 5, COL_GREEN);
+			m_pG->DrawCircleOutline (dx, dy, 6, COL_TXT);
+		}
+		m_pG->DrawText (24, 334, COL_TXT_DIM, T (K_VEL_HINT));
+		CString io; io.Format ("%u -> %u", (unsigned) State.nLastVelIn, (unsigned) State.nLastVelOut);
+		m_pG->DrawText (360, 334, COL_GREEN, (const char *) io, C2DGraphics::AlignRight);
+
+		// Right card: 6 Built-in presets + 4 Custom named slots + Save/Rename/Reset
+		m_pG->DrawRect (384, 50, 406, 314, COL_CARD_BG);
+		m_pG->DrawRectOutline (384, 50, 406, 314, COL_BORDER);
+		for (unsigned i = 0; i < 6; i++)
+		{
+			int bx = 398 + (int) (i % 3u) * 128;
+			int by = 62  + (int) (i / 3u) * 44;
+			DrawPillButton (bx, by, 120, 36, s_VelPresetNames[i], State.nVelCurveIdx == i, i == 0 ? COL_GREEN : COL_CYAN);
+		}
+		for (unsigned s = 0; s < 4; s++)
+		{
+			int sy = 160 + (int) s * 34;
+			boolean bSel = (State.nVelCustomSel == s);
+			boolean bAct = (State.nVelCurveIdx == 6u + s);
+			m_pG->DrawRect (398, sy, 378, 29, bAct ? COLOR2D (48, 36, 12) : (bSel ? COL_CARD_SEL : COL_BG));
+			m_pG->DrawRectOutline (398, sy, 378, 29, bAct ? COL_AMBER : (bSel ? COL_CYAN : COL_BORDER));
+			CString lbl; lbl.Format ("%u: %s", s + 1u, State.VelCustomNames[s]);
+			m_pG->DrawText (412, sy + 7, bAct ? COL_AMBER : COL_TXT, (const char *) lbl);
+			if (bAct) m_pG->DrawText (764, sy + 7, COL_GREEN, "ON", C2DGraphics::AlignRight);
+		}
+		DrawPillButton (398, 308, 120, 38, T (K_VEL_SAVE),  TRUE,  COL_GREEN);
+		DrawPillButton (526, 308, 122, 38, T (K_RENAME),    TRUE,  COL_CYAN);
+		DrawPillButton (656, 308, 120, 38, T (K_VEL_RESET), FALSE, COL_AMBER);
+		return;
+	}
 	if (State.nGloSub == 2)
 	{
 		// Row 1: Filter pills (NOTE, CC, PC, PB, AT, CLK, SYS | CH | SRC | HEX)
@@ -2834,7 +2936,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v10.4");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v10.5");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -4225,9 +4327,10 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		}
 		else if (State.Page == PageGlo)
 		{
-			if (nX >= 318 && nX <= 414) { State.nGloSub = 0; return UIActRedraw; }
-			if (nX >= 419 && nX <= 515) { State.nGloSub = 1; return UIActRedraw; }
-			if (nX >= 520 && nX <= 620) { State.nGloSub = 2; return UIActRedraw; }
+			if (nX >= 318 && nX <= 390) { State.nGloSub = 0; return UIActRedraw; }
+			if (nX >= 394 && nX <= 466) { State.nGloSub = 1; return UIActRedraw; }
+			if (nX >= 470 && nX <= 542) { State.nGloSub = 3; return UIActRedraw; }
+			if (nX >= 546 && nX <= 618) { State.nGloSub = 2; return UIActRedraw; }
 		}
 		return UIActNone;
 	}
@@ -5285,6 +5388,55 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 
 	if (State.Page == PageGlo)
 	{
+		if (State.nGloSub == 3)
+		{
+			// Finger drawing inside velocity graph
+			if (nX >= 24 && nX <= 360 && nY >= 78 && nY <= 322)
+			{
+				State.bVelDrawing = TRUE;
+				State.nVelLastX = -1;
+				VelDrawPoint (State, (int) nX, (int) nY);
+				return UIActVelCustomDraw;
+			}
+			// 6 Built-in preset pills
+			for (unsigned i = 0; i < 6; i++)
+			{
+				unsigned bx = 398 + (i % 3u) * 128;
+				unsigned by = 62  + (i / 3u) * 44;
+				if (nX >= bx && nX <= bx + 120 && nY >= by && nY <= by + 36)
+				{
+					outVal = (int) i;
+					return UIActVelCurveSet;
+				}
+			}
+			// 4 Custom named slots
+			for (unsigned s = 0; s < 4; s++)
+			{
+				unsigned sy = 160 + s * 34;
+				if (nX >= 398 && nX <= 776 && nY >= sy && nY <= sy + 29)
+				{
+					State.nVelCustomSel = s;
+					outVal = (int) (6u + s);
+					return UIActVelCurveSet;
+				}
+			}
+			// SAVE / RENAME / RESET
+			if (nY >= 308 && nY <= 346)
+			{
+				if (nX >= 398 && nX <= 518) return UIActVelCustomSave;
+				if (nX >= 526 && nX <= 648)
+				{
+					State.RenameTarget = RenameVelCurve;
+					State.nRenameMaxLen = 15;
+					State.bRenameShift = TRUE;
+					CopyStr (State.RenameBuf, State.VelCustomNames[State.nVelCustomSel & 3u], sizeof (State.RenameBuf));
+					State.Modal = ModalRename;
+					return UIActRedraw;
+				}
+				if (nX >= 656 && nX <= 776) return UIActVelCustomReset;
+			}
+			return UIActNone;
+		}
 		if (State.nGloSub == 2)
 		{
 			// Row 1: Filters
@@ -5401,6 +5553,17 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 
 int CEssenceUI::HandleTouchMove (TUIState &State, unsigned nX, unsigned nY, int &outByte, int &outVal)
 {
+	if (State.bVelDrawing && State.Page == PageGlo && State.nGloSub == 3)
+	{
+		int cx = (int) nX;
+		int cy = (int) nY;
+		if (cx < 24) cx = 24;
+		if (cx > 360) cx = 360;
+		if (cy < 78) cy = 78;
+		if (cy > 322) cy = 322;
+		VelDrawPoint (State, cx, cy);
+		return UIActVelCustomDraw;
+	}
 	// Smooth continuous horizontal DIG OUT LVL slider drag on GLO!
 	if (State.bDragOutGain && State.Page == PageGlo)
 	{
@@ -5545,6 +5708,8 @@ int CEssenceUI::HandleTouchMove (TUIState &State, unsigned nX, unsigned nY, int 
 
 void CEssenceUI::HandleTouchUp (TUIState &State)
 {
+	State.bVelDrawing = FALSE;
+	State.nVelLastX = -1;
 	State.nDragKnob = -1;
 	State.nDragPart = -1;
 	State.nDragBarByte = -1;

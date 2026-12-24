@@ -709,6 +709,20 @@ CKernel::CKernel (void)
 	m_UIState.nMasterTuneIdx = 2;
 	m_UIState.nMicroScale = 0;
 	m_UIState.nMicroRoot = 0;
+	m_UIState.nVelCurveIdx = 0; // LINEAR default
+	m_UIState.nVelCustomSel = 0;
+	m_UIState.bVelDrawing = FALSE;
+	m_UIState.nVelLastX = -1;
+	m_UIState.nLastVelIn = 0;
+	m_UIState.nLastVelOut = 0;
+	for (unsigned i = 0; i < 4; i++)
+	{
+		CString nm; nm.Format ("Custom %u", i + 1u);
+		strncpy (m_UIState.VelCustomNames[i], (const char *) nm, 15);
+		m_UIState.VelCustomNames[i][15] = '\0';
+		for (unsigned v = 0; v < 128; v++) m_UIState.VelCustomLUT[i][v] = (u8) v;
+	}
+	BuildVelCurveLUT (0, m_UIState.VelActiveLUT);
 	m_CustomSCLName[0] = '\0';
 	memset (m_CustomSCLCents, 0, sizeof (m_CustomSCLCents));
 	m_UIState.nMidiMonFilterMask = MMF_NOTE | MMF_CC | MMF_PC | MMF_PB | MMF_AT | MMF_SYS; // CLK off by default
@@ -844,6 +858,16 @@ void CKernel::BroadcastMIDI (u8 ucStatus, u8 ucData1, u8 ucData2)
 			if (tNote > 127) tNote = 127;
 			if (bNoteOn)
 			{
+				// Apply active Velocity Curve LUT (1..127 so NoteOn never turns into NoteOff)
+				u8 vIn = (u8) (ucData2 & 127u);
+				u8 vOut = m_UIState.VelActiveLUT[vIn];
+				if (vOut == 0u) vOut = 1u;
+				if (vOut > 127u) vOut = 127u;
+				m_UIState.nLastVelIn = vIn;
+				m_UIState.nLastVelOut = vOut;
+				if (m_UIState.Page == PageGlo && m_UIState.nGloSub == 3u) m_bUIChanged = TRUE;
+				ucData2 = vOut;
+
 				// Release previous pitch if re-triggered under a different transpose
 				u8 prev = m_NoteHeld[p][rawNote];
 				if (prev != 0xFF && prev != (u8) tNote)
@@ -1141,7 +1165,7 @@ boolean CKernel::LoadPrefsFromSD (void)
 		return FALSE;
 	}
 
-	u8 buf[22];
+	u8 buf[23];
 	unsigned nr = FS.FileRead (h, buf, sizeof (buf));
 	FS.FileClose (h);
 	FS.UnMount ();
@@ -1173,6 +1197,13 @@ boolean CKernel::LoadPrefsFromSD (void)
 		if (buf[20] < 12u) { m_nMicroScale = (unsigned) buf[20]; m_UIState.nMicroScale = m_nMicroScale; }
 		if (buf[21] < 12u) { m_nMicroRoot = (unsigned) buf[21]; m_UIState.nMicroRoot = m_nMicroRoot; }
 	}
+	LoadVelCurvesFromSD ();
+	if (nr >= 23 && buf[8] >= 9 && buf[22] < 10u)
+	{
+		m_UIState.nVelCurveIdx = (unsigned) buf[22];
+		if (m_UIState.nVelCurveIdx >= 6u) m_UIState.nVelCustomSel = m_UIState.nVelCurveIdx - 6u;
+	}
+	ApplyVelCurve (m_UIState.nVelCurveIdx);
 
 	if (buf[9] < (u8) LangCount)
 	{
@@ -1304,10 +1335,10 @@ boolean CKernel::SavePrefsToSD (void)
 		return FALSE;
 	}
 
-	u8 buf[22];
+	u8 buf[23];
 	memset (buf, 0, sizeof (buf));
 	memcpy (buf, "ESOSCFG1", 8);
-	buf[8] = 8; // version 8 (adds MasterTuneIdx, MicroScale, MicroRoot)
+	buf[8] = 9; // version 9 (adds VelCurveIdx)
 	buf[9] = (u8) m_Lang;
 	buf[10] = (u8) m_nScreenSaverMin;
 	buf[11] = (u8) (m_nTDMShift & 7u);
@@ -1321,8 +1352,100 @@ boolean CKernel::SavePrefsToSD (void)
 	buf[19] = (u8) (m_nMasterTuneIdx < 5u ? m_nMasterTuneIdx : 2u);
 	buf[20] = (u8) (m_nMicroScale < 12u ? m_nMicroScale : 0u);
 	buf[21] = (u8) (m_nMicroRoot % 12u);
+	buf[22] = (u8) (m_UIState.nVelCurveIdx < 10u ? m_UIState.nVelCurveIdx : 0u);
 
-	boolean bOK = (FS.FileWrite (h, buf, 22) == 22);
+	boolean bOK = (FS.FileWrite (h, buf, 23) == 23);
+	FS.FileClose (h);
+	FS.UnMount ();
+	return bOK;
+}
+
+static float FastSqrtf (float x)
+{
+	if (x <= 0.0f) return 0.0f;
+	float r = x;
+	for (int i = 0; i < 6; i++) r = 0.5f * (r + x / r);
+	return r;
+}
+
+void CKernel::BuildVelCurveLUT (unsigned nIdx, u8 outLUT[128])
+{
+	outLUT[0] = 0;
+	if (nIdx >= 6u && nIdx < 10u)
+	{
+		unsigned slot = nIdx - 6u;
+		memcpy (outLUT, m_UIState.VelCustomLUT[slot], 128);
+		return;
+	}
+	for (unsigned i = 1; i < 128; i++)
+	{
+		float x = (float) i / 127.0f;
+		float y = x;
+		switch (nIdx)
+		{
+		case 1: y = FastSqrtf (x); break;                         // SOFT
+		case 2: y = x * x; break;                                 // HARD
+		case 3: y = FastSqrtf (FastSqrtf (x)); break;             // LOG (fast initial rise)
+		case 4: y = x * x * x; break;                             // EXP (steep top)
+		case 5: y = 100.0f / 127.0f; break;                       // FIXED 100
+		default: y = x; break;                                    // LINEAR
+		}
+		int iv = (int) (y * 127.0f + 0.5f);
+		if (iv < 1) iv = 1;
+		if (iv > 127) iv = 127;
+		outLUT[i] = (u8) iv;
+	}
+}
+
+void CKernel::ApplyVelCurve (unsigned nIdx)
+{
+	if (nIdx >= 10u) nIdx = 0u;
+	m_UIState.nVelCurveIdx = nIdx;
+	if (nIdx >= 6u) m_UIState.nVelCustomSel = nIdx - 6u;
+	BuildVelCurveLUT (nIdx, m_UIState.VelActiveLUT);
+}
+
+boolean CKernel::LoadVelCurvesFromSD (void)
+{
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0) return FALSE;
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart)) return FALSE;
+	unsigned h = FS.FileOpen ("ESSOSVEL.BIN");
+	if (h == 0) { FS.UnMount (); return FALSE; }
+	u8 hdr[8];
+	if (FS.FileRead (h, hdr, 8) != 8 || memcmp (hdr, "ESOSVEL1", 8) != 0)
+	{
+		FS.FileClose (h); FS.UnMount (); return FALSE;
+	}
+	for (unsigned i = 0; i < 4; i++)
+	{
+		FS.FileRead (h, m_UIState.VelCustomNames[i], 16);
+		m_UIState.VelCustomNames[i][15] = '\0';
+		FS.FileRead (h, m_UIState.VelCustomLUT[i], 128);
+	}
+	FS.FileClose (h);
+	FS.UnMount ();
+	return TRUE;
+}
+
+boolean CKernel::SaveVelCurvesToSD (void)
+{
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0) return FALSE;
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart)) return FALSE;
+	unsigned h = FS.FileCreate ("ESSOSVEL.BIN");
+	if (h == 0) { FS.UnMount (); return FALSE; }
+	const char *hdr = "ESOSVEL1";
+	boolean bOK = (FS.FileWrite (h, hdr, 8) == 8);
+	for (unsigned i = 0; i < 4 && bOK; i++)
+	{
+		bOK = (FS.FileWrite (h, m_UIState.VelCustomNames[i], 16) == 16)
+		   && (FS.FileWrite (h, m_UIState.VelCustomLUT[i], 128) == 128);
+	}
 	FS.FileClose (h);
 	FS.UnMount ();
 	return bOK;
@@ -4142,6 +4265,36 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 		ShowToast ("PANIC: ALL NOTES OFF", FALSE);
 		m_bUIChanged = TRUE;
 	}
+	else if (nRes == UIActVelCurveSet)
+	{
+		if (outVal >= 0 && outVal < 10)
+		{
+			ApplyVelCurve ((unsigned) outVal);
+			SavePrefsToSD ();
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActVelCustomSave)
+	{
+		unsigned slot = m_UIState.nVelCustomSel & 3u;
+		memcpy (m_UIState.VelCustomLUT[slot], m_UIState.VelActiveLUT, 128);
+		m_UIState.nVelCurveIdx = 6u + slot;
+		boolean ok = SaveVelCurvesToSD ();
+		SavePrefsToSD ();
+		ShowToast (ok ? "VEL CURVE SAVED (SD)" : "SD SAVE ERROR", !ok);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActVelCustomReset)
+	{
+		for (unsigned v = 0; v < 128; v++) m_UIState.VelActiveLUT[v] = (u8) v;
+		m_UIState.nVelCurveIdx = 6u + (m_UIState.nVelCustomSel & 3u);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActVelCustomDraw)
+	{
+		m_UIState.nVelCurveIdx = 6u + (m_UIState.nVelCustomSel & 3u);
+		m_bUIChanged = TRUE;
+	}
 	else if (nRes == UIActMidiSaverToggle)
 	{
 		m_bMidiPreventSaver = !m_bMidiPreventSaver;
@@ -4233,6 +4386,14 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 				memcpy (m_pBanks + ((bk * 128u + sl) * 256u) + 240, padded, 10);
 			}
 			ShowToast ("PATCH RENAMED (SAVE TO KEEP)");
+		}
+		else if (m_UIState.RenameTarget == RenameVelCurve)
+		{
+			unsigned slot = m_UIState.nVelCustomSel & 3u;
+			strncpy (m_UIState.VelCustomNames[slot], m_UIState.RenameBuf, 15);
+			m_UIState.VelCustomNames[slot][15] = '\0';
+			SaveVelCurvesToSD ();
+			ShowToast ("VEL CURVE RENAMED", FALSE);
 		}
 		else if (m_UIState.RenameTarget == RenamePerf && m_pPerfs)
 		{

@@ -133,21 +133,22 @@ boolean CArpSequencer::IsSeqSounding (u8 ucNote) const
 }
 
 // Faithful to InfeKt-FM1 sq_so_eng() (app.c:2413)
-void CArpSequencer::SendSoloNote (sy_synth *pSynth, u8 ucNote, u8 ucVel)
+void CArpSequencer::SendSoloNote (sy_synth *pSynth, u8 ucChBits, u8 ucNote, u8 ucVel)
 {
+	u8 ch = ucChBits & 0x0Fu;
 	boolean bSeqHolds = (m_bPlaying && IsSeqSounding (ucNote));
 	SetSoloOwned (ucNote, ucVel != 0);
 
 	// Retrigger if sequencer already holds this pitch; send off only if sequencer does not hold it
 	if (bSeqHolds ? (ucVel != 0) : (ucVel == 0))
 	{
-		if (m_pMIDIOut) m_pMIDIOut (m_pMIDIArg, 0x80, (u8) (ucNote | SY_PLAIN), 0, FALSE);
-		else sy_midi (pSynth, 0x80, (u8) (ucNote | SY_PLAIN), 0);
+		if (m_pMIDIOut) m_pMIDIOut (m_pMIDIArg, (u8) (0x80u | ch), (u8) (ucNote | SY_PLAIN), 0, FALSE);
+		else sy_midi (pSynth, (u8) (0x80u | ch), (u8) (ucNote | SY_PLAIN), 0);
 	}
 	if (ucVel != 0)
 	{
-		if (m_pMIDIOut) m_pMIDIOut (m_pMIDIArg, 0x90, (u8) (ucNote | SY_PLAIN), ucVel, FALSE);
-		else sy_midi (pSynth, 0x90, (u8) (ucNote | SY_PLAIN), ucVel);
+		if (m_pMIDIOut) m_pMIDIOut (m_pMIDIArg, (u8) (0x90u | ch), (u8) (ucNote | SY_PLAIN), ucVel, FALSE);
+		else sy_midi (pSynth, (u8) (0x90u | ch), (u8) (ucNote | SY_PLAIN), ucVel);
 	}
 }
 
@@ -273,7 +274,7 @@ void CArpSequencer::HandleNote (sy_synth *pSynth, u8 ucStatus, u8 ucNote, u8 ucV
 	// PLAY OVER mode while running: keys become solo plain notes (SY_PLAIN)
 	if (m_bPlaying && (m_nFlags & SQ_FLAG_PLAY_OVER))
 	{
-		SendSoloNote (pSynth, ucNote, bOn ? ucVel : 0);
+		SendSoloNote (pSynth, (u8) (ucStatus & 0x0Fu), ucNote, bOn ? ucVel : 0);
 		return;
 	}
 

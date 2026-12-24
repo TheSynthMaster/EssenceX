@@ -91,7 +91,7 @@ private:
 	void FireStep (sy_synth *pSynth, unsigned nStepIdx);
 	void TriggerSeqNote (sy_synth *pSynth, u8 ucNote, u8 ucVel, unsigned nTicks);
 	void StopAllSeqNotes (sy_synth *pSynth);
-	void SendSoloNote (sy_synth *pSynth, u8 ucNote, u8 ucVel);
+	void SendSoloNote (sy_synth *pSynth, u8 ucChBits, u8 ucNote, u8 ucVel);
 	boolean IsSoloOwned (u8 ucNote) const;
 	void SetSoloOwned (u8 ucNote, boolean bOn);
 	boolean IsSeqSounding (u8 ucNote) const;

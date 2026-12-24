@@ -21,6 +21,35 @@ extern "C" {
 #define I2S_RATE	192000
 #define CHUNK_SIZE	2048	// 5.33 ms DMA headroom (2 x SY_BLOCK) prevents UI redraw underruns/DAC desync
 
+extern "C" {
+struct TUSBMIDIDiag
+{
+	unsigned nSpeed;
+	unsigned nIsSplit;
+	unsigned nHubAddr;
+	unsigned nEpType;
+	unsigned nMaxPkt;
+	unsigned nInterval;
+	unsigned nUrbOK;
+	unsigned nUrbEmpty;
+	unsigned nUrbErr;
+	unsigned nLastErr;
+	unsigned nPktTotal;
+	unsigned nPktRejected;
+	u8       ucLastRej[4];
+};
+extern volatile TUSBMIDIDiag g_USBMIDIDiag;
+}
+
+static volatile unsigned s_nUSBMIDIRxMax = 0;
+static volatile unsigned s_nUSBMIDIRxDrop = 0;
+static volatile unsigned s_nUSBMIDISysDrop = 0;
+static volatile unsigned s_nEvtQMax = 0;
+static volatile unsigned s_nEvtQDrop = 0;
+static volatile unsigned s_nSyEvqPause = 0;
+static volatile unsigned s_nMaxChunkUs = 0;
+static char s_LastStuckSnap[256] = "";
+
 static const unsigned s_RowGPIO[4] = { 20, 16, 12, 25 };
 static const unsigned s_ColGPIO[4] = {  5,  6, 13, 26 };
 
@@ -71,14 +100,38 @@ boolean CPerfWorkers::InitPart (unsigned nPart)
 	return TRUE;
 }
 
+static inline boolean IsReleaseCriticalMIDI (u8 ucStatus, u8 ucD1, u8 ucD2)
+{
+	if (ucStatus < 0xF0u)
+	{
+		u8 ty = ucStatus & 0xF0u;
+		if (ty == 0x80u) return TRUE;
+		if (ty == 0x90u && ucD2 == 0u) return TRUE;
+		if (ty == 0xB0u && (ucD1 == 64u || ucD1 == 66u || ucD1 >= 120u)) return TRUE;
+		return FALSE;
+	}
+	return (ucStatus == 0xFCu || ucStatus == 0xFFu) ? TRUE : FALSE;
+}
+
 void CPerfWorkers::PushEvent (unsigned nPart, u8 ucType, u8 ucStatus, u8 ucData1, u8 ucData2)
 {
 	if (nPart >= PERF_PARTS) return;
 	unsigned h = __atomic_load_n (&m_nQHead[nPart], __ATOMIC_RELAXED);
-	unsigned next = (h + 1) & (EVT_QUEUE_SIZE - 1);
-	if (next == __atomic_load_n (&m_nQTail[nPart], __ATOMIC_ACQUIRE))
+	unsigned t = __atomic_load_n (&m_nQTail[nPart], __ATOMIC_ACQUIRE);
+	unsigned next = (h + 1u) & (EVT_QUEUE_SIZE - 1u);
+	if (next == t)
 	{
+		s_nEvtQDrop++;
 		return; // queue full
+	}
+	unsigned used = (h - t) & (EVT_QUEUE_SIZE - 1u);
+	if (used > s_nEvtQMax) s_nEvtQMax = used;
+	boolean bCrit = (ucType == PartEvtAllNotesOff) ||
+			(ucType == PartEvtMIDI && IsReleaseCriticalMIDI (ucStatus, ucData1, ucData2));
+	if (!bCrit && used >= (EVT_QUEUE_SIZE - 64u))
+	{
+		s_nEvtQDrop++;
+		return; // reserve last 64 slots strictly for NoteOff / Sustain-up / Panic
 	}
 	m_EvtQ[nPart][h].ucType   = ucType;
 	m_EvtQ[nPart][h].ucStatus = ucStatus;
@@ -112,6 +165,16 @@ void CPerfWorkers::DrainEvents (unsigned nPart)
 	while (t != h)
 	{
 		const TPartEvt &e = m_EvtQ[nPart][t];
+		if (e.ucType == PartEvtMIDI || e.ucType == PartEvtParam)
+		{
+			uint32_t evUsed = pS->ev_w - pS->ev_r;
+			boolean bRel = (e.ucType == PartEvtMIDI) && IsReleaseCriticalMIDI (e.ucStatus, e.ucData1, e.ucData2);
+			if (evUsed >= (bRel ? (uint32_t) SY_EVQ : (uint32_t) (SY_EVQ - 8u)))
+			{
+				s_nSyEvqPause++;
+				break; // keep remaining events in m_EvtQ[512] for the next 2.67 ms audio block
+			}
+		}
 		if (e.ucType == PartEvtMIDI)
 		{
 			sy_midi (pS, e.ucStatus, e.ucData1, e.ucData2);
@@ -428,6 +491,7 @@ unsigned CInfeKtI2S::GetAndResetPeakR (void)
 
 unsigned CInfeKtI2S::GetChunk (u32 *pBuffer, unsigned nChunkSize)
 {
+	unsigned tChunk0 = CTimer::GetClockTicks ();
 	unsigned nFrames = nChunkSize / 2;
 	float fScale = (float) (((1 << 23) - 1) / 2);
 
@@ -542,6 +606,9 @@ unsigned CInfeKtI2S::GetChunk (u32 *pBuffer, unsigned nChunkSize)
 	if (pL > m_nPeakL) m_nPeakL = pL;
 	if (pR > m_nPeakR) m_nPeakR = pR;
 
+	unsigned dtChunk = CTimer::GetClockTicks () - tChunk0;
+	if (dtChunk > s_nMaxChunkUs) s_nMaxChunkUs = dtChunk;
+
 	return nChunkSize;
 }
 
@@ -649,6 +716,8 @@ CKernel::CKernel (void)
 	m_ucRunningStatus (0),
 	m_nMIDIBufIdx (0),
 	m_nMIDILedTicks (0),
+	m_nUSBMIDIHead (0),
+	m_nUSBMIDITail (0),
 	m_bTouchAvailable (FALSE),
 	m_bScreenBlanked (FALSE),
 	m_nIdleMs (0),
@@ -820,6 +889,19 @@ void CKernel::BroadcastMIDI (u8 ucStatus, u8 ucData1, u8 ucData2)
 	boolean bNoteOn  = (ucType == 0x90 && ucData2 > 0);
 	boolean bNoteOff = (ucType == 0x80 || (ucType == 0x90 && ucData2 == 0));
 
+	u8 ucVelMapped = ucData2;
+	if (bNoteOn)
+	{
+		// Apply active Velocity Curve LUT once (1..127 so NoteOn never turns into NoteOff)
+		u8 vIn = (u8) (ucData2 & 127u);
+		u8 vOut = m_UIState.VelActiveLUT[vIn];
+		if (vOut == 0u) vOut = 1u;
+		if (vOut > 127u) vOut = 127u;
+		m_UIState.nLastVelIn = vIn;
+		m_UIState.nLastVelOut = vOut;
+		ucVelMapped = vOut;
+	}
+
 	boolean bAnySolo = FALSE;
 	for (unsigned p = 0; p < PERF_PARTS; p++)
 	{
@@ -858,16 +940,6 @@ void CKernel::BroadcastMIDI (u8 ucStatus, u8 ucData1, u8 ucData2)
 			if (tNote > 127) tNote = 127;
 			if (bNoteOn)
 			{
-				// Apply active Velocity Curve LUT (1..127 so NoteOn never turns into NoteOff)
-				u8 vIn = (u8) (ucData2 & 127u);
-				u8 vOut = m_UIState.VelActiveLUT[vIn];
-				if (vOut == 0u) vOut = 1u;
-				if (vOut > 127u) vOut = 127u;
-				m_UIState.nLastVelIn = vIn;
-				m_UIState.nLastVelOut = vOut;
-				if (m_UIState.Page == PageGlo && m_UIState.nGloSub == 3u) m_bUIChanged = TRUE;
-				ucData2 = vOut;
-
 				// Release previous pitch if re-triggered under a different transpose
 				u8 prev = m_NoteHeld[p][rawNote];
 				if (prev != 0xFF && prev != (u8) tNote)
@@ -875,7 +947,7 @@ void CKernel::BroadcastMIDI (u8 ucStatus, u8 ucData1, u8 ucData2)
 					m_Workers.PushEvent (p, PartEvtMIDI, (u8) (0x80u | (ucStatus & 0x0Fu)), (u8) (prev | plain), 0);
 				}
 				m_NoteHeld[p][rawNote] = (u8) tNote;
-				m_Workers.PushEvent (p, PartEvtMIDI, ucStatus, (u8) (tNote | plain), ucData2);
+				m_Workers.PushEvent (p, PartEvtMIDI, ucStatus, (u8) (tNote | plain), ucVelMapped);
 			}
 			else
 			{
@@ -1085,12 +1157,16 @@ void CKernel::ExecuteRecallPatch (void)
 	ShowToast ((const char *) msg, FALSE);
 }
 
+static unsigned s_NoteOnMs[16][128];
+
 void CKernel::BroadcastAllNotesOff (void)
 {
 	for (unsigned p = 0; p < PERF_PARTS; p++)
 	{
+		memset (m_NoteHeld[p], 0xFF, 128);
 		m_Workers.PushEvent (p, PartEvtAllNotesOff, 0, 0, 0);
 	}
+	memset (s_NoteOnMs, 0, sizeof (s_NoteOnMs));
 }
 
 void CKernel::BroadcastClock (u8 ucByte)
@@ -1553,9 +1629,7 @@ static float ParseFloatSimple (const char *&p)
 
 boolean CKernel::LoadSCLFromUSB (void)
 {
-	m_USBHCI.UpdatePlugAndPlay ();
-	CDevice *pUSB = m_DeviceNameService.GetDevice ("umsd1-1", TRUE);
-	if (pUSB == 0) pUSB = m_DeviceNameService.GetDevice ("umsd1", TRUE);
+	CDevice *pUSB = AcquireUSBDrive ();
 	if (pUSB == 0) { ShowToast ("No USB drive found", TRUE); return FALSE; }
 
 	CFATFileSystem FS;
@@ -2047,22 +2121,7 @@ boolean CKernel::LoadSyxBankFromUSB (unsigned nDstBank)
 
 	m_UI.DrawSavingBanner ("Scanning USB:/ for Virus .SYX bank...");
 
-	// Temporarily allow USB mass-storage enumeration during explicit import
-	s_bAllowUSBMassStorage = TRUE;
-	for (unsigned t = 0; t < 20; t++)
-	{
-		m_USBHCI.UpdatePlugAndPlay ();
-		if (m_DeviceNameService.GetDevice ("umsd1-1", TRUE) != 0 ||
-		    m_DeviceNameService.GetDevice ("umsd1", TRUE) != 0)
-		{
-			break;
-		}
-		m_Timer.MsDelay (100);
-	}
-	s_bAllowUSBMassStorage = FALSE;
-
-	CDevice *pUSB = m_DeviceNameService.GetDevice ("umsd1-1", TRUE);
-	if (pUSB == 0) pUSB = m_DeviceNameService.GetDevice ("umsd1", TRUE);
+	CDevice *pUSB = AcquireUSBDrive ();
 	if (pUSB == 0)
 	{
 		SetStatusToast (I18nT (m_Lang, K_TOAST_NO_USB));
@@ -2208,22 +2267,7 @@ boolean CKernel::InstallEssenceImageToSD (void)
 
 	// Because USB mass-storage is skipped at boot so it never blocks the UI,
 	// if the stick was already plugged in at boot the user can unplug/replug it now.
-	CDevice *pUSB = m_DeviceNameService.GetDevice ("umsd1-1", TRUE);
-	if (pUSB == 0) pUSB = m_DeviceNameService.GetDevice ("umsd1", TRUE);
-	if (pUSB == 0)
-	{
-		m_UI.DrawSavingBanner ("Unplug & replug USB stick (15s)...", m_Lang);
-		s_bAllowUSBMassStorage = TRUE;
-		for (unsigned t = 0; t < 150; t++)
-		{
-			m_USBHCI.UpdatePlugAndPlay ();
-			pUSB = m_DeviceNameService.GetDevice ("umsd1-1", TRUE);
-			if (pUSB == 0) pUSB = m_DeviceNameService.GetDevice ("umsd1", TRUE);
-			if (pUSB != 0) break;
-			m_Timer.MsDelay (100);
-		}
-		s_bAllowUSBMassStorage = FALSE;
-	}
+	CDevice *pUSB = AcquireUSBDrive ();
 	if (pUSB == 0)
 	{
 		ShowToast ("USB NOT DETECTED", TRUE);
@@ -3165,7 +3209,6 @@ void CKernel::SendDINMIDINote (boolean bOn, u8 ucNote, u8 ucVelocity)
 
 static TMidiMonEntry s_MidiMonBuf[MIDI_MON_CAP];
 static char s_MidiLogBuf[MIDI_MON_LOG_MAX];
-static unsigned s_NoteOnMs[16][128];
 
 static const char *const s_MMNoteNames[12] = { "C","C#","D","D#","E","F","F#","G","G#","A","A#","B" };
 
@@ -3243,15 +3286,69 @@ void CKernel::UpdateMidiMonStuck (void)
 	m_UIState.nMidiMonStuckCount = stuck;
 }
 
+static void SnapshotActiveNotes (char *pOut, size_t nCap, unsigned nowMs)
+{
+	if (nCap == 0) return;
+	pOut[0] = '\0';
+	size_t pos = 0;
+	unsigned count = 0;
+	for (unsigned ch = 0; ch < 16; ch++)
+	{
+		for (unsigned n = 0; n < 128; n++)
+		{
+			unsigned tOn = s_NoteOnMs[ch][n];
+			if (tOn == 0) continue;
+			unsigned ageMs = nowMs - tOn;
+			char nStr[8];
+			MidiNoteToStr ((u8) n, nStr);
+			CString item;
+			item.Format ("%sCh%u:%s(%u,%ums)", count ? " " : "", ch + 1u, nStr, n, ageMs);
+			unsigned ln = (unsigned) item.GetLength ();
+			if (pos + ln < nCap - 1u)
+			{
+				memcpy (pOut + pos, (const char *) item, ln);
+				pos += ln;
+				pOut[pos] = '\0';
+			}
+			count++;
+		}
+	}
+	if (count == 0 && nCap >= 5)
+	{
+		strcpy (pOut, "none");
+	}
+}
+
+CDevice *CKernel::AcquireUSBDrive (void)
+{
+	CDevice *pUSB = m_DeviceNameService.GetDevice ("umsd1-1", TRUE);
+	if (pUSB == 0) pUSB = m_DeviceNameService.GetDevice ("umsd1", TRUE);
+	if (pUSB == 0)
+	{
+		m_UI.DrawSavingBanner ("Unplug & replug USB stick (15s)...", m_Lang);
+		s_bAllowUSBMassStorage = TRUE;
+		for (unsigned t = 0; t < 150; t++)
+		{
+			m_USBHCI.UpdatePlugAndPlay ();
+			pUSB = m_DeviceNameService.GetDevice ("umsd1-1", TRUE);
+			if (pUSB == 0) pUSB = m_DeviceNameService.GetDevice ("umsd1", TRUE);
+			if (pUSB != 0) break;
+			m_Timer.MsDelay (100);
+		}
+		s_bAllowUSBMassStorage = FALSE;
+	}
+	return pUSB;
+}
+
 boolean CKernel::SaveMidiLogToUSB (void)
 {
-	CDevice *pDev = m_DeviceNameService.GetDevice ("umsd1-1", TRUE);
-	if (pDev == 0) pDev = m_DeviceNameService.GetDevice ("umsd1", TRUE);
+	CDevice *pDev = AcquireUSBDrive ();
 	if (pDev == 0)
 	{
 		ShowToast (I18nT (m_Lang, K_TOAST_NO_USB), TRUE);
 		return FALSE;
 	}
+	m_UI.DrawSavingBanner ("Saving USB:/MIDILOG.TXT...", m_Lang);
 	CFATFileSystem FS;
 	if (!FS.Mount (pDev))
 	{
@@ -3267,6 +3364,33 @@ boolean CKernel::SaveMidiLogToUSB (void)
 	}
 	const char *pHdr = "EssenceX MIDI Monitor Log (ms | src | ch | message | hex)\r\n";
 	FS.FileWrite (h, pHdr, strlen (pHdr));
+
+	char snapBuf[256];
+	if (s_LastStuckSnap[0] != '\0')
+	{
+		strncpy (snapBuf, s_LastStuckSnap, sizeof (snapBuf) - 1);
+		snapBuf[sizeof (snapBuf) - 1] = '\0';
+	}
+	else
+	{
+		SnapshotActiveNotes (snapBuf, sizeof (snapBuf), m_nMidiMonNowMs);
+	}
+
+	CString diag;
+	diag.Format ("USB: spd=%u split=%u hub=%u epType=%u maxPkt=%u intv=%u urbOK=%u urbEmpty=%u urbErr=%u lastErr=%u pktTot=%u pktRej=%u lastRej=%02X %02X %02X %02X\r\n"
+		     "QUEUES: usbRxMax=%u usbRxDrop=%u usbSysDrop=%u evtQMax=%u evtQDrop=%u syEvqPause=%u maxChunkUs=%u\r\n"
+		     "STUCK_SNAP: %s\r\n---\r\n",
+		     g_USBMIDIDiag.nSpeed, g_USBMIDIDiag.nIsSplit, g_USBMIDIDiag.nHubAddr,
+		     g_USBMIDIDiag.nEpType, g_USBMIDIDiag.nMaxPkt, g_USBMIDIDiag.nInterval,
+		     g_USBMIDIDiag.nUrbOK, g_USBMIDIDiag.nUrbEmpty, g_USBMIDIDiag.nUrbErr, g_USBMIDIDiag.nLastErr,
+		     g_USBMIDIDiag.nPktTotal, g_USBMIDIDiag.nPktRejected,
+		     g_USBMIDIDiag.ucLastRej[0], g_USBMIDIDiag.ucLastRej[1],
+		     g_USBMIDIDiag.ucLastRej[2], g_USBMIDIDiag.ucLastRej[3],
+		     s_nUSBMIDIRxMax, s_nUSBMIDIRxDrop, s_nUSBMIDISysDrop,
+		     s_nEvtQMax, s_nEvtQDrop, s_nSyEvqPause, s_nMaxChunkUs,
+		     snapBuf);
+	FS.FileWrite (h, (const char *) diag, (unsigned) diag.GetLength ());
+
 	if (m_UIState.nMidiMonLogBytes > 0)
 	{
 		FS.FileWrite (h, s_MidiLogBuf, m_UIState.nMidiMonLogBytes);
@@ -3274,6 +3398,7 @@ boolean CKernel::SaveMidiLogToUSB (void)
 	FS.FileClose (h);
 	FS.UnMount ();
 
+	s_LastStuckSnap[0] = '\0';
 	CString msg;
 	msg.Format ("Saved USB:/MIDILOG.TXT (%u evt)", m_UIState.nMidiMonLogEvents);
 	ShowToast ((const char *) msg, FALSE);
@@ -3358,7 +3483,6 @@ void CKernel::RecordMidiMonEvent (u8 ucStatus, u8 ucData1, u8 ucData2, u8 ucLen,
 		s_MidiMonBuf[m_UIState.nMidiMonHead] = e;
 		m_UIState.nMidiMonHead = (m_UIState.nMidiMonHead + 1u) % MIDI_MON_CAP;
 		if (m_UIState.nMidiMonCount < MIDI_MON_CAP) m_UIState.nMidiMonCount++;
-		if (m_UIState.Page == PageGlo && m_UIState.nGloSub == 2u) m_bUIChanged = TRUE;
 	}
 
 	// Append filtered event to USB RAM log buffer
@@ -3396,6 +3520,17 @@ void CKernel::RecordMidiMonEvent (u8 ucStatus, u8 ucData1, u8 ucData2, u8 ucLen,
 			line.Format ("%05u.%03u %s Ch%02u PB %s%d [%02X %02X %02X]\r\n",
 				     e.nTimeMs / 1000u, e.nTimeMs % 1000u, src, ch, pb > 0 ? "+" : "", pb, ucStatus, ucData1, ucData2);
 		}
+		else if (ucType == 0xD0u)
+		{
+			line.Format ("%05u.%03u %s Ch%02u ChanAT %u [%02X %02X]\r\n",
+				     e.nTimeMs / 1000u, e.nTimeMs % 1000u, src, ch, ucData1, ucStatus, ucData1);
+		}
+		else if (ucType == 0xA0u)
+		{
+			MidiNoteToStr (ucData1 & 127u, nStr);
+			line.Format ("%05u.%03u %s Ch%02u PolyAT %-3s (%u)=%u [%02X %02X %02X]\r\n",
+				     e.nTimeMs / 1000u, e.nTimeMs % 1000u, src, ch, nStr, ucData1, ucData2, ucStatus, ucData1, ucData2);
+		}
 		else
 		{
 			line.Format ("%05u.%03u %s -- %02X %02X %02X\r\n",
@@ -3407,11 +3542,6 @@ void CKernel::RecordMidiMonEvent (u8 ucStatus, u8 ucData1, u8 ucData2, u8 ucLen,
 			memcpy (s_MidiLogBuf + m_UIState.nMidiMonLogBytes, (const char *) line, ln);
 			m_UIState.nMidiMonLogBytes += ln;
 			m_UIState.nMidiMonLogEvents++;
-		}
-		else
-		{
-			m_UIState.bMidiMonLogging = FALSE;
-			SaveMidiLogToUSB ();
 		}
 	}
 }
@@ -3448,7 +3578,6 @@ void CKernel::HandleMIDIMessage (u8 ucStatus, u8 ucData1, u8 ucData2, const char
 	m_Seq.HandleNote (m_Workers.GetSynth (0), ucStatus, ucData1, ucData2);
 	m_UIState.nMIDICount++;
 	m_nMIDILedTicks = 6;
-	m_bUIChanged = TRUE;
 
 	u8 ucType = ucStatus & 0xF0;
 	u8 ucCh = (ucStatus & 0x0F) + 1;
@@ -3477,6 +3606,7 @@ void CKernel::HandleMIDIByte (u8 ucByte)
 {
 	if (ucByte >= 0xF8)
 	{
+		if (ucByte == 0xFEu) return; // skip Active Sensing spam
 		RecordMidiMonEvent (ucByte, 0, 0, 1u, 0u);
 		BroadcastClock (ucByte);
 		return;
@@ -3512,35 +3642,118 @@ void CKernel::HandleMIDIByte (u8 ucByte)
 
 void CKernel::PollDINMIDI (void)
 {
-	u8 Buf[32];
-	int nRead = m_Serial.Read (Buf, sizeof (Buf));
-	for (int i = 0; i < nRead; i++)
+	u8 Buf[128];
+	for (;;)
 	{
-		HandleMIDIByte (Buf[i]);
+		int nRead = m_Serial.Read (Buf, sizeof (Buf));
+		if (nRead == 0)
+		{
+			break;
+		}
+		if (nRead < 0)
+		{
+			// Serial overrun / framing error: reset partial parser and keep draining
+			m_nMIDIBufIdx = 0;
+			continue;
+		}
+		for (int i = 0; i < nRead; i++)
+		{
+			HandleMIDIByte (Buf[i]);
+		}
 	}
 }
 
 void CKernel::USBMIDIPacketStub (unsigned nCable, u8 *pPacket, unsigned nLength)
 {
-	if (s_pThis != 0 && nLength >= 2)
+	(void) nCable;
+	if (s_pThis == 0 || pPacket == 0 || nLength == 0 || pPacket[0] == 0xFEu)
 	{
-		u8 d2 = (nLength >= 3) ? pPacket[2] : 0;
-		s_pThis->HandleMIDIMessage (pPacket[0], pPacket[1], d2, "USB");
+		return;
+	}
+	u8 b0 = pPacket[0];
+	u8 b1 = (nLength >= 2) ? pPacket[1] : 0u;
+	u8 b2 = (nLength >= 3) ? pPacket[2] : 0u;
+
+	unsigned h = __atomic_load_n (&s_pThis->m_nUSBMIDIHead, __ATOMIC_RELAXED);
+	unsigned t = __atomic_load_n (&s_pThis->m_nUSBMIDITail, __ATOMIC_ACQUIRE);
+	unsigned next = (h + 1u) & (USB_MIDI_RXQ_SIZE - 1u);
+	if (next == t)
+	{
+		s_nUSBMIDIRxDrop++;
+		return; // ring full
+	}
+	unsigned used = (h - t) & (USB_MIDI_RXQ_SIZE - 1u);
+	if (used > s_nUSBMIDIRxMax) s_nUSBMIDIRxMax = used;
+	if (!IsReleaseCriticalMIDI (b0, b1, b2) && used >= (USB_MIDI_RXQ_SIZE - 64u))
+	{
+		s_nUSBMIDIRxDrop++;
+		return; // reserve last 64 slots strictly for NoteOff / Sustain-up / Panic
+	}
+
+	s_pThis->m_USBMIDIRxQ[h].ucLen = (u8) nLength;
+	s_pThis->m_USBMIDIRxQ[h].ucB0  = b0;
+	s_pThis->m_USBMIDIRxQ[h].ucB1  = b1;
+	s_pThis->m_USBMIDIRxQ[h].ucB2  = b2;
+	__atomic_store_n (&s_pThis->m_nUSBMIDIHead, next, __ATOMIC_RELEASE);
+}
+
+void CKernel::DrainUSBMIDI (void)
+{
+	unsigned t = __atomic_load_n (&m_nUSBMIDITail, __ATOMIC_RELAXED);
+	unsigned h = __atomic_load_n (&m_nUSBMIDIHead, __ATOMIC_ACQUIRE);
+	while (t != h)
+	{
+		TUSBMIDIPkt pkt = m_USBMIDIRxQ[t];
+		t = (t + 1u) & (USB_MIDI_RXQ_SIZE - 1u);
+		__atomic_store_n (&m_nUSBMIDITail, t, __ATOMIC_RELEASE);
+
+		u8 b0 = pkt.ucB0;
+		if (b0 >= 0xF8u)
+		{
+			if (b0 != 0xFEu)
+			{
+				RecordMidiMonEvent (b0, 0, 0, 1u, 1u);
+				BroadcastClock (b0);
+			}
+		}
+		else if (b0 >= 0xF0u)
+		{
+			RecordMidiMonEvent (b0, pkt.ucB1, pkt.ucB2, pkt.ucLen, 1u);
+		}
+		else if (b0 >= 0x80u && pkt.ucLen >= 2u)
+		{
+			HandleMIDIMessage (b0, pkt.ucB1, pkt.ucB2, "USB");
+		}
+		else
+		{
+			s_nUSBMIDISysDrop++;
+		}
 	}
 }
 
 void CKernel::PollUSBMIDI (void)
 {
 	m_USBHCI.UpdatePlugAndPlay ();
-	if (m_pUSBMIDI == 0)
+	CUSBMIDIDevice *pDev = (CUSBMIDIDevice *) m_DeviceNameService.GetDevice ("umidi1", FALSE);
+	if (pDev == 0 && m_pUSBMIDI != 0)
 	{
-		m_pUSBMIDI = (CUSBMIDIDevice *) m_DeviceNameService.GetDevice ("umidi1", FALSE);
-		if (m_pUSBMIDI != 0)
+		if (s_LastStuckSnap[0] == '\0')
 		{
-			m_pUSBMIDI->RegisterPacketHandler (USBMIDIPacketStub);
-			m_UIState.bUSBMIDIOK = TRUE;
-			m_bUIChanged = TRUE;
+			SnapshotActiveNotes (s_LastStuckSnap, sizeof (s_LastStuckSnap), m_nMidiMonNowMs);
 		}
+		m_pUSBMIDI = 0;
+		m_UIState.bUSBMIDIOK = FALSE;
+		m_Seq.AllNotesOff (m_Workers.GetSynth (0));
+		BroadcastAllNotesOff ();
+		m_bUIChanged = TRUE;
+	}
+	else if (pDev != 0 && pDev != m_pUSBMIDI)
+	{
+		m_pUSBMIDI = pDev;
+		m_pUSBMIDI->SetAllSoundOffOnUSBError (FALSE);	// transient USB errors must never cut sounding notes
+		m_pUSBMIDI->RegisterPacketHandler (USBMIDIPacketStub);
+		m_UIState.bUSBMIDIOK = TRUE;
+		m_bUIChanged = TRUE;
 	}
 	if (m_pMouseDevice == 0)
 	{
@@ -4245,13 +4458,32 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 		{
 			m_UIState.nMidiMonLogBytes = 0;
 			m_UIState.nMidiMonLogEvents = 0;
+			s_nUSBMIDIRxMax = 0;
+			s_nUSBMIDIRxDrop = 0;
+			s_nUSBMIDISysDrop = 0;
+			s_nEvtQMax = 0;
+			s_nEvtQDrop = 0;
+			s_nSyEvqPause = 0;
+			s_nMaxChunkUs = 0;
+			g_USBMIDIDiag.nUrbOK = 0;
+			g_USBMIDIDiag.nUrbEmpty = 0;
+			g_USBMIDIDiag.nUrbErr = 0;
+			g_USBMIDIDiag.nPktTotal = 0;
+			g_USBMIDIDiag.nPktRejected = 0;
+			s_LastStuckSnap[0] = '\0';
 			m_UIState.bMidiMonLogging = TRUE;
 			ShowToast ("MIDI LOG: REC -> USB", FALSE);
 		}
 		else
 		{
-			m_UIState.bMidiMonLogging = FALSE;
-			SaveMidiLogToUSB ();
+			if (s_LastStuckSnap[0] == '\0')
+			{
+				SnapshotActiveNotes (s_LastStuckSnap, sizeof (s_LastStuckSnap), m_nMidiMonNowMs);
+			}
+			if (SaveMidiLogToUSB ())
+			{
+				m_UIState.bMidiMonLogging = FALSE;
+			}
 		}
 		m_bUIChanged = TRUE;
 	}
@@ -4638,6 +4870,7 @@ TShutdownMode CKernel::Run (void)
 
 		PollI2CEncoders ();
 		PollDINMIDI ();
+		DrainUSBMIDI ();
 		if ((nTicks % 30) == 0)
 		{
 			PollUSBMIDI ();
@@ -4716,6 +4949,8 @@ TShutdownMode CKernel::Run (void)
 			m_UIState.nPeakR = m_pSound->GetAndResetPeakR ();
 			m_bUIChanged = FALSE;
 			m_UI.Draw (m_UIState);
+			PollDINMIDI ();
+			DrainUSBMIDI ();
 		}
 
 		nTicks++;

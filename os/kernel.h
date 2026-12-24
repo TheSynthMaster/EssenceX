@@ -30,8 +30,17 @@
 #include "seq.h"
 #include "edit_ctx.h"
 
-#define PERF_PARTS	4
-#define EVT_QUEUE_SIZE	256
+#define PERF_PARTS		4
+#define EVT_QUEUE_SIZE		512
+#define USB_MIDI_RXQ_SIZE	512
+
+struct TUSBMIDIPkt
+{
+	u8	ucLen;
+	u8	ucB0;
+	u8	ucB1;
+	u8	ucB2;
+};
 
 enum TPartEvtType
 {
@@ -190,6 +199,7 @@ private:
 	void ScanPanelMatrix (void);
 	void PollDINMIDI (void);
 	void PollUSBMIDI (void);
+	void DrainUSBMIDI (void);
 	void HandleMIDIByte (u8 ucByte);
 	void HandleMIDIMessage (u8 ucStatus, u8 ucData1, u8 ucData2, const char *pSource);
 	void SendDINMIDINote (boolean bOn, u8 ucNote, u8 ucVelocity);
@@ -228,6 +238,7 @@ private:
 	void RecordMidiMonEvent (u8 ucStatus, u8 ucData1, u8 ucData2, u8 ucLen, u8 ucSource);
 	void UpdateMidiMonStuck (void);
 	void ClearMidiMonitor (void);
+	CDevice *AcquireUSBDrive (void);
 	boolean SaveMidiLogToUSB (void);
 	boolean SavePrefsToSD (void);
 	void ResyncDAC (void);
@@ -290,6 +301,9 @@ private:
 	u8			m_ucMIDIBuf[2];
 	unsigned		m_nMIDIBufIdx;
 	unsigned		m_nMIDILedTicks;
+	TUSBMIDIPkt		m_USBMIDIRxQ[USB_MIDI_RXQ_SIZE];
+	volatile unsigned	m_nUSBMIDIHead;
+	volatile unsigned	m_nUSBMIDITail;
 
 	boolean			m_bTouchAvailable;
 	boolean			m_bScreenBlanked;

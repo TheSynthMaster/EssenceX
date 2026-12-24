@@ -97,7 +97,7 @@ struct TPerfPartUI
 };
 
 #define MIDI_MON_CAP     128
-#define MIDI_MON_LOG_MAX 65536
+#define MIDI_MON_LOG_MAX 262144
 
 enum EMidiMonFilterBit
 {

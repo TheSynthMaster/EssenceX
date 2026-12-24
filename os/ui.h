@@ -393,7 +393,8 @@ enum TUIAction
 	UIActVelCurveSet = 85,
 	UIActVelCustomSave = 86,
 	UIActVelCustomReset = 87,
-	UIActVelCustomDraw = 88
+	UIActVelCustomDraw = 88,
+	UIActVelCustomSmooth = 89
 };
 
 class CEssenceUI

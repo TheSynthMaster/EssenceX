@@ -2554,12 +2554,13 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	if (State.nGloSub == 3)
 	{
 		boolean bCustom = (State.nVelCurveIdx >= 6u);
+		static const TI18nKey s_VelPKeys[6] = { K_VEL_P_LIN, K_VEL_P_SOFT, K_VEL_P_HARD, K_VEL_P_LOG, K_VEL_P_EXP, K_VEL_P_FIX };
 		// Left card: Interactive X-Y Velocity Curve Graph
 		m_pG->DrawRect (10, 50, 362, 314, COL_CARD_BG);
 		m_pG->DrawRectOutline (10, 50, 362, 314, bCustom ? COL_AMBER : COL_CYAN);
 		CString hdr;
-		if (State.nVelCurveIdx < 6u) hdr.Format ("VEL: %s", s_VelPresetNames[State.nVelCurveIdx]);
-		else                         hdr.Format ("VEL: %s", State.VelCustomNames[State.nVelCurveIdx - 6u]);
+		if (State.nVelCurveIdx < 6u) hdr.Format ("%s: %s", T (K_GLO_SUB_VEL), T (s_VelPKeys[State.nVelCurveIdx]));
+		else                         hdr.Format ("%s: %s", T (K_GLO_SUB_VEL), State.VelCustomNames[State.nVelCurveIdx - 6u]);
 		m_pG->DrawText (24, 57, bCustom ? COL_AMBER : COL_CYAN, (const char *) hdr);
 
 		int gx = 24, gy = 78, gw = 336, gh = 244;
@@ -2603,7 +2604,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 		{
 			int bx = 398 + (int) (i % 3u) * 128;
 			int by = 62  + (int) (i / 3u) * 44;
-			DrawPillButton (bx, by, 120, 36, s_VelPresetNames[i], State.nVelCurveIdx == i, i == 0 ? COL_GREEN : COL_CYAN);
+			DrawPillButton (bx, by, 120, 36, T (s_VelPKeys[i]), State.nVelCurveIdx == i, i == 0 ? COL_GREEN : COL_CYAN);
 		}
 		for (unsigned s = 0; s < 4; s++)
 		{
@@ -2614,11 +2615,12 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 			m_pG->DrawRectOutline (398, sy, 378, 29, bAct ? COL_AMBER : (bSel ? COL_CYAN : COL_BORDER));
 			CString lbl; lbl.Format ("%u: %s", s + 1u, State.VelCustomNames[s]);
 			m_pG->DrawText (412, sy + 7, bAct ? COL_AMBER : COL_TXT, (const char *) lbl);
-			if (bAct) m_pG->DrawText (764, sy + 7, COL_GREEN, "ON", C2DGraphics::AlignRight);
+			if (bAct) m_pG->DrawText (764, sy + 7, COL_GREEN, T (K_ON), C2DGraphics::AlignRight);
 		}
-		DrawPillButton (398, 308, 120, 38, T (K_VEL_SAVE),  TRUE,  COL_GREEN);
-		DrawPillButton (526, 308, 122, 38, T (K_RENAME),    TRUE,  COL_CYAN);
-		DrawPillButton (656, 308, 120, 38, T (K_VEL_RESET), FALSE, COL_AMBER);
+		DrawPillButton (398, 308, 90, 38, T (K_VEL_SAVE),   TRUE,  COL_GREEN);
+		DrawPillButton (494, 308, 90, 38, T (K_RENAME),     TRUE,  COL_CYAN);
+		DrawPillButton (590, 308, 90, 38, T (K_VEL_SMOOTH), TRUE,  COL_AMBER);
+		DrawPillButton (686, 308, 90, 38, T (K_VEL_RESET),  FALSE, COL_RED);
 		return;
 	}
 	if (State.nGloSub == 2)
@@ -2936,7 +2938,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v10.5");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v10.6");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -5420,11 +5422,11 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 					return UIActVelCurveSet;
 				}
 			}
-			// SAVE / RENAME / RESET
+			// SAVE / RENAME / SMOOTH / RESET
 			if (nY >= 308 && nY <= 346)
 			{
-				if (nX >= 398 && nX <= 518) return UIActVelCustomSave;
-				if (nX >= 526 && nX <= 648)
+				if (nX >= 398 && nX <= 488) return UIActVelCustomSave;
+				if (nX >= 494 && nX <= 584)
 				{
 					State.RenameTarget = RenameVelCurve;
 					State.nRenameMaxLen = 15;
@@ -5433,7 +5435,8 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 					State.Modal = ModalRename;
 					return UIActRedraw;
 				}
-				if (nX >= 656 && nX <= 776) return UIActVelCustomReset;
+				if (nX >= 590 && nX <= 680) return UIActVelCustomSmooth;
+				if (nX >= 686 && nX <= 776) return UIActVelCustomReset;
 			}
 			return UIActNone;
 		}

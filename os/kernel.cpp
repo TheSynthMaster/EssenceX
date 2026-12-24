@@ -4118,10 +4118,12 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 	}
 	else if (nRes == UIActTDMShiftNext)
 	{
-		m_nTDMShift = (m_nTDMShift + 1u) & 7u;
+		m_nTDMShift = (m_nTDMShift == 2u) ? 6u : 2u;
 		m_UIState.nTDMShift = m_nTDMShift;
 		if (m_pSound) m_pSound->SetTDMShift (m_nTDMShift);
 		SavePrefsToSD ();
+		CString msg; msg.Format ("DAC SYNC: %u", m_nTDMShift);
+		ShowToast ((const char *) msg, FALSE);
 		m_bUIChanged = TRUE;
 	}
 	else if (nRes == UIActOutCopy4xToggle)
@@ -4287,6 +4289,31 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 	else if (nRes == UIActVelCustomReset)
 	{
 		for (unsigned v = 0; v < 128; v++) m_UIState.VelActiveLUT[v] = (u8) v;
+		m_UIState.nVelCurveIdx = 6u + (m_UIState.nVelCustomSel & 3u);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActVelCustomSmooth)
+	{
+		// Two-pass 5-tap moving average smoothing on drawn velocity LUT
+		u8 tmp[128];
+		for (int pass = 0; pass < 2; pass++)
+		{
+			tmp[0] = 0;
+			tmp[127] = m_UIState.VelActiveLUT[127];
+			for (int i = 1; i < 127; i++)
+			{
+				int a = (i >= 2) ? m_UIState.VelActiveLUT[i - 2] : m_UIState.VelActiveLUT[1];
+				int b = m_UIState.VelActiveLUT[i - 1];
+				int c = m_UIState.VelActiveLUT[i];
+				int d = m_UIState.VelActiveLUT[i + 1];
+				int e = (i <= 125) ? m_UIState.VelActiveLUT[i + 2] : m_UIState.VelActiveLUT[126];
+				int avg = (a + b * 2 + c * 3 + d * 2 + e + 4) / 9;
+				if (avg < 1) avg = 1;
+				if (avg > 127) avg = 127;
+				tmp[i] = (u8) avg;
+			}
+			memcpy (m_UIState.VelActiveLUT, tmp, 128);
+		}
 		m_UIState.nVelCurveIdx = 6u + (m_UIState.nVelCustomSel & 3u);
 		m_bUIChanged = TRUE;
 	}

@@ -1257,10 +1257,12 @@ void CKernel::ApplyBacklight (unsigned nPct)
 
 void CKernel::ResyncDAC (void)
 {
-	// Step TDM word phase cleanly — zero DMA teardown, zero freeze!
-	m_nTDMShift = (m_nTDMShift + 1u) & 7u;
+	// Toggle cleanly between proven alignments (cold boot = 2, soft reboot = 6)
+	m_nTDMShift = (m_nTDMShift == 2u) ? 6u : 2u;
 	m_UIState.nTDMShift = m_nTDMShift;
 	if (m_pSound != 0) m_pSound->SetTDMShift (m_nTDMShift);
+	CString msg; msg.Format ("DAC SYNC: %u", m_nTDMShift);
+	ShowToast ((const char *) msg, FALSE);
 }
 
 void CKernel::SilenceDACForReboot (void)

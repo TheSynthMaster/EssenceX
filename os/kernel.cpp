@@ -2948,10 +2948,58 @@ void CKernel::ScanPanelMatrix (void)
 					WakeScreen ();
 					m_UIState.nLastKeyCol = (int) c;
 					m_UIState.nLastKeyRow = (int) r;
-					if      (c == 0 && r == 0) { m_UIState.Page = PagePerf;  m_UIState.nSelectedKnob = 0; }	// PERF
-					else if (c == 0 && r == 1) { m_UIState.Page = PagePatch; m_UIState.nSelectedKnob = 0; }	// PATCH
-					else if (c == 0 && r == 2) { m_UIState.Page = PageOsc;   m_UIState.nSelectedKnob = 0; }	// VOICE
-					else if (c == 0 && r == 3) { m_UIState.Page = PageGlo;   m_UIState.nSelectedKnob = 0; }	// GLOBAL
+					if (c == 0 && r == 0) // PERF <-> MULTI
+					{
+						if (m_UIState.Page == PagePerfMgr)
+							m_UIState.Page = PagePerf;
+						else
+							m_UIState.Page = PagePerfMgr;
+						m_UIState.nSelectedKnob = 0;
+						m_UIState.nSubCol = 0;
+					}
+					else if (c == 0 && r == 1) // PATCH <-> BROWSER
+					{
+						if (m_UIState.Page == PageHome)
+							m_UIState.Page = PagePatch;
+						else
+							m_UIState.Page = PageHome;
+						m_UIState.nSelectedKnob = 0;
+						m_UIState.nSubCol = 0;
+					}
+					else if (c == 0 && r == 2) // VOICE: OSC -> FILT -> ENV -> LFO -> MOD -> FX -> OSC
+					{
+						switch (m_UIState.Page)
+						{
+						case PageOsc:  m_UIState.Page = PageFilt; break;
+						case PageFilt: m_UIState.Page = PageEnv;  break;
+						case PageEnv:  m_UIState.Page = PageLfo;  break;
+						case PageLfo:  m_UIState.Page = PageMod;  break;
+						case PageMod:  m_UIState.Page = PageFx;   break;
+						case PageFx:   m_UIState.Page = PageOsc;  break;
+						default:       m_UIState.Page = PageOsc;  break;
+						}
+						m_UIState.nSelectedKnob = 0;
+						m_UIState.nSubCol = 0;
+					}
+					else if (c == 0 && r == 3) // GLOBAL: cycle 4 sub-tabs left-to-right (GLOBAL -> MICRO -> VEL -> MIDI)
+					{
+						if (m_UIState.Page == PageGlo)
+						{
+							switch (m_UIState.nGloSub)
+							{
+							case 0:  m_UIState.nGloSub = 1; break;
+							case 1:  m_UIState.nGloSub = 3; break;
+							case 3:  m_UIState.nGloSub = 2; break;
+							default: m_UIState.nGloSub = 0; break;
+							}
+						}
+						else
+						{
+							m_UIState.Page = PageGlo;
+						}
+						m_UIState.nSelectedKnob = 0;
+						m_UIState.nSubCol = 0;
+					}
 					else if (c == 1 && r == 0) // UNDO
 					{
 						const TEditHistoryEntry *pE = m_History.Undo ();
@@ -3099,47 +3147,56 @@ void CKernel::ScanPanelMatrix (void)
 							ExecuteSavePatch (db, ds);
 						}
 					}
-					else if (c == 3 && r == 0) // INC (Primary Parameter Registry)
+					else if (c == 3 && (r == 0 || r == 1)) // INC (r==0) / DEC (r==1): cycle visible panels
 					{
-						EEditElemType eType = EE_NONE;
-						int nIdx = 0;
-						GetEditContext (eType, nIdx);
-						TPrimaryParamDef def;
-						if (EditGetPrimaryParam (eType, nIdx, def))
+						const int nDir = (r == 0) ? 1 : -1;
+						switch (m_UIState.Page)
 						{
-							int nv = (int) m_UIState.Patch[def.ucByte] + (int) def.ucStep;
-							if (nv > (int) def.ucMax) nv = (int) def.ucMax;
-							BroadcastParam ((int) def.ucByte, nv);
-							CString msg;
-							msg.Format ("%s %s: %d", def.pElemName, def.pParamName, nv);
-							ShowToast ((const char *) msg, FALSE);
+						case PagePerf:
+							SelectActivePart ((unsigned) ((int) m_UIState.nActivePart + nDir + 4) & 3u);
+							break;
+						case PageOsc:
+							if (m_UIState.nOscSub == 0)
+								m_UIState.nSelOsc = (m_UIState.nSelOsc + nDir + 3) % 3;
+							else if (m_UIState.nOscSub == 1)
+								m_UIState.nSubCol ^= 1u;
+							break;
+						case PageFilt:
+							if (m_UIState.nFiltSub == 0)
+								m_UIState.nSelFilt = (m_UIState.nSelFilt + nDir + 2) % 2;
+							break;
+						case PageEnv:
+							m_UIState.nSelEnv = (m_UIState.nSelEnv + nDir + 2) % 2;
+							break;
+						case PageLfo:
+							if (m_UIState.nLfoSub == 0)
+								m_UIState.nSelLfo = (m_UIState.nSelLfo + nDir + 3) % 3;
+							else
+								m_UIState.nSubCol ^= 1u;
+							break;
+						case PageMod:
+							m_UIState.nModSlot = (m_UIState.nModSlot + nDir + 9) % 9;
+							break;
+						case PageFx:
+							{
+								// Visual left-to-right order: DRV(3), CHO(1), D/R/S(0), PHS(2)
+								static const int s_FxOrder[4] = { 3, 1, 0, 2 };
+								int pos = 0;
+								for (int i = 0; i < 4; i++)
+								{
+									if (s_FxOrder[i] == m_UIState.nSelFx) { pos = i; break; }
+								}
+								m_UIState.nSelFx = s_FxOrder[(pos + nDir + 4) & 3];
+							}
+							break;
+						case PageArp:
+							if (m_UIState.nArpSub == 1 || m_UIState.nArpSub == 2)
+								m_UIState.nSubCol ^= 1u;
+							break;
+						default:
+							break;
 						}
-						else
-						{
-							int b = 0, v = 0;
-							if (m_UI.NudgeSelectedKnob (m_UIState, 2, b, v)) BroadcastParam (b, v);
-						}
-					}
-					else if (c == 3 && r == 1) // DECK / DEC (Primary Parameter Registry)
-					{
-						EEditElemType eType = EE_NONE;
-						int nIdx = 0;
-						GetEditContext (eType, nIdx);
-						TPrimaryParamDef def;
-						if (EditGetPrimaryParam (eType, nIdx, def))
-						{
-							int nv = (int) m_UIState.Patch[def.ucByte] - (int) def.ucStep;
-							if (nv < (int) def.ucMin) nv = (int) def.ucMin;
-							BroadcastParam ((int) def.ucByte, nv);
-							CString msg;
-							msg.Format ("%s %s: %d", def.pElemName, def.pParamName, nv);
-							ShowToast ((const char *) msg, FALSE);
-						}
-						else
-						{
-							int b = 0, v = 0;
-							if (m_UI.NudgeSelectedKnob (m_UIState, -2, b, v)) BroadcastParam (b, v);
-						}
+						m_UIState.nSelectedKnob = 0;
 					}
 				}
 				else if (c == 2 && r == 0) // NOTE released: clean Note Off on exact auditioned Part + DIN MIDI OUT
@@ -3168,7 +3225,8 @@ void CKernel::ScanPanelMatrix (void)
 	unsigned nModeLed = 0;
 	switch (m_UIState.Page)
 	{
-	case PagePerf:    nModeLed = 0; break; // PERF
+	case PagePerf:
+	case PagePerfMgr: nModeLed = 0; break; // PERF / MULTI
 	case PageHome:
 	case PagePatch:   nModeLed = 1; break; // PATCH / BRWS
 	case PageGlo:

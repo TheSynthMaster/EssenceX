@@ -13,7 +13,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 	// =========================================================================
 	{
 		// tab.*
-		"MULTI", "PERF", "PATCH", "BRWS", "OSC", "FILT", "ENV", "LFO", "MOD", "FX", "ARP", "SEQ", "GLO", "CRED",
+		"LIVE", "MULTI", "PERF", "PATCH", "BRWS", "OSC", "FILT", "ENV", "LFO", "MOD", "FX", "ARP", "SEQ", "GLO", "CRED",
 		// common.*
 		"ON", "OFF", "YES", "NO", "INIT", "OK", "ERR", "Empty",
 		"PART", "CORE", "FACT",
@@ -58,7 +58,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Connected (umidi1)", "Not attached", "(waiting)", "(none)",
 		"LANG", "SAVER", "REBOOT", "Last", "Wheel",
 		// cred.*
-		"ESSENCEX v10.8  -  CREDITS",
+		"ESSENCEX v11.0  -  CREDITS",
 		"Open-source bare-metal firmware for Kodamo EssenceFM MK1  |  GPL v3",
 		"LEAD DEVELOPER & PORT", "EssenceFM HAL, 4-Core Performance & UI", "26 Banks, SD Save, .SYX & Dual-Boot",
 		"INFEKT-FM1 SYNTH ENGINE", "Virtual Analog / Virus-compat DSP", "Circle bare-metal lib by R. Stange",
@@ -103,14 +103,38 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"CH", "SRC", "PAUSE", "LIVE", "CLEAR",
 		"LOG USB", "STOP+SAVE", "HEX", "PANIC",
 		"STUCK", "HELD", "No MIDI events matching filters", "No stuck notes",
-		"MAIN", "EXTRA", "ADV", "MOD", "CLK", "VOICE", "VEL"
+		"MAIN", "EXTRA", "ADV", "MOD", "CLK", "VOICE", "VEL",
+		"SEQ", "LIBRARIAN",
+		"PREVIEW", "STOP",
+		"LOAD", "SAVE", "DUPL", "RENAME", "DEL",
+		"PRESETS", "USER 1-8", "USER 9-16",
+		"(empty)", "SEQ SAVED TO SD", "SEQ LOADED", "SEQ DUPLICATED",
+		"SEQ RENAMED", "SEQ DELETED", "ALL USER SLOTS FULL", "PRESET IS READ-ONLY",
+		"RENAME SEQUENCE",
+		"DRUM SEQ", "DRUM KIT",
+		"MELODIC", "DRUM",
+		"LEN", "ACCENT", "TIE", "SLIDE", "GATE", "PROB", "RATCH",
+		"LEVEL", "TUNE", "DECAY", "CLICK", "TONE", "MODEL", "PAN",
+		"BUS LVL", "DRIVE", "COMP", "OUT", "HIT", "RESET",
+		"DRUM SAVED TO SD", "DRUM LOADED",
+		"FLAT", "DN", "UP",
+		"EVEN", "ACC", "DEC",
+		"MASTER BUS", "808 METAL/NOISE",
+		"PAGE", "USR 1", "USR 2",
+		"SONG",
+		"ROW", "REPS", "BLK", "TR", "ADD", "UP", "DN",
+		"SONG SAVED TO SD", "SONG LOADED", "LOOP", "PREV", "NEXT",
+		"ROLL", "FILL", "MUTE", "JUMP", "SECTIONS",
+		"ROLL", "DEF SONG",
+		"CLR", "COPY", "PASTE",
+		"SONG CLEARED", "SONG COPIED", "SONG PASTED"
 	},
 	// =========================================================================
 	// FR - Francais
 	// =========================================================================
 	{
 		// tab.*
-		"MULTI", "PERF", "PATCH", "BANC", "OSC", "FILT", "ENV", "LFO", "MOD", "FX", "ARP", "SEQ", "GLO", "CRED",
+		"LIVE", "MULTI", "PERF", "PATCH", "BANC", "OSC", "FILT", "ENV", "LFO", "MOD", "FX", "ARP", "SEQ", "GLO", "CRED",
 		// common.*
 		"ON", "OFF", "OUI", "NON", "INIT", "OK", "ERR", "Vide",
 		"PART", "CORE", "USIN",
@@ -155,7 +179,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Connecte (umidi1)", "Non connecte", "(attente)", "(aucun)",
 		"LANG", "VEILLE", "REDEM.", "Dern", "Molet",
 		// cred.*
-		"ESSENCEX v10.8  -  CREDITS",
+		"ESSENCEX v11.0  -  CREDITS",
 		"Firmware bare-metal open-source pour Kodamo EssenceFM MK1  |  GPL v3",
 		"DEVELOPPEUR PRINCIPAL & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Bancs, SD, .SYX & Dual-Boot",
 		"MOTEUR SYNTH INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle par R. Stange",
@@ -200,14 +224,38 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"CH", "SRC", "PAUSE", "LIVE", "EFF.",
 		"LOG USB", "STOP+SAUV", "HEX", "PANIC",
 		"BLOQ.", "TEN.", "Aucun message MIDI filtre", "Aucune note bloquee",
-		"PRINC", "EXTRA", "AVANC", "MOD", "CLK", "VOIX", "VEL"
+		"PRINC", "EXTRA", "AVANC", "MOD", "CLK", "VOIX", "VEL",
+		"SEQ", "LIBRAIRIE",
+		"ECOUTER", "STOP",
+		"CHARGER", "SAUVER", "DUPLIQ", "RENOM", "SUPPR",
+		"PRESETS", "UTIL 1-8", "UTIL 9-16",
+		"(vide)", "SEQ SAUVEE SD", "SEQ CHARGEE", "SEQ DUPLIQUEE",
+		"SEQ RENOMMEE", "SEQ SUPPRIMEE", "MEMOIRE PLEINE", "PRESET LECTURE SEULE",
+		"RENOMMER SEQUENCE",
+		"DRUM SEQ", "DRUM KIT",
+		"MELODIC", "DRUM",
+		"LONG", "ACCENT", "LIER", "GLISS", "GATE", "PROB", "RATCH",
+		"NIVEAU", "ACCORD", "DECAY", "CLIC", "TIMBRE", "MODELE", "PAN",
+		"BUS NIV", "DRIVE", "COMP", "SORT", "FRAP", "RESET",
+		"DRUM SAUVEE SD", "DRUM CHARGEE",
+		"PLAT", "BAS", "HAUT",
+		"EGAL", "ACC", "DEC",
+		"BUS MASTER", "808 METAL/BRUIT",
+		"PAGE", "UTIL 1", "UTIL 2",
+		"SONG",
+		"LIG", "REPS", "BLK", "TR", "AJT", "HT", "BS",
+		"SONG SAUVEE SD", "SONG CHARGEE", "BOUCLE", "PREC", "SUIV",
+		"ROLL", "FILL", "MUTE", "SAUT", "SECTIONS",
+		"ROLL", "DEF SONG",
+		"EFF", "COPI", "COLL",
+		"SONG EFFACEE", "SONG COPIEE", "SONG COLLEE"
 	},
 	// =========================================================================
 	// ITA - Italiano
 	// =========================================================================
 	{
 		// tab.*
-		"MULTI", "PERF", "PATCH", "BRWS", "OSC", "FILT", "INV", "LFO", "MOD", "FX", "ARP", "SEQ", "GLO", "CRED",
+		"LIVE", "MULTI", "PERF", "PATCH", "BRWS", "OSC", "FILT", "INV", "LFO", "MOD", "FX", "ARP", "SEQ", "GLO", "CRED",
 		// common.*
 		"ON", "OFF", "SI", "NO", "INIT", "OK", "ERR", "Vuota",
 		"PAR.", "CORE", "FABB",
@@ -252,7 +300,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Connesso (umidi1)", "Non collegato", "(attesa)", "(nessuno)",
 		"LING", "SAVER", "RIAVVIA", "Ult.", "Ruota",
 		// cred.*
-		"ESSENCEX v10.8  -  CREDITI",
+		"ESSENCEX v11.0  -  CREDITI",
 		"Firmware bare-metal open-source per Kodamo EssenceFM MK1  |  GPL v3",
 		"SVILUPPATORE PRINCIPALE & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Banchi, SD, .SYX & Dual-Boot",
 		"MOTORE SINT INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle di R. Stange",
@@ -297,14 +345,38 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"CH", "SRC", "PAUSA", "LIVE", "SVUOTA",
 		"LOG USB", "STOP+SALVA", "HEX", "PANIC",
 		"STUCK", "ATT.", "Nessun messaggio MIDI filtrato", "Nessuna nota bloccata",
-		"PRINC", "EXTRA", "AVANZ", "MOD", "CLK", "VOCE", "VEL"
+		"PRINC", "EXTRA", "AVANZ", "MOD", "CLK", "VOCE", "VEL",
+		"SEQ", "LIBRERIA",
+		"ASCOLTA", "STOP",
+		"CARICA", "SALVA", "DUPLICA", "RINOM", "ELIM",
+		"PRESET", "UTENTE 1-8", "UTENTE 9-16",
+		"(vuoto)", "SEQ SALVATA SD", "SEQ CARICATA", "SEQ DUPLICATA",
+		"SEQ RINOMINATA", "SEQ ELIMINATA", "SLOT UTENTE PIENI", "PRESET SOLA LETTURA",
+		"RINOMINA SEQUENZA",
+		"DRUM SEQ", "DRUM KIT",
+		"MELODIC", "DRUM",
+		"LUNG", "ACCENT", "LEGATO", "SLIDE", "GATE", "PROB", "RATCH",
+		"LIVELLO", "INTON", "DECAY", "CLICK", "TONO", "MODEL", "PAN",
+		"BUS LVL", "DRIVE", "COMP", "USC", "COLPO", "RESET",
+		"DRUM SALVATA SD", "DRUM CARICATA",
+		"PIAT", "GIU", "SU",
+		"PARI", "ACC", "DEC",
+		"BUS MASTER", "808 METAL/RUMORE",
+		"PAG", "UTE 1", "UTE 2",
+		"SONG",
+		"RIGA", "RIP", "BLK", "TR", "AGG", "SU", "GIU",
+		"SONG SALVATA SD", "SONG CARICATA", "LOOP", "PREC", "SUCC",
+		"ROLL", "FILL", "MUTE", "SALTO", "SEZIONI",
+		"ROLL", "DEF SONG",
+		"AZZ", "COPIA", "INCOL",
+		"SONG AZZERATA", "SONG COPIATA", "SONG INCOLLATA"
 	},
 	// =========================================================================
 	// DE - Deutsch
 	// =========================================================================
 	{
 		// tab.*
-		"MULTI", "PERF", "PATCH", "BANK", "OSC", "FILT", "HULL", "LFO", "MOD", "FX", "ARP", "SEQ", "GLO", "CRED",
+		"LIVE", "MULTI", "PERF", "PATCH", "BANK", "OSC", "FILT", "HULL", "LFO", "MOD", "FX", "ARP", "SEQ", "GLO", "CRED",
 		// common.*
 		"AN", "AUS", "JA", "NEIN", "INIT", "OK", "ERR", "Leer",
 		"TEIL", "KERN", "WERK",
@@ -349,7 +421,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Verbunden (umidi1)", "Nicht verb.", "(warten)", "(keine)",
 		"SPR", "SCHON.", "NEUST.", "Ltz.", "Rad",
 		// cred.*
-		"ESSENCEX v10.8  -  CREDITS",
+		"ESSENCEX v11.0  -  CREDITS",
 		"Open-source Bare-Metal-Firmware fuer Kodamo EssenceFM MK1  |  GPL v3",
 		"HAUPTENTWICKLER & PORT", "EssenceFM HAL, 4-Core & UI", "26 Baenke, SD, .SYX & Dual-Boot",
 		"INFEKT-FM1 SYNTH ENGINE", "Virtual Analog / Virus-komp. DSP", "Circle Bare-Metal-Lib v. R. Stange",
@@ -394,14 +466,38 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"CH", "SRC", "PAUSE", "LIVE", "LEEREN",
 		"LOG USB", "STOP+SPEI.", "HEX", "PANIC",
 		"HANG.", "AKT.", "Keine gefilterten MIDI-Events", "Keine haengenden Noten",
-		"HAUPT", "EXTRA", "ERW.", "MOD", "CLK", "STIMME", "VEL"
+		"HAUPT", "EXTRA", "ERW.", "MOD", "CLK", "STIMME", "VEL",
+		"SEQ", "BIBLIOTHEK",
+		"VORHOER", "STOP",
+		"LADEN", "SPEICH", "DUPLIZ", "UMBEN", "LOESCH",
+		"PRESETS", "USER 1-8", "USER 9-16",
+		"(leer)", "SEQ GESPEICHERT", "SEQ GELADEN", "SEQ DUPLIZIERT",
+		"SEQ UMBENANNT", "SEQ GELOESCHT", "ALLE SLOTS VOLL", "PRESET SCHREIBGESCH.",
+		"SEQUENZ UMBENENNEN",
+		"DRUM SEQ", "DRUM KIT",
+		"MELODIC", "DRUM",
+		"LAENG", "AKZENT", "BINDG", "SLIDE", "GATE", "WAHRS", "RATCH",
+		"PEGEL", "STIMM", "DECAY", "KLICK", "KLANG", "MODELL", "PAN",
+		"BUS LVL", "DRIVE", "COMP", "AUSG", "TEST", "RESET",
+		"DRUM GESPEICHERT", "DRUM GELADEN",
+		"GLEI", "AB", "AUF",
+		"EBEN", "BE", "VERZ",
+		"MASTER-BUS", "808 METALL/RAUSCH",
+		"SEIT", "USR 1", "USR 2",
+		"SONG",
+		"ZEI", "WDH", "BLK", "TR", "NEU", "AUF", "AB",
+		"SONG GESPEICHERT", "SONG GELADEN", "LOOP", "ZUR", "VOR",
+		"ROLL", "FILL", "MUTE", "SPRNG", "SEKTIONEN",
+		"ROLL", "STD SONG",
+		"LER", "KOPI", "EINF",
+		"SONG GELEERT", "SONG KOPIERT", "SONG EINGEFUGT"
 	},
 	// =========================================================================
 	// ES - Espanol
 	// =========================================================================
 	{
 		// tab.*
-		"MULTI", "PERF", "PATCH", "BANC", "OSC", "FILT", "ENV", "LFO", "MOD", "FX", "ARP", "SEQ", "GLO", "CRED",
+		"LIVE", "MULTI", "PERF", "PATCH", "BANC", "OSC", "FILT", "ENV", "LFO", "MOD", "FX", "ARP", "SEQ", "GLO", "CRED",
 		// common.*
 		"ON", "OFF", "SI", "NO", "INIT", "OK", "ERR", "Vacio",
 		"PAR.", "CORE", "FABR",
@@ -446,7 +542,7 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"Conectado (umidi1)", "No conectado", "(espera)", "(ninguno)",
 		"IDIO", "AHORRO", "REINIC.", "Ult.", "Rueda",
 		// cred.*
-		"ESSENCEX v10.8  -  CREDITOS",
+		"ESSENCEX v11.0  -  CREDITOS",
 		"Firmware bare-metal open-source para Kodamo EssenceFM MK1  |  GPL v3",
 		"DESARROLLADOR PRINCIPAL & PORT", "HAL EssenceFM, Perf 4-Core & UI", "26 Bancos, SD, .SYX & Dual-Boot",
 		"MOTOR SINT INFEKT-FM1", "DSP Virtual Analog / compat. Virus", "Lib bare-metal Circle de R. Stange",
@@ -491,7 +587,31 @@ static const char *const s_Dict[LangCount][K_COUNT] = {
 		"CH", "SRC", "PAUSA", "LIVE", "LIMPIAR",
 		"LOG USB", "STOP+GUARD", "HEX", "PANIC",
 		"ATASC.", "ACT.", "Sin eventos MIDI filtrados", "Sin notas atascadas",
-		"PRINC", "EXTRA", "AVANZ", "MOD", "CLK", "VOZ", "VEL"
+		"PRINC", "EXTRA", "AVANZ", "MOD", "CLK", "VOZ", "VEL",
+		"SEQ", "LIBRERIA",
+		"ESCUCHAR", "STOP",
+		"CARGAR", "GUARD", "DUPLIC", "RENOM", "BORRAR",
+		"PRESETS", "USUAR 1-8", "USUAR 9-16",
+		"(vacio)", "SEQ GUARDADA SD", "SEQ CARGADA", "SEQ DUPLICADA",
+		"SEQ RENOMBRADA", "SEQ BORRADA", "MEMORIA LLENA", "PRESET SOLO LECTURA",
+		"RENOMBRAR SECUENCIA",
+		"DRUM SEQ", "DRUM KIT",
+		"MELODIC", "DRUM",
+		"LONG", "ACENTO", "LIGADO", "SLIDE", "GATE", "PROB", "RATCH",
+		"NIVEL", "AFINAC", "DECAY", "CLICK", "TONO", "MODELO", "PAN",
+		"BUS LVL", "DRIVE", "COMP", "SAL", "GOLPE", "RESET",
+		"DRUM GUARDADA SD", "DRUM CARGADA",
+		"PLAN", "BAJ", "SUB",
+		"IGUA", "ACC", "DEC",
+		"BUS MASTER", "808 METAL/RUIDO",
+		"PAG", "USU 1", "USU 2",
+		"SONG",
+		"FILA", "REPS", "BLK", "TR", "AÑAD", "SUB", "BAJ",
+		"SONG GUARDADA SD", "SONG CARGADA", "BUCLE", "ANT", "SIG",
+		"ROLL", "FILL", "MUTE", "SALTO", "SECCIONES",
+		"ROLL", "DEF SONG",
+		"BOR", "COPI", "PEG",
+		"SONG BORRADA", "SONG COPIADA", "SONG PEGADA"
 	}
 };
 

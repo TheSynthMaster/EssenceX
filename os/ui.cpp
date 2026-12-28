@@ -449,7 +449,9 @@ static const char *GetModSrcName (u8 s)
 }
 
 CEssenceUI::CEssenceUI (C2DGraphics *pGraphics)
-:	m_pG (pGraphics)
+:	m_pG (pGraphics),
+	m_pTickFn (0),
+	m_pTickArg (0)
 {
 }
 
@@ -655,11 +657,119 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 		return;
 	}
 
+	if (State.Page == PageLive && State.pSong)
+	{
+		unsigned cntR = State.pSong->GetSong ().ucRowCount ? State.pSong->GetSong ().ucRowCount : 1u;
+		unsigned curR = State.pSong->GetCurrentRow ();
+		unsigned mm = State.pSong->GetLiveMuteMask ();
+		if (idx == 0)      { pLabel = "BPM";  val = (int) State.nBPM; minV = 40; maxV = 240; CString s; s.Format ("%u", State.nBPM); CopyStr (pValBuf, (const char *) s, 16); }
+		else if (idx == 1) { pLabel = T (K_SONG_ROW); val = (int) curR + 1; minV = 1; maxV = (int) cntR; CString s; s.Format ("%02u", curR + 1u); CopyStr (pValBuf, (const char *) s, 16); }
+		else if (idx == 2) { pLabel = "P1";   val = (mm & 1u) ? 0 : 1; maxV = 1; CopyStr (pValBuf, val ? "ON" : "MUTE", 16); }
+		else if (idx == 3) { pLabel = "P2";   val = (mm & 2u) ? 0 : 1; maxV = 1; CopyStr (pValBuf, val ? "ON" : "MUTE", 16); }
+		else if (idx == 4) { pLabel = "P3";   val = (mm & 4u) ? 0 : 1; maxV = 1; CopyStr (pValBuf, val ? "ON" : "MUTE", 16); }
+		else               { pLabel = "DRUM"; val = (mm & 16u) ? 0 : 1; maxV = 1; CopyStr (pValBuf, val ? "ON" : "MUTE", 16); }
+		return;
+	}
+
 	if (State.Page == PageSeq && State.pSeq)
 	{
-		if (idx == 0)      { pLabel = "BPM"; val = (int) State.pSeq->GetBPM (); minV = 40; maxV = 240; CString s; s.Format ("%d", val); CopyStr (pValBuf, (const char *) s, 16); }
-		else if (idx == 1) { pLabel = "DIV"; val = (int) State.pSeq->GetDivision (); maxV = 4; CopyStr (pValBuf, s_DivNames[val % 5], 16); }
-		else               { pLabel = ""; }
+		if (State.nSeqSub == 0 && State.pSong)
+		{
+			// SONG arranger: [1] ROW, [2] REPS, [3] BLK, [4] TR, [5] BPM, [6] DRUM
+			const TSong &sg = State.pSong->GetSong ();
+			unsigned ri = (State.nSongSelRow < sg.ucRowCount) ? State.nSongSelRow : 0u;
+			const TSongRow &rw = sg.Rows[ri];
+			static const char *const s_Blk[5] = { "ALL", "1-16", "17-32", "33-48", "49-64" };
+			if (idx == 0)      { pLabel = T (K_SONG_ROW);  val = (int) ri + 1; minV = 1; maxV = (int) sg.ucRowCount; CString s; s.Format ("%02u", ri + 1u); CopyStr (pValBuf, (const char *) s, 16); }
+			else if (idx == 1) { pLabel = T (K_SONG_REPS); val = (int) rw.ucReps; maxV = 32; CString s; if (rw.ucReps == 0) s = "INF"; else s.Format ("x%u", (unsigned) rw.ucReps); CopyStr (pValBuf, (const char *) s, 16); }
+			else if (idx == 2) { pLabel = T (K_SONG_BLK);  val = (int) (rw.ucBlock % 5u); maxV = 4; CopyStr (pValBuf, s_Blk[rw.ucBlock % 5u], 16); }
+			else if (idx == 3) { pLabel = T (K_SONG_TR);   val = (int) rw.cTranspose + 24; maxV = 48; bBipolar = TRUE; FormatSigned ((int) rw.cTranspose, pValBuf, 16); }
+			else if (idx == 4) { pLabel = "BPM"; val = (int) rw.ucBPM; maxV = 240; CString s; if (rw.ucBPM == 0) s = "KEEP"; else s.Format ("%u", (unsigned) rw.ucBPM); CopyStr (pValBuf, (const char *) s, 16); }
+			else               { pLabel = "DRM"; val = (int) rw.cDrumPat + 1; maxV = (int) DR_LIB_TOTAL_COUNT; CString s; if (rw.cDrumPat < 0) s = "---"; else if (rw.cDrumPat < (int) DR_LIB_PRESET_COUNT) s.Format ("P%02d", rw.cDrumPat + 1); else s.Format ("U%02d", rw.cDrumPat - (int) DR_LIB_PRESET_COUNT + 1); CopyStr (pValBuf, (const char *) s, 16); }
+			return;
+		}
+		if (State.nSeqSub == 1)
+		{
+			// SEQ melodic: [1] STEP, [2] NOTE, [3] VOL, [4] PROB, [5] ACC, [6] SLIDE
+			unsigned len = State.pSeq->GetLength ();
+			unsigned si = (State.nSeqSelStep < len) ? State.nSeqSelStep : 0u;
+			const TSQStep &st = State.pSeq->GetStep (si);
+			unsigned prob = st.ucProb ? (unsigned) st.ucProb : 100u;
+			if (idx == 0)      { pLabel = "STEP";  val = (int) si + 1; minV = 1; maxV = (int) len; CString s; s.Format ("%02u", si + 1u); CopyStr (pValBuf, (const char *) s, 16); }
+			else if (idx == 1) { pLabel = "NOTE";  val = (int) st.cOffset + 24; maxV = 48; bBipolar = TRUE; FormatSigned ((int) st.cOffset, pValBuf, 16); }
+			else if (idx == 2) { pLabel = "VOL";   val = (int) st.ucVelocity; minV = 1; maxV = 127; CString s; s.Format ("%u", (unsigned) st.ucVelocity); CopyStr (pValBuf, (const char *) s, 16); }
+			else if (idx == 3) { pLabel = "PROB";  val = (int) prob; minV = 10; maxV = 100; CString s; s.Format ("%u%%", prob); CopyStr (pValBuf, (const char *) s, 16); }
+			else if (idx == 4) { pLabel = "ACC";   val = (st.ucFlags & SQ_STEP_ACCENT) ? 1 : 0; maxV = 1; CopyStr (pValBuf, val ? "ON" : "OFF", 16); }
+			else               { pLabel = "SLIDE"; val = (st.ucFlags & SQ_STEP_SLIDE) ? 1 : 0; maxV = 1; CopyStr (pValBuf, val ? "ON" : "OFF", 16); }
+			return;
+		}
+		if (State.nSeqSub == 2 && State.pDrums)
+		{
+			// DRUM SEQ: [1] KIT, [2] STEP, [3] ON/OFF, [4] ACC, [5] PROB, [6] RATCH
+			CDrumEngine &Dr = *State.pDrums;
+			unsigned ins = (State.nDrumSelIns < DR_NI) ? State.nDrumSelIns : 0u;
+			unsigned len = Dr.GetLength ();
+			unsigned si  = (State.nDrumSelStep < len) ? State.nDrumSelStep : 0u;
+			boolean bOn  = Dr.GetStep (ins, si);
+			unsigned acc = Dr.GetStepAccent (ins, si);
+			unsigned prb = Dr.GetStepProb (ins, si);
+			unsigned rch = Dr.GetStepRatchet (ins, si);
+			if (idx == 0)      { pLabel = "KIT";   val = (int) ins; maxV = (int) DR_NI - 1; CopyStr (pValBuf, CDrumEngine::GetInstName (ins), 16); }
+			else if (idx == 1) { pLabel = "STEP";  val = (int) si + 1; minV = 1; maxV = (int) len; CString s; s.Format ("%02u", si + 1u); CopyStr (pValBuf, (const char *) s, 16); }
+			else if (idx == 2) { pLabel = "ON";    val = bOn ? 1 : 0; maxV = 1; CopyStr (pValBuf, bOn ? "ON" : "OFF", 16); }
+			else if (idx == 3) { pLabel = "ACC";   val = (int) acc; maxV = 2; CopyStr (pValBuf, acc == 2 ? "HI" : (acc == 1 ? "MID" : "LO"), 16); }
+			else if (idx == 4) { pLabel = "PROB";  val = (int) prb; minV = 10; maxV = 100; CString s; s.Format ("%u%%", prb); CopyStr (pValBuf, (const char *) s, 16); }
+			else               { pLabel = "RATCH"; val = (int) rch; minV = 1; maxV = 4; CString s; s.Format ("x%u", rch); CopyStr (pValBuf, (const char *) s, 16); }
+			return;
+		}
+		if (State.nSeqSub == 3 && State.pDrums)
+		{
+			// DRUM KIT: [1] LEV, [2] TUNE, [3] DECAY, [4] CLICK, [5] TONE, [6] PAN
+			unsigned ins = (State.nDrumSelIns < DR_NI) ? State.nDrumSelIns : 0u;
+			const TDrumKitParam &kp = State.pDrums->GetKit ().Ins[ins];
+			if (idx == 0)      { pLabel = T (K_DR_LEV);   val = (int) kp.ucLev; maxV = 127; CString s; s.Format ("%u", (unsigned) kp.ucLev); CopyStr (pValBuf, (const char *) s, 16); }
+			else if (idx == 1) { pLabel = T (K_DR_TUNE);  val = (int) kp.ucTune; maxV = 24; bBipolar = TRUE; FormatSigned ((int) kp.ucTune - 12, pValBuf, 16); }
+			else if (idx == 2) { pLabel = T (K_DR_DECAY); val = (int) kp.ucDecay; maxV = 24; bBipolar = TRUE; FormatSigned ((int) kp.ucDecay - 12, pValBuf, 16); }
+			else if (idx == 3) { pLabel = T (K_DR_CLICK); val = (int) kp.ucAtt; maxV = 25; CString s; s.Format ("%u", (unsigned) kp.ucAtt); CopyStr (pValBuf, (const char *) s, 16); }
+			else if (idx == 4) { pLabel = T (K_DR_TONE);  val = (int) kp.ucTone; maxV = 24; bBipolar = TRUE; FormatSigned ((int) kp.ucTone - 12, pValBuf, 16); }
+			else               { pLabel = T (K_DR_PAN);   val = (int) kp.cPan + 50; maxV = 100; bBipolar = TRUE; FormatSigned ((int) kp.cPan, pValBuf, 16); }
+			return;
+		}
+		if (State.nSeqSub == 4)
+		{
+			// LIBRARIAN: [1] BPM, [2] DIV, [3] PRESET, [4] PAGE (3 pages for SONG, 6 half-pages for MELODIC/DRUM)
+			boolean bSong = (State.nSeqLibMode == 2);
+			unsigned maxPg = bSong ? 3u : 6u;
+			unsigned pg = State.nSeqLibPage % maxPg;
+			unsigned row = State.nSeqLibSel % 8u;
+			unsigned grp = bSong ? pg : (pg / 2u);
+			const char *pPgLbl[3] = { T (K_SEQ_LIB_PRESET), T (K_STRIP_USR1), T (K_STRIP_USR2) };
+			unsigned presetPg = bSong ? 1u : 2u;
+			boolean bDrum = (State.nSeqLibMode == 1 && State.pDrums != 0);
+			unsigned curBPM = bDrum ? State.pDrums->GetBPM () : State.pSeq->GetBPM ();
+			unsigned curDiv = bDrum ? State.pDrums->GetDivision () : State.pSeq->GetDivision ();
+			if (idx == 0)      { pLabel = "BPM";    val = (int) curBPM; minV = 40; maxV = 240; CString s; s.Format ("%u", curBPM); CopyStr (pValBuf, (const char *) s, 16); }
+			else if (idx == 1) { pLabel = "DIV";    val = (int) curDiv; maxV = 4; CopyStr (pValBuf, s_DivNames[curDiv % 5], 16); }
+			else if (idx == 2)
+			{
+				pLabel = "PRESET"; val = (int) row + 1; minV = 1; maxV = 8;
+				CString s;
+				if (pg < presetPg) s.Format ("P%02u", pg * 8u + row + 1u);
+				else               s.Format ("U%02u", (pg - presetPg) * 8u + row + 1u);
+				CopyStr (pValBuf, (const char *) s, 16);
+			}
+			else if (idx == 3)
+			{
+				pLabel = T (K_STRIP_PAGE); val = (int) pg; maxV = (int) (maxPg - 1u);
+				CString s;
+				if (bSong) s = pPgLbl[grp];
+				else       s.Format ("%s %s", pPgLbl[grp], (pg & 1u) ? "9-16" : "1-8");
+				CopyStr (pValBuf, (const char *) s, 16);
+			}
+			else               { pLabel = ""; }
+			return;
+		}
+		pLabel = "";
 		return;
 	}
 
@@ -910,8 +1020,10 @@ void CEssenceUI::DrawHeader (const TUIState &State)
 		m_pG->DrawText (90, 14, COL_TXT, (const char *) ps);
 	}
 
-	// Persistent PART 1..4 selector (replaced by GLOBAL / MICRO on GLO; hidden on CRED)
-	if (State.Page != PageGlo && State.Page != PageCredits)
+	// Persistent PART 1..4 selector (replaced by GLOBAL / MICRO on GLO; hidden on CRED, DRUM SEQ & DRUM KIT)
+	boolean bHideParts = (State.Page == PageGlo || State.Page == PageCredits ||
+			      (State.Page == PageSeq && (State.nSeqSub == 2 || State.nSeqSub == 3)));
+	if (!bHideParts)
 	{
 		for (unsigned p = 0; p < 4; p++)
 		{
@@ -988,21 +1100,121 @@ void CEssenceUI::DrawTabBar (const TUIState &State)
 	m_pG->DrawRect (0, 434, 800, 46, COL_TAB_BG);
 	m_pG->DrawLine (0, 434, 800, 434, COL_BORDER);
 
-	// 14 tabs across 800 px -> 54 px wide, 56 px pitch
+	// 15 tabs across 800 px -> 50 px wide, 52 px pitch (PageLive first!)
 	for (unsigned i = 0; i < PageCount; i++)
 	{
-		unsigned x = 8 + i * 56;
+		unsigned x = 10 + i * 52;
 		boolean bAct = (State.Page == (TUIPage) i);
-		m_pG->DrawRect (x, 439, 54, 36, bAct ? COL_CYAN : COL_CARD_BG);
-		m_pG->DrawRectOutline (x, 439, 54, 36, bAct ? COL_CYAN : COL_BORDER);
-		m_pG->DrawText (x + 27, 450, bAct ? COL_BG : COL_TXT_DIM,
-				T ((TI18nKey) (K_TAB_MULTI + i)), C2DGraphics::AlignCenter);
+		T2DColor actCol = (i == 0) ? COL_AMBER : COL_CYAN;
+		m_pG->DrawRect (x, 439, 50, 36, bAct ? actCol : COL_CARD_BG);
+		m_pG->DrawRectOutline (x, 439, 50, 36, bAct ? actCol : COL_BORDER);
+		m_pG->DrawText (x + 25, 450, bAct ? COL_BG : COL_TXT_DIM,
+				T ((TI18nKey) (K_TAB_LIVE + i)), C2DGraphics::AlignCenter);
 	}
 }
 
 // ============================================================================
 // Pages (Workspace: y = 44..371)
 // ============================================================================
+void CEssenceUI::DrawLivePage (const TUIState &State)
+{
+	if (!State.pSong) return;
+	const CSongEngine &Sg = *State.pSong;
+	const TSong &song = Sg.GetSong ();
+	boolean bPlay = Sg.IsPlaying ();
+	unsigned curR = Sg.GetCurrentRow ();
+	unsigned cntR = song.ucRowCount ? song.ucRowCount : 1u;
+	unsigned curRep = Sg.GetCurrentRep () + 1u;
+	unsigned maxRep = (curR < cntR) ? song.Rows[curR].ucReps : 1u;
+
+	// Safe Stage Status Banner (NO destructive controls on LIVE page!)
+	m_pG->DrawRect (10, 48, 780, 56, bPlay ? COLOR2D (14, 34, 24) : COL_CARD_BG);
+	m_pG->DrawRectOutline (10, 48, 780, 56, bPlay ? COL_GREEN : COL_AMBER);
+	m_pG->DrawText (24, 58, COL_AMBER, song.Name);
+	CString stat;
+	if (maxRep == 0)
+		stat.Format ("%s %02u/%02u  |  %s INF  |  %u BPM", T (K_SONG_ROW), curR + 1u, cntR, T (K_SONG_LOOP), State.nBPM);
+	else
+		stat.Format ("%s %02u/%02u  |  %s %u/%u  |  %u BPM", T (K_SONG_ROW), curR + 1u, cntR, T (K_SONG_REPS), curRep, maxRep, State.nBPM);
+	m_pG->DrawText (24, 80, bPlay ? COL_GREEN : COL_TXT_DIM, (const char *) stat);
+
+	DrawPillButton (420, 56, 86, 40, T (K_SONG_PREV), FALSE, COL_CYAN);
+	DrawPillButton (514, 56, 94, 40, T (K_SONG_LOOP), Sg.IsRowLoop (), COL_AMBER);
+	DrawPillButton (616, 56, 86, 40, T (K_SONG_NEXT), FALSE, COL_CYAN);
+	DrawPillButton (710, 56, 72, 40, bPlay ? "STOP" : "PLAY", bPlay, COL_GREEN);
+
+	// Section Pads (Quantized Jump - 8 large pads)
+	m_pG->DrawText (14, 114, COL_TXT_DIM, T (K_LIVE_SECTIONS));
+	unsigned top = (State.nLiveTopRow < cntR) ? State.nLiveTopRow : 0u;
+	if (cntR > 8u)
+	{
+		DrawPillButton (660, 110, 60, 22, "<", top > 0, COL_CYAN);
+		DrawPillButton (728, 110, 60, 22, ">", top + 8u < cntR, COL_CYAN);
+	}
+	for (unsigned i = 0; i < 8; i++)
+	{
+		unsigned rIdx = top + i;
+		unsigned col = i % 4;
+		unsigned row = i / 4;
+		int px = 10 + (int) col * 197;
+		int py = 136 + (int) row * 54;
+		if (rIdx >= cntR)
+		{
+			m_pG->DrawRect (px, py, 189, 46, COLOR2D (16, 18, 22));
+			m_pG->DrawRectOutline (px, py, 189, 46, COL_BORDER);
+			continue;
+		}
+		boolean bNow = (bPlay && rIdx == curR);
+		boolean bQ   = (Sg.HasPendingJump () && Sg.GetPendingJump () == rIdx);
+		const TSongRow &rw = song.Rows[rIdx];
+		m_pG->DrawRect (px, py, 189, 46, bNow ? COL_GREEN : (bQ ? COL_AMBER : COL_CARD_BG));
+		m_pG->DrawRectOutline (px, py, 189, 46, bNow ? COL_GREEN : (bQ ? COL_AMBER : COL_CYAN));
+		CString l1;
+		if (rw.ucReps == 0) l1.Format ("%02u  INF", rIdx + 1u);
+		else                l1.Format ("%02u  x%u", rIdx + 1u, (unsigned) rw.ucReps);
+		m_pG->DrawText (px + 12, py + 8, (bNow || bQ) ? COL_BG : COL_TXT, (const char *) l1);
+		CString l2;
+		char tb[12];
+		FormatSigned ((int) rw.cTranspose, tb, sizeof (tb));
+		static const char *const s_Blk[5] = { "ALL", "1-16", "17-32", "33-48", "49-64" };
+		l2.Format ("%s  TR%s", s_Blk[rw.ucBlock % 5u], tb);
+		m_pG->DrawText (px + 12, py + 26, (bNow || bQ) ? COL_BG : COL_TXT_DIM, (const char *) l2);
+	}
+
+	// 5 Large LIVE MUTE pads (P1..P4 + DRUM)
+	m_pG->DrawText (14, 248, COL_TXT_DIM, T (K_LIVE_MUTE));
+	unsigned mm = Sg.GetLiveMuteMask ();
+	static const char *const s_MLbl[5] = { "P1", "P2", "P3", "P4", "DRUM" };
+	for (unsigned i = 0; i < 5; i++)
+	{
+		boolean bMuted = (mm & (1u << i)) != 0;
+		int mx = 10 + (int) i * 158;
+		m_pG->DrawRect (mx, 268, 148, 42, bMuted ? COL_CARD_BG : (i == 4 ? COL_AMBER : COL_GREEN));
+		m_pG->DrawRectOutline (mx, 268, 148, 42, bMuted ? COL_RED : (i == 4 ? COL_AMBER : COL_GREEN));
+		m_pG->DrawText (mx + 74, 281, bMuted ? COL_RED : COL_BG, s_MLbl[i], C2DGraphics::AlignCenter);
+	}
+
+	// Bottom Momentary Build-up / Performance FX Row: ROLL (1/4..1/32) | QNT/FREE | FILL
+	boolean bRoll     = Sg.IsRollActive ();
+	boolean bRollWait = Sg.IsRollWaiting ();
+	boolean bRollRel  = Sg.IsRollReleasing ();
+	boolean bQnt      = Sg.IsRollQuantized ();
+	boolean bFill     = Sg.IsFillActive ();
+	boolean bFillWait = Sg.IsFillWaiting ();
+	static const char *const s_RollLbl[4] = { "1/4", "1/8", "1/16", "1/32" };
+	CString rollTxt;
+	if (bRollWait)     rollTxt.Format ("%s  QNT...", T (K_LIVE_ROLL));
+	else if (bRollRel) rollTxt.Format ("%s  %s...", T (K_LIVE_ROLL), s_RollLbl[Sg.GetRollStage () & 3u]);
+	else if (bRoll)    rollTxt.Format ("%s  %s", T (K_LIVE_ROLL), s_RollLbl[Sg.GetRollStage () & 3u]);
+	else               rollTxt.Format ("%s  (HOLD)", T (K_LIVE_ROLL));
+	DrawPillButton (10,  318, 286, 46, (const char *) rollTxt, bRoll, (bRollWait || bRollRel) ? COL_AMBER : COL_RED);
+	DrawPillButton (304, 318, 90,  46, bQnt ? "QNT" : "FREE", bQnt, COL_AMBER);
+	CString fillTxt;
+	if (bFillWait) fillTxt.Format ("%s  QNT...", T (K_LIVE_FILL));
+	else           fillTxt = T (K_LIVE_FILL);
+	DrawPillButton (406, 318, 384, 46, (const char *) fillTxt, bFill, bFillWait ? COL_AMBER : COL_CYAN);
+}
+
 void CEssenceUI::DrawHomePage (const TUIState &State)
 {
 	// 2x2 overview grid (Virus TI live dashboard!)
@@ -1053,7 +1265,7 @@ void CEssenceUI::DrawHomePage (const TUIState &State)
 	s.Format ("FX: %s SND %u  CH %u  PH %u",
 		  s_DrMode[State.Patch[112] % 5], State.Patch[113], State.Patch[105], State.Patch[212]);
 	m_pG->DrawText (417, 312, COL_TXT, (const char *) s);
-	s.Format ("%s: %d   CPU: %u%%   USB: %s",
+	s.Format ("%s: %2d   CPU: %2u%%   USB: %s",
 		  T (K_HOME_VOICES), State.nVoicesActive, State.nCPUPercent,
 		  State.bUSBMIDIOK ? T (K_HOME_MIDI_OK) : T (K_HOME_WAIT));
 	m_pG->DrawText (417, 338, State.nCPUPercent > 85 ? COL_RED : COL_GREEN, (const char *) s);
@@ -1186,10 +1398,10 @@ void CEssenceUI::DrawPerfPage (const TUIState &State)
 
 		// === Bottom CPU % & Voices telemetry ===
 		CString cpuS;
-		cpuS.Format ("CPU %u%%", Pt.nCPU);
+		cpuS.Format ("CPU %2u%%", Pt.nCPU);
 		m_pG->DrawText (x + 12, y + 295, Pt.nCPU > 85 ? COL_RED : COL_TXT, (const char *) cpuS);
 		CString voxS;
-		voxS.Format ("V:%d", Pt.nVoices);
+		voxS.Format ("V:%2d", Pt.nVoices);
 		m_pG->DrawText (x + w - 12, y + 295, COL_TXT_DIM, (const char *) voxS, C2DGraphics::AlignRight);
 	}
 }
@@ -2268,10 +2480,9 @@ void CEssenceUI::DrawArpPage (const TUIState &State)
 	m_pG->DrawRect (10, 50, 474, 198, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, 50, 474, 198, COL_BORDER);
 	m_pG->DrawRect (10, 50, 474, 3, COL_CYAN);
-	m_pG->DrawText (24, 60, COL_CYAN, T (K_ARP_TITLE));
-	DrawPillButton (204, 55, 50, 22, "ARP",           TRUE,  COL_CYAN);
-	DrawPillButton (258, 55, 62, 22, T (K_SUB_VOICE), FALSE, COL_AMBER);
-	DrawPillButton (324, 55, 52, 22, T (K_SUB_VEL),   FALSE, COL_GREEN);
+	DrawPillButton (24,  55, 54, 22, "ARP",           TRUE,  COL_CYAN);
+	DrawPillButton (82,  55, 68, 22, T (K_SUB_VOICE), FALSE, COL_AMBER);
+	DrawPillButton (154, 55, 54, 22, T (K_SUB_VEL),   FALSE, COL_GREEN);
 
 	CString badge;
 	badge.Format ("%s  OCT %u  P%02u", s_ArpMode[mode], (unsigned) oct, (unsigned) ptrn);
@@ -2439,49 +2650,557 @@ void CEssenceUI::DrawSeqPage (const TUIState &State)
 {
 	if (!State.pSeq) return;
 	CArpSequencer &Seq = *State.pSeq;
-	boolean bPlay = Seq.IsPlaying ();
-	boolean bRec  = Seq.IsRecording ();
 
-	DrawPillButton (10, 50, 116, 40, bPlay ? T (K_SEQ_STOP) : T (K_SEQ_PLAY), bPlay, COL_GREEN);
-	DrawPillButton (134, 50, 108, 40, bRec ? T (K_SEQ_REC_ON) : T (K_SEQ_REC), bRec, COL_RED);
-	DrawPillButton (250, 50, 88, 40, T (K_SEQ_CLR), FALSE, COL_RED);
-	DrawPillButton (348, 50, 48, 40, "-", FALSE, COL_CYAN);
-	CString bs; bs.Format ("%u BPM", Seq.GetBPM ());
-	m_pG->DrawText (462, 63, COL_CYAN, (const char *) bs, C2DGraphics::AlignCenter);
-	DrawPillButton (528, 50, 48, 40, "+", FALSE, COL_CYAN);
-	CString ds; ds.Format ("%s %s", T (K_SEQ_DIV), s_DivNames[Seq.GetDivision () % 5]);
-	DrawPillButton (590, 50, 200, 40, (const char *) ds, FALSE, COL_CYAN);
+	// 5 Sub-tabs: SONG | SEQ | DRUM SEQ | DRUM KIT | LIBRARIAN
+	DrawPillButton (10,  48, 78,  28, T (K_SEQ_SUB_SONG), State.nSeqSub == 0, COL_AMBER);
+	DrawPillButton (92,  48, 76,  28, T (K_SEQ_SUB_SEQ),  State.nSeqSub == 1, COL_CYAN);
+	DrawPillButton (172, 48, 108, 28, T (K_SEQ_SUB_DRUM), State.nSeqSub == 2, COL_AMBER);
+	DrawPillButton (284, 48, 108, 28, T (K_SEQ_SUB_KIT),  State.nSeqSub == 3, COL_RED);
+	DrawPillButton (396, 48, 114, 28, T (K_SEQ_SUB_LIB),  State.nSeqSub == 4, COL_GREEN);
 
-	// Flag row
-	DrawPillButton (10, 100, 188, 36, T (K_SEQ_PLAY_OVER), Seq.GetFlag (SQ_FLAG_PLAY_OVER), COL_CYAN);
-	DrawPillButton (206, 100, 188, 36, T (K_SEQ_KEY_LATCH), Seq.GetFlag (SQ_FLAG_KEY_LATCH), COL_GREEN);
-	DrawPillButton (402, 100, 188, 36, T (K_SEQ_REC_QUANT), Seq.GetFlag (SQ_FLAG_REC_QUANT), COL_AMBER);
-	DrawPillButton (598, 100, 192, 36, T (K_SEQ_PATCH_ARP), Seq.GetFlag (SQ_FLAG_PATCH_ARP), COL_CYAN);
-
-	// 16-step grid (2 rows x 8)
-	unsigned cur = Seq.GetCurrentStep ();
-	for (unsigned i = 0; i < 16; i++)
+	if (State.nSeqSub == 0 && State.pSong)
 	{
-		unsigned col = i % 8;
-		unsigned row = i / 8;
-		unsigned x = 10 + col * 98;
-		unsigned y = 148 + row * 108;
-		TSQStep st = Seq.GetStep (i);
-		boolean bNow = (bPlay && (i == (cur & 15)));
+		// SONG EDITOR (Arranger table + 4 Patch Picker buttons + tap row -> ModalSongRow)
+		CSongEngine &Sg = *State.pSong;
+		const TSong &song = Sg.GetSong ();
+		boolean bPlay = Sg.IsPlaying ();
+		unsigned curR = Sg.GetCurrentRow ();
+		unsigned selR = (State.nSongSelRow < song.ucRowCount) ? State.nSongSelRow : 0u;
+		unsigned top  = (State.nSongTopRow < song.ucRowCount) ? State.nSongTopRow : 0u;
 
-		T2DColor bg = st.ucActive ? (bNow ? COL_GREEN : COL_BLUE_DARK) : (bNow ? COL_CARD_SEL : COL_CARD_BG);
-		m_pG->DrawRect (x, y, 92, 96, bg);
-		m_pG->DrawRectOutline (x, y, 92, 96, bNow ? COL_GREEN : (st.ucActive ? COL_CYAN : COL_BORDER));
+		m_pG->DrawText (518, 55, COL_AMBER, song.Name);
+		static const char *const s_RollSpdLbl[4] = { "R:2BAR", "R:1BAR", "R:1/2B", "R:1BT" };
+		DrawPillButton (624, 48, 84, 28, s_RollSpdLbl[song.ucRollSpeed & 3u], TRUE, COL_RED);
+		DrawPillButton (714, 48, 76, 28, bPlay ? "STOP" : "PLAY", bPlay, COL_GREEN);
 
-		CString lbl; lbl.Format ("%02u", i + 1);
-		m_pG->DrawText (x + 10, y + 10, st.ucActive && bNow ? COL_BG : COL_TXT_DIM, (const char *) lbl);
-		char ob[12]; FormatSigned ((int) st.cOffset, ob, 12);
-		m_pG->DrawText (x + 46, y + 42, st.ucActive ? (bNow ? COL_BG : COL_CYAN) : COL_TXT_DIM,
-				st.ucActive ? ob : "---", C2DGraphics::AlignCenter);
-		CString v; v.Format ("V%u", (unsigned) st.ucVelocity);
-		m_pG->DrawText (x + 46, y + 70, st.ucActive && bNow ? COL_BG : COL_TXT_DIM,
-				(const char *) v, C2DGraphics::AlignCenter);
+		// 4 Explicit Part Patch buttons (tap opens ModalPatchPicker!)
+		for (unsigned p = 0; p < 4; p++)
+		{
+			char nb[20];
+			const char *pNm = State.pGetPatchName
+				? State.pGetPatchName (State.Parts[p].nBank, State.Parts[p].nPatchIdx, nb)
+				: "Init";
+			CString pl;
+			pl.Format ("P%u:%c%03u %.8s", p + 1u, (char) ('A' + (State.Parts[p].nBank % 26u)),
+				   State.Parts[p].nPatchIdx + 1u, pNm);
+			DrawPillButton (10 + (int) p * 197, 81, 189, 26, (const char *) pl,
+					State.Parts[p].bEnabled, State.Parts[p].bEnabled ? COL_CYAN : COL_BORDER);
+		}
+
+		// Column header bar
+		m_pG->DrawRect (10, 111, 780, 22, COLOR2D (24, 30, 42));
+		m_pG->DrawText (20,  114, COL_TXT_DIM, "#");
+		m_pG->DrawText (66,  114, COL_CYAN,    "P1");
+		m_pG->DrawText (136, 114, COL_CYAN,    "P2");
+		m_pG->DrawText (206, 114, COL_CYAN,    "P3");
+		m_pG->DrawText (276, 114, COL_CYAN,    "P4");
+		m_pG->DrawText (346, 114, COL_AMBER,   "DRM");
+		m_pG->DrawText (426, 114, COL_TXT_DIM, T (K_SONG_BLK));
+		m_pG->DrawText (504, 114, COL_GREEN,   T (K_SONG_REPS));
+		m_pG->DrawText (574, 114, COL_TXT_DIM, T (K_SONG_TR));
+		m_pG->DrawText (640, 114, COL_TXT_DIM, "BPM");
+		m_pG->DrawText (712, 114, COL_RED,     T (K_LIVE_MUTE));
+
+		static const char *const s_Blk[5] = { "ALL", "1-16", "17-32", "33-48", "49-64" };
+		auto FmtPat = [](s8 p, char *out)
+		{
+			if (p < 0) { out[0] = '-'; out[1] = '-'; out[2] = '-'; out[3] = '\0'; }
+			else if (p < 16) { CString s; s.Format ("P%02d", (int) p + 1); CopyStr (out, (const char *) s, 6); }
+			else { CString s; s.Format ("U%02d", (int) p - 15); CopyStr (out, (const char *) s, 6); }
+		};
+
+		for (unsigned row = 0; row < 5; row++)
+		{
+			unsigned ri = top + row;
+			int ry = 138 + (int) row * 36;
+			if (ri >= song.ucRowCount)
+			{
+				m_pG->DrawRect (10, ry, 780, 32, COLOR2D (14, 16, 20));
+				m_pG->DrawRectOutline (10, ry, 780, 32, COL_BORDER);
+				continue;
+			}
+			const TSongRow &rw = song.Rows[ri];
+			boolean bSel = (ri == selR);
+			boolean bNow = (bPlay && ri == curR);
+			m_pG->DrawRect (10, ry, 780, 32, bNow ? COLOR2D (18, 48, 28) : (bSel ? COL_CARD_SEL : COL_CARD_BG));
+			m_pG->DrawRectOutline (10, ry, 780, 32, bNow ? COL_GREEN : (bSel ? COL_AMBER : COL_BORDER));
+
+			CString num; num.Format ("%02u", ri + 1u);
+			m_pG->DrawText (18, ry + 8, bNow ? COL_GREEN : (bSel ? COL_AMBER : COL_TXT_DIM), (const char *) num);
+
+			char pb[8];
+			for (unsigned p = 0; p < 4; p++)
+			{
+				FmtPat (rw.cMelPat[p], pb);
+				boolean bM = (rw.ucMuteMask & (1u << p)) != 0;
+				m_pG->DrawText (66 + (int) p * 70, ry + 8, bM ? COL_RED : (rw.cMelPat[p] >= 0 ? COL_CYAN : COL_TXT_DIM), pb);
+			}
+			FmtPat (rw.cDrumPat, pb);
+			m_pG->DrawText (346, ry + 8, (rw.ucMuteMask & SONG_MUTE_DRUM) ? COL_RED : (rw.cDrumPat >= 0 ? COL_AMBER : COL_TXT_DIM), pb);
+			m_pG->DrawText (420, ry + 8, COL_TXT, s_Blk[rw.ucBlock % 5u]);
+
+			CString rs;
+			if (rw.ucReps == 0) rs = "INF"; else rs.Format ("x%u", (unsigned) rw.ucReps);
+			m_pG->DrawText (504, ry + 8, COL_GREEN, (const char *) rs);
+
+			FormatSigned ((int) rw.cTranspose, pb, sizeof (pb));
+			m_pG->DrawText (574, ry + 8, rw.cTranspose != 0 ? COL_AMBER : COL_TXT_DIM, pb);
+
+			CString bs;
+			if (rw.ucBPM == 0) bs = "KEEP"; else bs.Format ("%u", (unsigned) rw.ucBPM);
+			m_pG->DrawText (638, ry + 8, rw.ucBPM ? COL_CYAN : COL_TXT_DIM, (const char *) bs);
+
+			CString ms; ms.Format ("%c%c%c%c%c",
+				(rw.ucMuteMask & 1) ? '-' : '1',
+				(rw.ucMuteMask & 2) ? '-' : '2',
+				(rw.ucMuteMask & 4) ? '-' : '3',
+				(rw.ucMuteMask & 8) ? '-' : '4',
+				(rw.ucMuteMask & 16) ? '-' : 'D');
+			m_pG->DrawText (712, ry + 8, rw.ucMuteMask ? COL_RED : COL_GREEN, (const char *) ms);
+		}
+
+		// Bottom row editor actions (11 touch buttons: ADD | DUPL | DEL | UP | DN | CLR | COPY | PASTE | REN | LOAD | SAVE)
+		DrawPillButton (10,  326, 64, 34, T (K_SONG_ADD), FALSE, COL_GREEN);
+		DrawPillButton (78,  326, 64, 34, T (K_SEQ_LIB_DUPL), FALSE, COL_AMBER);
+		DrawPillButton (146, 326, 64, 34, T (K_SEQ_LIB_DEL), FALSE, COL_RED);
+		DrawPillButton (214, 326, 46, 34, T (K_SONG_UP), FALSE, COL_CYAN);
+		DrawPillButton (264, 326, 46, 34, T (K_SONG_DN), FALSE, COL_CYAN);
+		DrawPillButton (316, 326, 66, 34, T (K_SONG_CLR), FALSE, COL_RED);
+		DrawPillButton (386, 326, 70, 34, T (K_SONG_COPY), FALSE, COL_CYAN);
+		DrawPillButton (460, 326, 72, 34, T (K_SONG_PASTE), FALSE, COL_AMBER);
+		DrawPillButton (538, 326, 78, 34, T (K_RENAME), FALSE, COL_AMBER);
+		DrawPillButton (620, 326, 82, 34, T (K_LOAD), FALSE, COL_CYAN);
+		DrawPillButton (706, 326, 84, 34, T (K_SEQ_LIB_SAVE), FALSE, COL_GREEN);
+		return;
 	}
+
+	if (State.nSeqSub == 1)
+	{
+		const char *pCurName = State.SeqCurName[State.nActivePart & 3u];
+		if (pCurName[0])
+			m_pG->DrawText (526, 55, COL_AMBER, pCurName);
+		boolean bAnyRun = Seq.IsPlaying () || (State.pDrums && State.pDrums->IsPlaying ());
+		DrawPillButton (734, 48, 56, 28, T (K_ALL), bAnyRun, COL_GREEN);
+
+		boolean bPlay = Seq.IsPlaying ();
+		boolean bRec  = Seq.IsRecording ();
+
+		DrawPillButton (10,  82, 86, 32, bPlay ? T (K_SEQ_STOP) : T (K_SEQ_PLAY), bPlay, COL_GREEN);
+		DrawPillButton (102, 82, 76, 32, bRec ? T (K_SEQ_REC_ON) : T (K_SEQ_REC), bRec, COL_RED);
+		DrawPillButton (184, 82, 66, 32, T (K_SEQ_CLR), FALSE, COL_RED);
+		DrawPillButton (258, 82, 34, 32, "-", FALSE, COL_CYAN);
+		CString bs; bs.Format ("%u BPM", Seq.GetBPM ());
+		m_pG->DrawText (334, 91, COL_CYAN, (const char *) bs, C2DGraphics::AlignCenter);
+		DrawPillButton (376, 82, 34, 32, "+", FALSE, COL_CYAN);
+		DrawPillButton (418, 82, 34, 32, "-", FALSE, COL_AMBER);
+		CString ls; ls.Format ("%s %u", T (K_SEQ_LEN), Seq.GetLength ());
+		m_pG->DrawText (494, 91, COL_AMBER, (const char *) ls, C2DGraphics::AlignCenter);
+		DrawPillButton (536, 82, 34, 32, "+", FALSE, COL_AMBER);
+		CString ds; ds.Format ("%s %s", T (K_SEQ_DIV), s_DivNames[Seq.GetDivision () % 5]);
+		DrawPillButton (580, 82, 210, 32, (const char *) ds, FALSE, COL_CYAN);
+
+		// Flag row + block selector (1-16 | 17-32 | 33-48 | 49-64)
+		DrawPillButton (10,  120, 122, 28, T (K_SEQ_PLAY_OVER), Seq.GetFlag (SQ_FLAG_PLAY_OVER), COL_CYAN);
+		DrawPillButton (138, 120, 122, 28, T (K_SEQ_KEY_LATCH), Seq.GetFlag (SQ_FLAG_KEY_LATCH), COL_GREEN);
+		DrawPillButton (266, 120, 122, 28, T (K_SEQ_REC_QUANT), Seq.GetFlag (SQ_FLAG_REC_QUANT), COL_AMBER);
+		DrawPillButton (394, 120, 114, 28, T (K_SEQ_PATCH_ARP), Seq.GetFlag (SQ_FLAG_PATCH_ARP), COL_CYAN);
+
+		static const char *const s_BlkLbl[4] = { "1-16", "17-32", "33-48", "49-64" };
+		unsigned blk = State.nSeqBlock & 3u;
+		for (unsigned b = 0; b < 4; b++)
+		{
+			boolean bInLen = (b * 16u < Seq.GetLength ());
+			DrawPillButton (518 + (int) b * 68, 120, 64, 28, s_BlkLbl[b], blk == b, bInLen ? COL_AMBER : COL_BORDER);
+		}
+
+		// 16-step grid for active block
+		unsigned cur = Seq.GetCurrentStep ();
+		unsigned seqLen = Seq.GetLength ();
+		for (unsigned i = 0; i < 16; i++)
+		{
+			unsigned gIdx = blk * 16u + i;
+			unsigned col = i % 8;
+			unsigned row = i / 8;
+			unsigned x = 10 + col * 98;
+			unsigned y = 158 + row * 102;
+			boolean bActiveRange = (gIdx < seqLen);
+			TSQStep st = Seq.GetStep (gIdx);
+			boolean bNow = (bPlay && (gIdx == cur));
+
+			boolean bSel = (gIdx == State.nSeqSelStep);
+			T2DColor bg = !bActiveRange ? COLOR2D (18, 20, 24)
+				    : (st.ucActive ? (bNow ? COL_GREEN : COL_BLUE_DARK) : (bNow ? COL_CARD_SEL : COL_CARD_BG));
+			T2DColor ol = !bActiveRange ? COL_BORDER
+				    : (bNow ? COL_GREEN : (bSel ? COL_AMBER : (st.ucActive ? COL_CYAN : COL_BORDER)));
+			m_pG->DrawRect (x, y, 92, 94, bg);
+			m_pG->DrawRectOutline (x, y, 92, 94, ol);
+			if (bSel && !bNow) m_pG->DrawRectOutline (x + 1, y + 1, 90, 92, COL_AMBER);
+
+			CString lbl; lbl.Format ("%02u", gIdx + 1u);
+			m_pG->DrawText (x + 8, y + 8, st.ucActive && bNow ? COL_BG : (bSel ? COL_AMBER : COL_TXT_DIM), (const char *) lbl);
+			// Mini expression badges
+			if (st.ucActive)
+			{
+				int bx = (int) x + 42;
+				if (st.ucFlags & SQ_STEP_ACCENT) { m_pG->DrawText (bx, y + 8, bNow ? COL_BG : COL_RED, "A"); bx += 11; }
+				if (st.ucFlags & SQ_STEP_TIE)    { m_pG->DrawText (bx, y + 8, bNow ? COL_BG : COL_CYAN, "T"); bx += 11; }
+				if (st.ucFlags & SQ_STEP_SLIDE)  { m_pG->DrawText (bx, y + 8, bNow ? COL_BG : COL_AMBER, "S"); bx += 11; }
+				if (st.ucRatchet >= 2u && st.ucRatchet <= 4u)
+				{
+					CString rc; rc.Format ("x%u", (unsigned) st.ucRatchet);
+					m_pG->DrawText (bx, y + 8, bNow ? COL_BG : COL_AMBER, (const char *) rc);
+				}
+			}
+			char ob[12]; FormatSigned ((int) st.cOffset, ob, 12);
+			m_pG->DrawText (x + 46, y + 36, !bActiveRange ? COL_BORDER : (st.ucActive ? (bNow ? COL_BG : COL_CYAN) : COL_TXT_DIM),
+					st.ucActive ? ob : "---", C2DGraphics::AlignCenter);
+			unsigned prb = st.ucProb ? (unsigned) st.ucProb : 100u;
+			CString v; v.Format ("V%u", (unsigned) st.ucVelocity);
+			m_pG->DrawText (x + 8, y + 68, st.ucActive && bNow ? COL_BG : COL_TXT_DIM, (const char *) v);
+			CString pv; pv.Format ("%u%%", prb);
+			m_pG->DrawText (x + 84, y + 68, st.ucActive && bNow ? COL_BG : (prb < 100 ? COL_AMBER : COL_TXT_DIM),
+					(const char *) pv, C2DGraphics::AlignRight);
+		}
+		return;
+	}
+
+	if (State.nSeqSub == 2 && State.pDrums)
+	{
+		// DRUM SEQ (11 instruments x 16 visible steps, 1..64 length)
+		CDrumEngine &Dr = *State.pDrums;
+		boolean bPlay = Dr.IsPlaying ();
+		unsigned cur = Dr.GetCurrentStep ();
+		unsigned len = Dr.GetLength ();
+		unsigned blk = State.nDrumBlock & 3u;
+
+		if (State.DrumCurName[0])
+			m_pG->DrawText (526, 55, COL_AMBER, State.DrumCurName);
+		DrawPillButton (672, 48, 56, 28, "STEP", FALSE, COL_CYAN);
+		DrawPillButton (734, 48, 56, 28, T (K_ALL), bPlay || Seq.IsPlaying (), COL_GREEN);
+
+		// Transport row (y=80..110)
+		DrawPillButton (10,  80, 92, 30, bPlay ? T (K_SEQ_STOP) : T (K_SEQ_PLAY), bPlay, COL_GREEN);
+		DrawPillButton (108, 80, 64, 30, T (K_SEQ_CLR), FALSE, COL_RED);
+		DrawPillButton (178, 80, 32, 30, "-", FALSE, COL_CYAN);
+		CString bs; bs.Format ("%u BPM", Dr.GetBPM ());
+		m_pG->DrawText (248, 88, COL_CYAN, (const char *) bs, C2DGraphics::AlignCenter);
+		DrawPillButton (286, 80, 32, 30, "+", FALSE, COL_CYAN);
+		DrawPillButton (324, 80, 32, 30, "-", FALSE, COL_AMBER);
+		CString ls; ls.Format ("%s %u", T (K_SEQ_LEN), len);
+		m_pG->DrawText (396, 88, COL_AMBER, (const char *) ls, C2DGraphics::AlignCenter);
+		DrawPillButton (436, 80, 32, 30, "+", FALSE, COL_AMBER);
+		CString ds; ds.Format ("%s", s_DivNames[Dr.GetDivision () % 5]);
+		DrawPillButton (474, 80, 56, 30, (const char *) ds, FALSE, COL_CYAN);
+
+		static const char *const s_BlkLbl[4] = { "1-16", "17-32", "33-48", "49-64" };
+		for (unsigned b = 0; b < 4; b++)
+		{
+			boolean bInLen = (b * 16u < len);
+			DrawPillButton (536 + (int) b * 64, 80, 60, 30, s_BlkLbl[b], blk == b, bInLen ? COL_AMBER : COL_BORDER);
+		}
+
+		// 11 tracks x 16 steps grid (y=116..358 -> 22px per row)
+		for (unsigned ins = 0; ins < DR_NI; ins++)
+		{
+			int ry = 116 + (int) ins * 22;
+			boolean bSel = (State.nDrumSelIns == ins);
+			m_pG->DrawRect (10, ry, 50, 20, bSel ? COL_AMBER : COL_CARD_BG);
+			m_pG->DrawRectOutline (10, ry, 50, 20, bSel ? COL_AMBER : COL_BORDER);
+			m_pG->DrawText (35, ry + 4, bSel ? COL_BLACK : COL_TXT, CDrumEngine::GetInstName (ins), C2DGraphics::AlignCenter);
+
+			for (unsigned c = 0; c < 16; c++)
+			{
+				unsigned gs = blk * 16u + c;
+				int cx = 64 + (int) c * 45 + (int) (c / 4) * 3;
+				boolean bIn = (gs < len);
+				boolean bOn = bIn && Dr.GetStep (ins, gs);
+				boolean bNow = (bPlay && gs == cur);
+				boolean bCellSel = (ins == State.nDrumSelIns && gs == State.nDrumSelStep);
+				u8 acc = Dr.GetStepAccent (ins, gs);
+
+				T2DColor fill = !bIn ? COLOR2D (14, 16, 20)
+					      : (bOn ? (bNow ? COL_GREEN : (acc == 2 ? COL_RED : (acc == 1 ? COL_AMBER : COL_CYAN)))
+						     : (bNow ? COL_CARD_SEL : ((c & 4) ? COLOR2D (26, 30, 38) : COL_CARD_BG)));
+				m_pG->DrawRect (cx, ry, 42, 20, fill);
+				if (bNow) m_pG->DrawRectOutline (cx, ry, 42, 20, COL_GREEN);
+				else if (bCellSel) m_pG->DrawRectOutline (cx, ry, 42, 20, COL_TXT);
+			}
+		}
+		return;
+	}
+
+	if (State.nSeqSub == 3 && State.pDrums)
+	{
+		// DRUM KIT editor
+		CDrumEngine &Dr = *State.pDrums;
+		TDrumKit &kit = Dr.GetKit ();
+		unsigned ins = (State.nDrumSelIns < DR_NI) ? State.nDrumSelIns : 0u;
+		TDrumKitParam &kp = kit.Ins[ins];
+
+		// 11 instrument selector pills (y=82..112)
+		for (unsigned i = 0; i < DR_NI; i++)
+		{
+			int bx = 10 + (int) i * 71;
+			DrawPillButton (bx, 82, 67, 30, CDrumEngine::GetInstName (i), i == ins, i < 5 ? COL_AMBER : COL_CYAN);
+		}
+
+		// Left card: Selected Instrument Parameters
+		m_pG->DrawRect (10, 120, 480, 242, COL_CARD_BG);
+		m_pG->DrawRectOutline (10, 120, 480, 242, COL_AMBER);
+		CString hdr; hdr.Format ("%s  %s", CDrumEngine::GetInstName (ins), (ins < 5 && kp.ucModel) ? "(TR-909)" : "(TR-808)");
+		m_pG->DrawText (24, 130, COL_AMBER, (const char *) hdr);
+		DrawPillButton (374, 126, 106, 28, T (K_DR_HIT), FALSE, COL_GREEN);
+
+		auto DrawRow = [&](unsigned encIdx, int ry, const char *pLbl, const char *pVal, int val, int minV, int maxV, boolean bBip, T2DColor col)
+		{
+			DrawBadge (18, ry + 4, encIdx, TRUE);
+			m_pG->DrawText (42, ry + 6, COL_TXT, pLbl);
+			DrawPillButton (114, ry, 32, 24, "-", FALSE, col);
+			DrawBarGauge (152, ry + 4, 210, 16, val, minV, maxV, bBip, col);
+			DrawPillButton (368, ry, 32, 24, "+", FALSE, col);
+			m_pG->DrawText (408, ry + 6, col, pVal);
+		};
+
+		char vb[16];
+		CString cs;
+		cs.Format ("%u", (unsigned) kp.ucLev);
+		DrawRow (0, 164, T (K_DR_LEV), (const char *) cs, (int) kp.ucLev, 0, 127, FALSE, COL_GREEN);
+
+		FormatSigned ((int) kp.ucTune - 12, vb, sizeof (vb));
+		DrawRow (1, 196, T (K_DR_TUNE), vb, (int) kp.ucTune, 0, 24, TRUE, COL_CYAN);
+
+		FormatSigned ((int) kp.ucDecay - 12, vb, sizeof (vb));
+		DrawRow (2, 228, T (K_DR_DECAY), vb, (int) kp.ucDecay, 0, 24, TRUE, COL_AMBER);
+
+		cs.Format ("%u", (unsigned) kp.ucAtt);
+		DrawRow (3, 260, T (K_DR_CLICK), (const char *) cs, (int) kp.ucAtt, 0, 25, FALSE, COL_RED);
+
+		FormatSigned ((int) kp.ucTone - 12, vb, sizeof (vb));
+		DrawRow (4, 292, T (K_DR_TONE), vb, (int) kp.ucTone, 0, 24, TRUE, COL_CYAN);
+
+		FormatSigned ((int) kp.cPan, vb, sizeof (vb));
+		DrawRow (5, 324, T (K_DR_PAN), vb, (int) kp.cPan + 50, 0, 100, TRUE, COL_GREEN);
+
+		// Right card: MODEL + MASTER BUS
+		m_pG->DrawRect (502, 120, 288, 242, COL_CARD_BG);
+		m_pG->DrawRectOutline (502, 120, 288, 242, COL_CYAN);
+		m_pG->DrawText (516, 130, COL_CYAN, T (K_DR_MASTER_BUS));
+
+		if (ins < 5)
+		{
+			CString mdl; mdl.Format ("%s: %s", T (K_DR_MODEL), kp.ucModel ? "909" : "808");
+			DrawPillButton (516, 160, 260, 30, (const char *) mdl, kp.ucModel != 0, COL_AMBER);
+		}
+		else
+		{
+			DrawPillButton (516, 160, 260, 30, T (K_DR_METAL_NOISE), FALSE, COL_BORDER);
+		}
+
+		// Bus level
+		CString bl; bl.Format ("%s %u", T (K_DR_BUS_LVL), (unsigned) kit.ucBusLevel);
+		m_pG->DrawText (516, 200, COL_GREEN, (const char *) bl);
+		DrawPillButton (516, 220, 44, 26, "-", FALSE, COL_GREEN);
+		DrawBarGauge (566, 225, 160, 16, (int) kit.ucBusLevel, 0, 127, FALSE, COL_GREEN);
+		DrawPillButton (732, 220, 44, 26, "+", FALSE, COL_GREEN);
+
+		// Bus drive
+		CString bd; bd.Format ("%s %u%%", T (K_DR_BUS_DRV), (unsigned) kit.ucBusDrive);
+		m_pG->DrawText (516, 252, COL_RED, (const char *) bd);
+		DrawPillButton (516, 272, 44, 26, "-", FALSE, COL_RED);
+		DrawBarGauge (566, 277, 160, 16, (int) kit.ucBusDrive, 0, 100, FALSE, COL_RED);
+		DrawPillButton (732, 272, 44, 26, "+", FALSE, COL_RED);
+
+		// Bus Comp & Output
+		static const char *const s_CompLbl[4] = { "OFF", "L", "M", "H" };
+		static const char *const s_OutLbl[4]  = { "1-2", "3-4", "5-6", "7-8" };
+		CString cm; cm.Format ("%s: %s", T (K_DR_BUS_COMP), s_CompLbl[kit.ucBusComp & 3u]);
+		DrawPillButton (516, 304, 126, 24, (const char *) cm, kit.ucBusComp > 0, COL_CYAN);
+		CString om; om.Format ("%s: %s", T (K_DR_BUS_OUT), s_OutLbl[kit.ucBusOut & 3u]);
+		DrawPillButton (650, 304, 126, 24, (const char *) om, FALSE, COL_AMBER);
+
+		// Reset & Save
+		DrawPillButton (516, 333, 126, 24, T (K_DR_RESET), FALSE, COL_RED);
+		DrawPillButton (650, 333, 126, 24, T (K_SEQ_LIB_SAVE), FALSE, COL_GREEN);
+		return;
+	}
+
+	// Sub-tab 4: SHARED LIBRARIAN (MELODIC | DRUM | SONG)
+	const boolean bDrum = (State.nSeqLibMode == 1);
+	const boolean bSong = (State.nSeqLibMode == 2);
+	DrawPillButton (516, 48, 94, 28, T (K_LIB_FILTER_ARP),  State.nSeqLibMode == 0, COL_CYAN);
+	DrawPillButton (614, 48, 82, 28, T (K_LIB_FILTER_DRUM), State.nSeqLibMode == 1, COL_AMBER);
+	DrawPillButton (700, 48, 90, 28, T (K_SEQ_SUB_SONG),    State.nSeqLibMode == 2, COL_GREEN);
+
+	const unsigned presetCnt = bSong ? SONG_LIB_PRESET_COUNT : (bDrum ? DR_LIB_PRESET_COUNT : SEQ_LIB_PRESET_COUNT);
+	const unsigned totalCnt  = bSong ? SONG_LIB_TOTAL_COUNT  : (bDrum ? DR_LIB_TOTAL_COUNT  : SEQ_LIB_TOTAL_COUNT);
+	const unsigned maxPages  = totalCnt / 8u; // 3 for SONG (24), 6 for MELODIC/DRUM (48)
+	const unsigned pg        = State.nSeqLibPage % maxPages;
+	const unsigned base      = pg * 8u;
+	const unsigned sel       = (State.nSeqLibSel < totalCnt) ? State.nSeqLibSel : 0u;
+	const unsigned curStep   = bDrum && State.pDrums ? State.pDrums->GetCurrentStep () : Seq.GetCurrentStep ();
+
+	m_pG->DrawRect (10, 82, 466, 242, COL_CARD_BG);
+	m_pG->DrawRectOutline (10, 82, 466, 242, COL_BORDER);
+	for (unsigned row = 0; row < 8; row++)
+	{
+		unsigned idx = base + row;
+		int ry = 84 + (int) row * 30;
+		boolean bSel = (idx == sel);
+		boolean bPreset = (idx < presetCnt);
+		boolean bUsed = bSong ? (State.pSongLib && State.pSongLib[idx].ucUsed)
+			      : (bDrum ? (State.pDrumLib && State.pDrumLib[idx].ucUsed)
+				       : (State.pSeqLib && State.pSeqLib[idx].ucUsed));
+		boolean bPrev = (State.bSeqLibPreview && State.nSeqLibPreviewMode == State.nSeqLibMode &&
+				 State.nSeqLibPreviewIdx == (int) idx);
+
+		if (bSel) m_pG->DrawRect (12, ry, 462, 28, COL_CARD_SEL);
+		else if (bPrev) m_pG->DrawRect (12, ry, 462, 28, COL_BLUE_DARK);
+		if (bSel) m_pG->DrawRectOutline (12, ry, 462, 28, bPreset ? COL_AMBER : (bSong ? COL_GREEN : COL_CYAN));
+
+		CString tag;
+		if (bPreset) tag.Format ("P%02u", idx + 1u);
+		else         tag.Format ("U%02u", (idx - presetCnt) + 1u);
+		m_pG->DrawText (20, ry + 7, bPreset ? COL_AMBER : (bSong ? COL_GREEN : COL_CYAN), (const char *) tag);
+
+		const char *pName = bUsed ? (bSong ? State.pSongLib[idx].Name : (bDrum ? State.pDrumLib[idx].Name : State.pSeqLib[idx].Name)) : T (K_SEQ_LIB_EMPTY);
+		m_pG->DrawText (68, ry + 7, bUsed ? COL_TXT : COL_TXT_DIM, pName);
+
+		if (bUsed)
+		{
+			CString meta;
+			if (bSong)
+			{
+				meta.Format ("%u %s", (unsigned) State.pSongLib[idx].ucRowCount, T (K_SONG_ROW));
+			}
+			else
+			{
+				unsigned bpmV = bDrum ? (unsigned) State.pDrumLib[idx].ucBPM : (unsigned) State.pSeqLib[idx].ucBPM;
+				unsigned lenV = bDrum ? (unsigned) State.pDrumLib[idx].ucLength : (unsigned) State.pSeqLib[idx].ucLength;
+				meta.Format ("%u BPM / %u", bpmV, lenV ? lenV : 16u);
+			}
+			m_pG->DrawText (442, ry + 7, bPrev ? COL_GREEN : COL_TXT_DIM, (const char *) meta, C2DGraphics::AlignRight);
+		}
+		if (bPrev) m_pG->DrawText (464, ry + 7, COL_GREEN, ">", C2DGraphics::AlignRight);
+	}
+
+	// 3 bank buttons: PRESET | USR 1 | USR 2 (re-tapping toggles 1-8 / 9-16 for MELODIC & DRUM)
+	unsigned bankGrp = bSong ? pg : (pg / 2u);
+	const char *pHalf = (!bSong && (pg & 1u)) ? " 9-16" : (!bSong ? " 1-8" : "");
+	CString bLbl0, bLbl1, bLbl2;
+	bLbl0.Format ("%s%s", T (K_SEQ_LIB_PRESET), bankGrp == 0 ? pHalf : "");
+	bLbl1.Format ("%s%s", T (K_SEQ_LIB_USER1),  bankGrp == 1 ? pHalf : "");
+	bLbl2.Format ("%s%s", T (K_SEQ_LIB_USER2),  bankGrp == 2 ? pHalf : "");
+	DrawPillButton (10,  330, 150, 32, (const char *) bLbl0, bankGrp == 0, COL_AMBER);
+	DrawPillButton (168, 330, 150, 32, (const char *) bLbl1, bankGrp == 1, COL_CYAN);
+	DrawPillButton (326, 330, 150, 32, (const char *) bLbl2, bankGrp == 2, COL_CYAN);
+
+	// Right detail & action card
+	m_pG->DrawRect (488, 82, 302, 280, COL_CARD_BG);
+	m_pG->DrawRectOutline (488, 82, 302, 280, sel < presetCnt ? COL_AMBER : (bSong ? COL_GREEN : COL_CYAN));
+
+	boolean bPreset = (sel < presetCnt);
+	boolean bUsed = bSong ? (State.pSongLib && State.pSongLib[sel].ucUsed)
+		      : (bDrum ? (State.pDrumLib && State.pDrumLib[sel].ucUsed)
+			       : (State.pSeqLib && State.pSeqLib[sel].ucUsed));
+	boolean bPrevThis = (State.bSeqLibPreview && State.nSeqLibPreviewMode == State.nSeqLibMode &&
+			     State.nSeqLibPreviewIdx == (int) sel);
+
+	const char *pSelName = bUsed ? (bSong ? State.pSongLib[sel].Name : (bDrum ? State.pDrumLib[sel].Name : State.pSeqLib[sel].Name)) : T (K_SEQ_LIB_EMPTY);
+	CString hdr;
+	if (bPreset) hdr.Format ("P%02u  %s", sel + 1u, pSelName);
+	else         hdr.Format ("U%02u  %s", (sel - presetCnt) + 1u, pSelName);
+	m_pG->DrawText (502, 94, bPreset ? COL_AMBER : (bSong ? COL_GREEN : COL_CYAN), (const char *) hdr);
+
+	if (bUsed && bSong)
+	{
+		CString meta;
+		meta.Format ("%u %s  |  PATCH %s",
+			     (unsigned) State.pSongLib[sel].ucRowCount,
+			     T (K_SONG_ROW),
+			     State.pSongLib[sel].ucHasPatches ? "ON" : "---");
+		m_pG->DrawText (502, 114, COL_TXT_DIM, (const char *) meta);
+	}
+	else if (bUsed)
+	{
+		unsigned bpmV = bDrum ? (unsigned) State.pDrumLib[sel].ucBPM : (unsigned) State.pSeqLib[sel].ucBPM;
+		unsigned divV = bDrum ? (unsigned) State.pDrumLib[sel].ucDivision : (unsigned) State.pSeqLib[sel].ucDivision;
+		unsigned lenV = bDrum ? (unsigned) State.pDrumLib[sel].ucLength : (unsigned) State.pSeqLib[sel].ucLength;
+		CString meta;
+		meta.Format ("%u BPM  |  %s %s  |  %s %u", bpmV, T (K_SEQ_DIV), s_DivNames[divV % 5], T (K_SEQ_LEN), lenV ? lenV : 16u);
+		m_pG->DrawText (502, 114, COL_TXT_DIM, (const char *) meta);
+	}
+
+	// Mini preview graph (melodic bars, 11x16 drum matrix, or song row summary)
+	m_pG->DrawRect (500, 136, 278, 70, COL_BG);
+	m_pG->DrawRectOutline (500, 136, 278, 70, COL_BORDER);
+	if (bUsed)
+	{
+		if (bSong)
+		{
+			const TSong &sg = State.pSongLib[sel];
+			unsigned show = sg.ucRowCount > 4u ? 4u : sg.ucRowCount;
+			for (unsigned r = 0; r < show; r++)
+			{
+				char tb[12];
+				FormatSigned ((int) sg.Rows[r].cTranspose, tb, sizeof (tb));
+				CString line;
+				line.Format ("R%02u  x%u  TR%s  %c%c%c%c%c",
+					     r + 1u,
+					     (unsigned) sg.Rows[r].ucReps,
+					     tb,
+					     (sg.Rows[r].ucMuteMask & 1) ? '-' : '1',
+					     (sg.Rows[r].ucMuteMask & 2) ? '-' : '2',
+					     (sg.Rows[r].ucMuteMask & 4) ? '-' : '3',
+					     (sg.Rows[r].ucMuteMask & 8) ? '-' : '4',
+					     (sg.Rows[r].ucMuteMask & 16) ? '-' : 'D');
+				m_pG->DrawText (508, 140 + (int) r * 16, COL_GREEN, (const char *) line);
+			}
+		}
+		else if (bDrum)
+		{
+			const TDrumPattern &dp = State.pDrumLib[sel];
+			for (unsigned ins = 0; ins < DR_NI; ins++)
+			{
+				for (unsigned i = 0; i < 16; i++)
+				{
+					int px = 506 + (int) i * 17;
+					int py = 140 + (int) ins * 6;
+					if ((dp.OnMask[ins] >> i) & 1ull)
+					{
+						boolean bNow = (bPrevThis && (i == (curStep & 15u)));
+						m_pG->DrawRect (px, py, 13, 4, bNow ? COL_GREEN : (bPreset ? COL_AMBER : COL_CYAN));
+					}
+				}
+			}
+		}
+		else
+		{
+			const TSeqLibEntry &se = State.pSeqLib[sel];
+			for (unsigned i = 0; i < 16; i++)
+			{
+				const TSQStep &st = se.Steps[i];
+				int bx = 506 + (int) i * 17;
+				if (st.ucActive)
+				{
+					int norm = (int) st.cOffset + 12;
+					if (norm < 2) norm = 2;
+					if (norm > 36) norm = 36;
+					int bh = (norm * 54) / 36;
+					if (bh < 6) bh = 6;
+					boolean bNow = (bPrevThis && (i == (curStep & 15u)));
+					m_pG->DrawRect (bx, 200 - bh, 12, bh, bNow ? COL_GREEN : (bPreset ? COL_AMBER : COL_CYAN));
+				}
+				else m_pG->DrawRect (bx, 198, 12, 2, COL_BORDER);
+			}
+		}
+	}
+
+	DrawPillButton (500, 214, 278, 38, bPrevThis ? T (K_SEQ_LIB_STOP_PREV) : T (K_SEQ_LIB_PREVIEW), bPrevThis, COL_GREEN);
+	DrawPillButton (500, 260, 134, 34, T (K_SEQ_LIB_LOAD), FALSE, COL_CYAN);
+	DrawPillButton (644, 260, 134, 34, T (K_SEQ_LIB_SAVE), FALSE, COL_GREEN);
+	DrawPillButton (500, 302, 88,  34, T (K_SEQ_LIB_DUPL), FALSE, COL_AMBER);
+	DrawPillButton (596, 302, 88,  34, T (K_SEQ_LIB_RENAME), FALSE, bPreset ? COL_BORDER : COL_CYAN);
+	DrawPillButton (692, 302, 86,  34, T (K_SEQ_LIB_DEL), FALSE, bPreset ? COL_BORDER : COL_RED);
 }
 
 static const char *const s_MicroScaleNames[12] = {
@@ -2938,7 +3657,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v10.8");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v11.0");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -3178,20 +3897,24 @@ void CEssenceUI::DrawModal (const TUIState &State)
 
 	if (State.Modal == ModalSeqStep && State.pSeq)
 	{
-		unsigned idx = State.nSeqEditStep & 15u;
+		unsigned idx = State.nSeqEditStep & 63u;
 		TSQStep st = State.pSeq->GetStep (idx);
+		unsigned gate = st.ucLength ? (unsigned) st.ucLength : 4u;
+		unsigned prob = st.ucProb ? (unsigned) st.ucProb : 100u;
+		unsigned ratch = (st.ucRatchet >= 1u && st.ucRatchet <= 4u) ? (unsigned) st.ucRatchet : 1u;
+
 		m_pG->DrawRect (20, 26, 760, 424, COLOR2D (14, 18, 24));
 		m_pG->DrawRectOutline (20, 26, 760, 424, COL_CYAN);
 		m_pG->DrawRect (20, 26, 760, 4, COL_CYAN);
 		CString hdr; hdr.Format ("STEP %02u  -  %s", idx + 1, T (K_SEQ_STEP_EDIT));
-		m_pG->DrawText (400, 46, COL_CYAN, (const char *) hdr, C2DGraphics::AlignCenter);
+		m_pG->DrawText (400, 42, COL_CYAN, (const char *) hdr, C2DGraphics::AlignCenter);
 
 		// Volume (Velocity) slider: 1..127
 		CString vl; vl.Format ("%s: %u", T (K_MULTI_VOL), (unsigned) st.ucVelocity);
-		m_pG->DrawText (60, 96, COL_GREEN, (const char *) vl);
-		DrawBarGauge (60, 124, 680, 32, (int) st.ucVelocity, 1, 127, FALSE, COL_GREEN);
-		DrawPillButton (60,  168, 120, 38, "-1", FALSE, COL_GREEN);
-		DrawPillButton (620, 168, 120, 38, "+1", FALSE, COL_GREEN);
+		m_pG->DrawText (60, 74, COL_GREEN, (const char *) vl);
+		DrawBarGauge (60, 96, 680, 26, (int) st.ucVelocity, 1, 127, FALSE, COL_GREEN);
+		DrawPillButton (60,  128, 110, 32, "-1", FALSE, COL_GREEN);
+		DrawPillButton (630, 128, 110, 32, "+1", FALSE, COL_GREEN);
 
 		// Note (Offset) slider: -24..+24 semitones relative to C4 (MIDI 60)
 		int off = (int) st.cOffset;
@@ -3201,14 +3924,249 @@ void CEssenceUI::DrawModal (const TUIState &State)
 		FormatNoteName ((u8) (60 + off), nb);
 		FormatSigned (off, sb, sizeof (sb));
 		CString nl; nl.Format ("%s: %s st (%s)", T (K_SEQ_NOTE), sb, nb);
-		m_pG->DrawText (60, 228, COL_CYAN, (const char *) nl);
-		DrawBarGauge (60, 256, 680, 32, off + 24, 0, 48, TRUE, COL_CYAN);
-		DrawPillButton (60,  300, 120, 38, "-1", FALSE, COL_CYAN);
-		DrawPillButton (340, 300, 120, 38, "0 (C4)", off == 0, COL_AMBER);
-		DrawPillButton (620, 300, 120, 38, "+1", FALSE, COL_CYAN);
+		m_pG->DrawText (60, 174, COL_CYAN, (const char *) nl);
+		DrawBarGauge (60, 196, 680, 26, off + 24, 0, 48, TRUE, COL_CYAN);
+		DrawPillButton (60,  228, 110, 32, "-1", FALSE, COL_CYAN);
+		DrawPillButton (345, 228, 110, 32, "0 (C4)", off == 0, COL_AMBER);
+		DrawPillButton (630, 228, 110, 32, "+1", FALSE, COL_CYAN);
+
+		// Expression flags row: ACCENT | TIE (Legato) | SLIDE (Glissando)
+		DrawPillButton (60,  276, 212, 36, T (K_SEQ_ACCENT), (st.ucFlags & SQ_STEP_ACCENT) != 0, COL_RED);
+		DrawPillButton (294, 276, 212, 36, T (K_SEQ_TIE),    (st.ucFlags & SQ_STEP_TIE) != 0,    COL_CYAN);
+		DrawPillButton (528, 276, 212, 36, T (K_SEQ_SLIDE),  (st.ucFlags & SQ_STEP_SLIDE) != 0,  COL_AMBER);
+
+		// Expression numeric row: GATE | PROB | RATCHET | R-VEL | R-SPR
+		const char *pRVelLbl[3] = { T (K_RVEL_FLAT), T (K_RVEL_DN), T (K_RVEL_UP) };
+		const char *pRSprLbl[3] = { T (K_RSPR_EVEN), T (K_RSPR_ACC), T (K_RSPR_DEC) };
+		CString gt; gt.Format ("%s %u", T (K_SEQ_GATE), gate);
+		DrawPillButton (60,  324, 128, 36, (const char *) gt, gate > 8, COL_GREEN);
+		CString pr; pr.Format ("%s %u%%", T (K_SEQ_PROB), prob);
+		DrawPillButton (196, 324, 132, 36, (const char *) pr, prob < 100, COL_CYAN);
+		CString rc; rc.Format ("%s x%u", T (K_SEQ_RATCH), ratch);
+		DrawPillButton (336, 324, 132, 36, (const char *) rc, ratch > 1, COL_AMBER);
+		CString rv; rv.Format ("R-V %s", pRVelLbl[st.ucRatchVel % 3u]);
+		DrawPillButton (476, 324, 128, 36, (const char *) rv, st.ucRatchVel > 0, COL_RED);
+		CString rs; rs.Format ("R-S %s", pRSprLbl[st.ucRatchSpread % 3u]);
+		DrawPillButton (612, 324, 128, 36, (const char *) rs, st.ucRatchSpread > 0, COL_CYAN);
 
 		// Bottom buttons: ON/OFF toggle + CLOSE
 		DrawPillButton (48,  384, 180, 46, st.ucActive ? T (K_ON) : T (K_OFF), st.ucActive != 0, COL_GREEN);
+		DrawPillButton (572, 384, 180, 46, T (K_CLOSE), TRUE, COL_AMBER);
+		return;
+	}
+
+	if (State.Modal == ModalDrumStep && State.pDrums)
+	{
+		CDrumEngine &Dr = *State.pDrums;
+		unsigned ins = (State.nDrumSelIns < DR_NI) ? State.nDrumSelIns : 0u;
+		unsigned si  = (State.nDrumSelStep < Dr.GetLength ()) ? State.nDrumSelStep : 0u;
+		boolean bOn  = Dr.GetStep (ins, si);
+		unsigned acc = Dr.GetStepAccent (ins, si);
+		unsigned prb = Dr.GetStepProb (ins, si);
+		unsigned rch = Dr.GetStepRatchet (ins, si);
+		unsigned rv  = Dr.GetStepRatchVel (ins, si);
+		unsigned rs  = Dr.GetStepRatchSpread (ins, si);
+
+		const char *pRVelLbl[3] = { T (K_RVEL_FLAT), T (K_RVEL_DN), T (K_RVEL_UP) };
+		const char *pRSprLbl[3] = { T (K_RSPR_EVEN), T (K_RSPR_ACC), T (K_RSPR_DEC) };
+
+		m_pG->DrawRect (40, 56, 720, 368, COLOR2D (14, 18, 24));
+		m_pG->DrawRectOutline (40, 56, 720, 368, COL_AMBER);
+		m_pG->DrawRect (40, 56, 720, 4, COL_AMBER);
+		CString hdr; hdr.Format ("%s  STEP %02u  -  %s", CDrumEngine::GetInstName (ins), si + 1u, T (K_SEQ_STEP_EDIT));
+		m_pG->DrawText (400, 76, COL_AMBER, (const char *) hdr, C2DGraphics::AlignCenter);
+
+		// Row 1: ON/OFF | ACCENT | PROB
+		DrawPillButton (76,  132, 200, 54, bOn ? T (K_ON) : T (K_OFF), bOn, COL_GREEN);
+		CString ac; ac.Format ("%s: %s", T (K_SEQ_ACCENT), acc == 2 ? "HI" : (acc == 1 ? "MID" : "LO"));
+		DrawPillButton (300, 132, 200, 54, (const char *) ac, acc == 2, COL_RED);
+		CString pr; pr.Format ("%s: %u%%", T (K_SEQ_PROB), prb);
+		DrawPillButton (524, 132, 200, 54, (const char *) pr, prb < 100, COL_CYAN);
+
+		// Row 2: RATCH | R-V | R-S
+		CString rc; rc.Format ("%s x%u", T (K_SEQ_RATCH), rch);
+		DrawPillButton (76,  218, 200, 54, (const char *) rc, rch > 1, COL_AMBER);
+		CString rvs; rvs.Format ("R-V %s", pRVelLbl[rv % 3u]);
+		DrawPillButton (300, 218, 200, 54, (const char *) rvs, rv > 0, COL_RED);
+		CString rss; rss.Format ("R-S %s", pRSprLbl[rs % 3u]);
+		DrawPillButton (524, 218, 200, 54, (const char *) rss, rs > 0, COL_CYAN);
+
+		// Bottom row: HIT preview + CLOSE
+		DrawPillButton (76,  330, 180, 48, T (K_DR_HIT), FALSE, COL_GREEN);
+		DrawPillButton (544, 330, 180, 48, T (K_CLOSE), TRUE, COL_AMBER);
+		return;
+	}
+
+	if (State.Modal == ModalSongRow && State.pSong)
+	{
+		const TSong &sg = State.pSong->GetSong ();
+		unsigned ri = (State.nSongSelRow < sg.ucRowCount) ? State.nSongSelRow : 0u;
+		const TSongRow &rw = sg.Rows[ri];
+
+		m_pG->DrawRect (20, 26, 760, 424, COLOR2D (14, 18, 24));
+		m_pG->DrawRectOutline (20, 26, 760, 424, COL_AMBER);
+		m_pG->DrawRect (20, 26, 760, 4, COL_AMBER);
+		CString hdr; hdr.Format ("%s %02u  -  %s%s", T (K_SONG_ROW), ri + 1u, State.bSongModalFill ? "FILL  -  " : "", sg.Name);
+		m_pG->DrawText (400, 40, State.bSongModalFill ? COL_RED : COL_AMBER, (const char *) hdr, C2DGraphics::AlignCenter);
+
+		// 4 Melodic Pattern rows + 1 Drum Pattern row (first tap selects, second cycles within active bank)
+		unsigned selP = State.nSongModalPart % 5u;
+		unsigned mBank = State.nSongModalBank % 3u;
+		boolean bFM = State.bSongModalFill;
+		for (unsigned p = 0; p < 5; p++)
+		{
+			boolean bD = (p == 4);
+			boolean bSelP = (p == selP);
+			s8 pat = bFM ? (bD ? rw.cFillDrum : rw.cFillMel[p]) : (bD ? rw.cDrumPat : rw.cMelPat[p]);
+			boolean bM = (rw.ucMuteMask & (1u << p)) != 0;
+			int ry = 74 + (int) p * 44;
+
+			if (bSelP) m_pG->DrawRectOutline (40, ry - 3, 700, 40, COL_AMBER);
+			CString tag; tag.Format (bD ? "DRM" : "P%u", p + 1u);
+			m_pG->DrawText (48, ry + 10, bSelP ? COL_AMBER : (bD ? COL_AMBER : COL_CYAN), (const char *) tag);
+
+			CString patTxt;
+			if (pat < 0)
+			{
+				patTxt = bFM ? "AUTO FILL" : "--- (OFF)";
+			}
+			else
+			{
+				const char *pNm = bD
+					? ((State.pDrumLib && (unsigned) pat < DR_LIB_TOTAL_COUNT && State.pDrumLib[pat].ucUsed) ? State.pDrumLib[pat].Name : T (K_SEQ_LIB_EMPTY))
+					: ((State.pSeqLib && (unsigned) pat < SEQ_LIB_TOTAL_COUNT && State.pSeqLib[pat].ucUsed) ? State.pSeqLib[pat].Name : T (K_SEQ_LIB_EMPTY));
+				patTxt.Format ("%s%02d  %s", pat < 16 ? "P" : "U", pat < 16 ? (pat + 1) : (pat - 15), pNm);
+			}
+			DrawPillButton (108, ry, 42, 34, "-", FALSE, bD ? COL_AMBER : COL_CYAN);
+			DrawPillButton (158, ry, 360, 34, (const char *) patTxt, bSelP || pat >= 0, bSelP ? COL_AMBER : (bD ? COL_AMBER : COL_CYAN));
+			DrawPillButton (526, ry, 42, 34, "+", FALSE, bD ? COL_AMBER : COL_CYAN);
+			if (!bFM) DrawPillButton (582, ry, 148, 34, bM ? "MUTE" : "ON", !bM, bM ? COL_RED : COL_GREEN);
+		}
+
+		// Bottom row parameters: BLK | REPS | TR | BPM
+		static const char *const s_Blk[5] = { "ALL", "1-16", "17-32", "33-48", "49-64" };
+		CString bl; bl.Format ("%s: %s", T (K_SONG_BLK), s_Blk[rw.ucBlock % 5u]);
+		DrawPillButton (48,  308, 162, 42, (const char *) bl, rw.ucBlock > 0, COL_CYAN);
+
+		CString rp; if (rw.ucReps == 0) rp.Format ("%s: INF", T (K_SONG_REPS)); else rp.Format ("%s: x%u", T (K_SONG_REPS), (unsigned) rw.ucReps);
+		DrawPillButton (220, 308, 162, 42, (const char *) rp, rw.ucReps == 0, COL_GREEN);
+
+		char tb[12]; FormatSigned ((int) rw.cTranspose, tb, sizeof (tb));
+		CString tr; tr.Format ("%s: %s", T (K_SONG_TR), tb);
+		DrawPillButton (392, 308, 162, 42, (const char *) tr, rw.cTranspose != 0, COL_AMBER);
+
+		CString bm; if (rw.ucBPM == 0) bm = "BPM: KEEP"; else bm.Format ("BPM: %u", (unsigned) rw.ucBPM);
+		DrawPillButton (564, 308, 166, 42, (const char *) bm, rw.ucBPM > 0, COL_CYAN);
+
+		// Quick bank jump buttons: PRESET | U1 | U2 + Close
+		DrawPillButton (48,  384, 120, 46, T (K_SEQ_LIB_PRESET), mBank == 0, COL_AMBER);
+		DrawPillButton (176, 384, 120, 46, T (K_STRIP_USR1),     mBank == 1, COL_CYAN);
+		DrawPillButton (304, 384, 120, 46, T (K_STRIP_USR2),     mBank == 2, COL_CYAN);
+		DrawPillButton (434, 384, 108, 46, T (K_LIVE_FILL), bFM, COL_RED);
+		DrawPillButton (550, 384, 180, 46, T (K_CLOSE), TRUE, COL_AMBER);
+		return;
+	}
+
+	if (State.Modal == ModalSongPatPicker && State.pSong)
+	{
+		const TSong &sg = State.pSong->GetSong ();
+		unsigned ri = (State.nSongSelRow < sg.ucRowCount) ? State.nSongSelRow : 0u;
+		const TSongRow &rw = sg.Rows[ri];
+		unsigned selP = State.nSongModalPart % 5u;
+		boolean bD = (selP == 4);
+		s8 curPat = State.bSongModalFill ? (bD ? rw.cFillDrum : rw.cFillMel[selP]) : (bD ? rw.cDrumPat : rw.cMelPat[selP]);
+		unsigned mBank = State.nSongModalBank % 3u;
+		int base = (int) mBank * 16;
+		T2DColor accent = bD ? COL_AMBER : COL_CYAN;
+
+		m_pG->DrawRect (30, 26, 740, 424, COLOR2D (14, 18, 24));
+		m_pG->DrawRectOutline (30, 26, 740, 424, accent);
+		m_pG->DrawRect (30, 26, 740, 4, accent);
+
+		CString hdr;
+		if (bD) hdr.Format ("%s %02u  -  DRM  (DRUM%s)", T (K_SONG_ROW), ri + 1u, State.bSongModalFill ? " FILL" : "");
+		else    hdr.Format ("%s %02u  -  P%u  (MELODIC%s)", T (K_SONG_ROW), ri + 1u, selP + 1u, State.bSongModalFill ? " FILL" : "");
+		m_pG->DrawText (400, 40, accent, (const char *) hdr, C2DGraphics::AlignCenter);
+
+		// Bank selector pills + OFF button
+		DrawPillButton (48,  72, 150, 36, T (K_SEQ_LIB_PRESET), mBank == 0, COL_AMBER);
+		DrawPillButton (208, 72, 150, 36, T (K_STRIP_USR1),     mBank == 1, COL_CYAN);
+		DrawPillButton (368, 72, 150, 36, T (K_STRIP_USR2),     mBank == 2, COL_CYAN);
+		DrawPillButton (550, 72, 202, 36, State.bSongModalFill ? "AUTO FILL" : "--- (OFF)", curPat < 0, COL_RED);
+
+		// 2x8 list of all 16 pattern slots in active bank (PRESET P01-P16 / U1 U01-U16 / U2 U17-U32)
+		for (int i = 0; i < 16; i++)
+		{
+			int idx = base + i;
+			int col = i / 8;
+			int row = i % 8;
+			int bx = (col == 0) ? 48 : 408;
+			int by = 118 + row * 32;
+			boolean bCur = (curPat == idx);
+			const char *pNm = bD
+				? ((State.pDrumLib && (unsigned) idx < DR_LIB_TOTAL_COUNT && State.pDrumLib[idx].ucUsed) ? State.pDrumLib[idx].Name : T (K_SEQ_LIB_EMPTY))
+				: ((State.pSeqLib && (unsigned) idx < SEQ_LIB_TOTAL_COUNT && State.pSeqLib[idx].ucUsed) ? State.pSeqLib[idx].Name : T (K_SEQ_LIB_EMPTY));
+			CString lbl;
+			lbl.Format ("%s%02d  %s", idx < 16 ? "P" : "U", idx < 16 ? (idx + 1) : (idx - 15), pNm);
+			DrawPillButton (bx, by, 344, 28, (const char *) lbl, bCur, bCur ? COL_AMBER : accent);
+		}
+
+		// Close (back to ModalSongRow)
+		DrawPillButton (550, 384, 202, 46, T (K_CLOSE), TRUE, COL_AMBER);
+		return;
+	}
+
+	if (State.Modal == ModalSeqTiming && State.pSeq)
+	{
+		boolean bDrum = (State.nSeqTimingTarget == 1 && State.pDrums != 0);
+		unsigned curBPM = bDrum ? State.pDrums->GetBPM () : State.pSeq->GetBPM ();
+		unsigned curDiv = bDrum ? State.pDrums->GetDivision () : State.pSeq->GetDivision ();
+		unsigned curLen = bDrum ? State.pDrums->GetLength () : State.pSeq->GetLength ();
+
+		m_pG->DrawRect (20, 26, 760, 424, COLOR2D (14, 18, 24));
+		m_pG->DrawRectOutline (20, 26, 760, 424, COL_CYAN);
+		m_pG->DrawRect (20, 26, 760, 4, COL_CYAN);
+		CString hdr; hdr.Format ("%s  -  BPM / %s / %s",
+					 bDrum ? "DRUM SEQ" : "SEQ",
+					 T (K_SEQ_DIV),
+					 T (K_SEQ_LEN));
+		m_pG->DrawText (400, 42, COL_CYAN, (const char *) hdr, C2DGraphics::AlignCenter);
+
+		// BPM slider: 40..240
+		CString bs; bs.Format ("BPM: %u", curBPM);
+		m_pG->DrawText (60, 74, COL_GREEN, (const char *) bs);
+		DrawBarGauge (60, 98, 680, 28, (int) curBPM, 40, 240, FALSE, COL_GREEN);
+		DrawPillButton (60,  134, 72, 32, "-5", FALSE, COL_GREEN);
+		DrawPillButton (140, 134, 72, 32, "-1", FALSE, COL_GREEN);
+		static const unsigned s_BpmPre[5] = { 90, 118, 126, 138, 165 };
+		for (unsigned i = 0; i < 5; i++)
+		{
+			CString pv; pv.Format ("%u", s_BpmPre[i]);
+			DrawPillButton (224 + (int) i * 70, 134, 62, 32, (const char *) pv, curBPM == s_BpmPre[i], COL_AMBER);
+		}
+		DrawPillButton (588, 134, 72, 32, "+1", FALSE, COL_GREEN);
+		DrawPillButton (668, 134, 72, 32, "+5", FALSE, COL_GREEN);
+
+		// DIV quick buttons (0.25x, 0.5x, 1x, 2x, 4x)
+		m_pG->DrawText (60, 182, COL_CYAN, T (K_SEQ_DIV));
+		for (unsigned d = 0; d < 5; d++)
+		{
+			DrawPillButton (60 + (int) d * 138, 204, 128, 40, s_DivNames[d], (curDiv % 5u) == d, COL_CYAN);
+		}
+
+		// LENGTH quick buttons (4, 8, 12, 16, 24, 32, 48, 64) + fine -1/+1
+		CString ls; ls.Format ("%s: %u", T (K_SEQ_LEN), curLen);
+		m_pG->DrawText (60, 260, COL_AMBER, (const char *) ls);
+		static const unsigned s_LenPre[8] = { 4, 8, 12, 16, 24, 32, 48, 64 };
+		for (unsigned i = 0; i < 8; i++)
+		{
+			CString lv; lv.Format ("%u", s_LenPre[i]);
+			DrawPillButton (60 + (int) i * 86, 282, 78, 38, (const char *) lv, curLen == s_LenPre[i], COL_AMBER);
+		}
+		DrawPillButton (60,  330, 120, 34, "-1", FALSE, COL_AMBER);
+		DrawPillButton (190, 330, 120, 34, "+1", FALSE, COL_AMBER);
+
+		// Close button
 		DrawPillButton (572, 384, 180, 46, T (K_CLOSE), TRUE, COL_AMBER);
 		return;
 	}
@@ -3437,7 +4395,12 @@ void CEssenceUI::DrawRenameModal (const TUIState &State)
 	m_pG->DrawRect (28, 48, 744, 4, COL_AMBER);
 
 	const char *pTitle = (State.RenameTarget == RenamePerf)
-		? T (K_KBD_RENAME_PERF) : T (K_KBD_RENAME_PATCH);
+		? T (K_KBD_RENAME_PERF)
+		: (State.RenameTarget == RenameVelCurve)
+		  ? T (K_KBD_RENAME_VEL)
+		  : (State.RenameTarget == RenameSeqLib || State.RenameTarget == RenameSong)
+		    ? T (K_KBD_RENAME_SEQ)
+		    : T (K_KBD_RENAME_PATCH);
 	m_pG->DrawText (400, 62, COL_AMBER, pTitle, C2DGraphics::AlignCenter);
 
 	// Input text box
@@ -3656,9 +4619,11 @@ void CEssenceUI::Draw (const TUIState &State)
 	UpdateAnglePalette (State.nAngleComp);
 	m_pG->ClearScreen (COL_BG);
 	DrawHeader (State);
+	if (m_pTickFn) m_pTickFn (m_pTickArg);
 
 	switch (State.Page)
 	{
+	case PageLive:    DrawLivePage    (State); break;
 	case PageHome:    DrawHomePage    (State); break;
 	case PagePerf:    DrawPerfPage    (State); break;
 	case PagePerfMgr: DrawPerfMgrPage (State); break;
@@ -3675,8 +4640,10 @@ void CEssenceUI::Draw (const TUIState &State)
 	case PageCredits: DrawCreditsPage (State); break;
 	default: break;
 	}
+	if (m_pTickFn) m_pTickFn (m_pTickArg);
 
 	DrawEncoderStrip (State);
+	if (m_pTickFn) m_pTickFn (m_pTickArg);
 	DrawTabBar (State);
 	DrawToast (State);
 	DrawModal (State);
@@ -3724,6 +4691,7 @@ void CEssenceUI::Draw (const TUIState &State)
 
 	DrawMouseCursor (State);
 	m_pG->UpdateDisplay ();
+	if (m_pTickFn) m_pTickFn (m_pTickArg);
 }
 
 // ============================================================================
@@ -3847,11 +4815,221 @@ int CEssenceUI::HandleStripEncoder (TUIState &State, unsigned nEncIdx, int nDelt
 		return UIActNone;
 	}
 
+	if (State.Page == PageLive && State.pSong)
+	{
+		if (nEncIdx == 0 && State.pSeq)
+		{
+			int bpm = (int) State.nBPM + nDelta;
+			if (bpm < 40) bpm = 40;
+			if (bpm > 240) bpm = 240;
+			State.nBPM = (unsigned) bpm;
+			State.pSeq->SetBPM ((unsigned) bpm);
+			if (State.pDrums) State.pDrums->SetBPM ((unsigned) bpm);
+			return UIActRedraw;
+		}
+		if (nEncIdx == 1)
+		{
+			if (nDelta > 0) State.pSong->NextRow ();
+			else            State.pSong->PrevRow ();
+			return UIActRedraw;
+		}
+		if (nEncIdx == 2) { State.pSong->ToggleLiveMute (0); return UIActRedraw; }
+		if (nEncIdx == 3) { State.pSong->ToggleLiveMute (1); return UIActRedraw; }
+		if (nEncIdx == 4) { State.pSong->ToggleLiveMute (2); return UIActRedraw; }
+		if (nEncIdx == 5) { State.pSong->ToggleLiveMute (4); return UIActRedraw; }
+		return UIActNone;
+	}
+
 	if (State.Page == PageSeq && State.pSeq)
 	{
-		if (nEncIdx == 0) { State.pSeq->SetBPM ((unsigned) ((int) State.pSeq->GetBPM () + nDelta)); return UIActRedraw; }
-		if (nEncIdx == 1) { State.pSeq->SetDivision (State.pSeq->GetDivision () + (nDelta > 0 ? 1 : 4)); return UIActRedraw; }
-		return UIActNone; // [3..6] intentionally empty on SEQ
+		if (State.nSeqSub == 0 && State.pSong)
+		{
+			TSong &sg = State.pSong->GetSong ();
+			unsigned cnt = sg.ucRowCount ? sg.ucRowCount : 1u;
+			if (nEncIdx == 0)
+			{
+				int nr = (int) State.nSongSelRow + (nDelta > 0 ? 1 : -1);
+				if (nr < 0) nr = (int) cnt - 1;
+				if (nr >= (int) cnt) nr = 0;
+				State.nSongSelRow = (unsigned) nr;
+				if (State.nSongSelRow < State.nSongTopRow) State.nSongTopRow = State.nSongSelRow;
+				if (State.nSongSelRow >= State.nSongTopRow + 5u) State.nSongTopRow = State.nSongSelRow - 4u;
+				return UIActRedraw;
+			}
+			unsigned ri = (State.nSongSelRow < cnt) ? State.nSongSelRow : 0u;
+			TSongRow &rw = sg.Rows[ri];
+			if (nEncIdx == 1) { int v = (int) rw.ucReps + (nDelta > 0 ? 1 : -1); rw.ucReps = (u8) (v < 0 ? 0 : (v > 32 ? 32 : v)); return UIActRedraw; }
+			if (nEncIdx == 2) { rw.ucBlock = (u8) (((int) rw.ucBlock + (nDelta > 0 ? 1 : -1) + 5) % 5); return UIActRedraw; }
+			if (nEncIdx == 3) { int v = (int) rw.cTranspose + (nDelta > 0 ? 1 : -1); rw.cTranspose = (s8) (v < -24 ? -24 : (v > 24 ? 24 : v)); return UIActRedraw; }
+			if (nEncIdx == 4)
+			{
+				int v = (rw.ucBPM == 0) ? (nDelta > 0 ? 40 : 0) : ((int) rw.ucBPM + nDelta * 2);
+				if (v < 40) v = 0;
+				if (v > 240) v = 240;
+				rw.ucBPM = (u8) v;
+				return UIActRedraw;
+			}
+			if (nEncIdx == 5) { int maxD = (int) DR_LIB_TOTAL_COUNT - 1; int v = (int) rw.cDrumPat + (nDelta > 0 ? 1 : -1); rw.cDrumPat = (s8) (v < -1 ? -1 : (v > maxD ? maxD : v)); return UIActRedraw; }
+			return UIActNone;
+		}
+		if (State.nSeqSub == 1)
+		{
+			unsigned len = State.pSeq->GetLength ();
+			if (nEncIdx == 0)
+			{
+				int ns = (int) State.nSeqSelStep + (nDelta > 0 ? 1 : -1);
+				if (ns < 0) ns = (int) len - 1;
+				if (ns >= (int) len) ns = 0;
+				State.nSeqSelStep = (unsigned) ns;
+				State.nSeqBlock = State.nSeqSelStep / 16u;
+				return UIActRedraw;
+			}
+			unsigned si = (State.nSeqSelStep < len) ? State.nSeqSelStep : 0u;
+			TSQStep &st = State.pSeq->GetStep (si);
+			if (nEncIdx == 1)
+			{
+				int nv = (int) st.cOffset + (nDelta > 0 ? 1 : -1);
+				if (nv < -24) nv = -24;
+				if (nv > 24) nv = 24;
+				st.cOffset = (s8) nv;
+				st.ucActive = 1;
+				return UIActRedraw;
+			}
+			if (nEncIdx == 2)
+			{
+				int nv = (int) st.ucVelocity + nDelta * 2;
+				if (nv < 1) nv = 1;
+				if (nv > 127) nv = 127;
+				st.ucVelocity = (u8) nv;
+				st.ucActive = 1;
+				return UIActRedraw;
+			}
+			if (nEncIdx == 3)
+			{
+				int pr = st.ucProb ? (int) st.ucProb : 100;
+				pr += (nDelta > 0 ? 10 : -10);
+				if (pr < 10) pr = 10;
+				if (pr > 100) pr = 100;
+				st.ucProb = (u8) pr;
+				st.ucActive = 1;
+				return UIActRedraw;
+			}
+			if (nEncIdx == 4)
+			{
+				if (nDelta > 0) st.ucFlags |= SQ_STEP_ACCENT;
+				else            st.ucFlags &= (u8) ~SQ_STEP_ACCENT;
+				st.ucActive = 1;
+				return UIActRedraw;
+			}
+			if (nEncIdx == 5)
+			{
+				if (nDelta > 0) st.ucFlags |= SQ_STEP_SLIDE;
+				else            st.ucFlags &= (u8) ~SQ_STEP_SLIDE;
+				st.ucActive = 1;
+				return UIActRedraw;
+			}
+			return UIActNone;
+		}
+		if (State.nSeqSub == 2 && State.pDrums)
+		{
+			CDrumEngine &Dr = *State.pDrums;
+			unsigned len = Dr.GetLength ();
+			if (nEncIdx == 0)
+			{
+				int ni = (int) State.nDrumSelIns + (nDelta > 0 ? 1 : -1);
+				if (ni < 0) ni = (int) DR_NI - 1;
+				if (ni >= (int) DR_NI) ni = 0;
+				State.nDrumSelIns = (unsigned) ni;
+				outByte = (int) State.nDrumSelIns;
+				return UIActDrumHit;
+			}
+			if (nEncIdx == 1)
+			{
+				int ns = (int) State.nDrumSelStep + (nDelta > 0 ? 1 : -1);
+				if (ns < 0) ns = (int) len - 1;
+				if (ns >= (int) len) ns = 0;
+				State.nDrumSelStep = (unsigned) ns;
+				State.nDrumBlock = State.nDrumSelStep / 16u;
+				return UIActRedraw;
+			}
+			unsigned ins = (State.nDrumSelIns < DR_NI) ? State.nDrumSelIns : 0u;
+			unsigned si  = (State.nDrumSelStep < len) ? State.nDrumSelStep : 0u;
+			if (nEncIdx == 2)
+			{
+				boolean bWant = (nDelta > 0);
+				if (Dr.GetStep (ins, si) != bWant) Dr.ToggleStep (ins, si);
+				return UIActRedraw;
+			}
+			if (nEncIdx == 3)
+			{
+				int a = (int) Dr.GetStepAccent (ins, si) + (nDelta > 0 ? 1 : -1);
+				if (a < 0) a = 0;
+				if (a > 2) a = 2;
+				Dr.SetStepAccent (ins, si, (u8) a);
+				return UIActRedraw;
+			}
+			if (nEncIdx == 4)
+			{
+				int p = (int) Dr.GetStepProb (ins, si) + (nDelta > 0 ? 10 : -10);
+				Dr.SetStepProb (ins, si, (u8) (p < 10 ? 10 : (p > 100 ? 100 : p)));
+				return UIActRedraw;
+			}
+			if (nEncIdx == 5)
+			{
+				int r = (int) Dr.GetStepRatchet (ins, si) + (nDelta > 0 ? 1 : -1);
+				Dr.SetStepRatchet (ins, si, (u8) (r < 1 ? 1 : (r > 4 ? 4 : r)));
+				return UIActRedraw;
+			}
+			return UIActNone;
+		}
+		if (State.nSeqSub == 3 && State.pDrums)
+		{
+			unsigned ins = (State.nDrumSelIns < DR_NI) ? State.nDrumSelIns : 0u;
+			TDrumKitParam &kp = State.pDrums->GetKit ().Ins[ins];
+			if (nEncIdx == 0) { int v = (int) kp.ucLev + nDelta * 2;   kp.ucLev   = (u8) (v < 0 ? 0 : (v > 127 ? 127 : v)); return UIActRedraw; }
+			if (nEncIdx == 1) { int v = (int) kp.ucTune + (nDelta > 0 ? 1 : -1); kp.ucTune  = (u8) (v < 0 ? 0 : (v > 24 ? 24 : v)); return UIActRedraw; }
+			if (nEncIdx == 2) { int v = (int) kp.ucDecay + (nDelta > 0 ? 1 : -1); kp.ucDecay = (u8) (v < 0 ? 0 : (v > 24 ? 24 : v)); return UIActRedraw; }
+			if (nEncIdx == 3) { int v = (int) kp.ucAtt + (nDelta > 0 ? 1 : -1); kp.ucAtt   = (u8) (v < 0 ? 0 : (v > 25 ? 25 : v)); return UIActRedraw; }
+			if (nEncIdx == 4) { int v = (int) kp.ucTone + (nDelta > 0 ? 1 : -1); kp.ucTone  = (u8) (v < 0 ? 0 : (v > 24 ? 24 : v)); return UIActRedraw; }
+			if (nEncIdx == 5) { int v = (int) kp.cPan + nDelta * 2;    kp.cPan    = (s8) (v < -50 ? -50 : (v > 50 ? 50 : v)); return UIActRedraw; }
+			return UIActNone;
+		}
+		if (State.nSeqSub == 4)
+		{
+			boolean bDrum = (State.nSeqLibMode == 1 && State.pDrums != 0);
+			if (nEncIdx == 0)
+			{
+				if (bDrum) State.pDrums->SetBPM ((unsigned) ((int) State.pDrums->GetBPM () + nDelta));
+				else       State.pSeq->SetBPM ((unsigned) ((int) State.pSeq->GetBPM () + nDelta));
+				return UIActRedraw;
+			}
+			if (nEncIdx == 1)
+			{
+				if (bDrum) State.pDrums->SetDivision (State.pDrums->GetDivision () + (nDelta > 0 ? 1 : 4));
+				else       State.pSeq->SetDivision (State.pSeq->GetDivision () + (nDelta > 0 ? 1 : 4));
+				return UIActRedraw;
+			}
+			if (nEncIdx == 2)
+			{
+				unsigned maxPg = (State.nSeqLibMode == 2) ? 3u : 6u;
+				int row = (int) (State.nSeqLibSel % 8u) + (nDelta > 0 ? 1 : -1);
+				if (row < 0) row = 7;
+				if (row > 7) row = 0;
+				State.nSeqLibSel = (State.nSeqLibPage % maxPg) * 8u + (unsigned) row;
+				return UIActRedraw;
+			}
+			if (nEncIdx == 3)
+			{
+				int maxPg = (State.nSeqLibMode == 2) ? 3 : 6;
+				int pg = ((int) (State.nSeqLibPage % (unsigned) maxPg) + (nDelta > 0 ? 1 : -1) + maxPg) % maxPg;
+				unsigned row = State.nSeqLibSel % 8u;
+				State.nSeqLibPage = (unsigned) pg;
+				State.nSeqLibSel = State.nSeqLibPage * 8u + row;
+				return UIActRedraw;
+			}
+			return UIActNone;
+		}
+		return UIActNone;
 	}
 
 	if (State.Page == PageCredits) return UIActNone;
@@ -4195,7 +5373,7 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		}
 		if (State.Modal == ModalSeqStep && State.pSeq)
 		{
-			unsigned idx = State.nSeqEditStep & 15u;
+			unsigned idx = State.nSeqEditStep & 63u;
 			TSQStep &st = State.pSeq->GetStep (idx);
 			if (nY >= 384 && nY <= 430)
 			{
@@ -4203,36 +5381,300 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 				if (nX >= 572 && nX <= 752)  return UIActModalCancel;
 			}
 			// Volume slider drag
-			if (nY >= 114 && nY <= 164 && nX >= 56 && nX <= 744)
+			if (nY >= 90 && nY <= 126 && nX >= 56 && nX <= 744)
 			{
 				State.nSeqDragSlider = 0;
 				int nv = 1 + (((int) nX - 60) * 126) / 680;
 				if (nv < 1) nv = 1;
 				if (nv > 127) nv = 127;
 				st.ucVelocity = (u8) nv;
+				st.ucActive = 1;
 				return UIActRedraw;
 			}
-			if (nY >= 168 && nY <= 206)
+			if (nY >= 128 && nY <= 160)
 			{
-				if (nX >= 60 && nX <= 180)  { int nv = (int) st.ucVelocity - 1; if (nv < 1) nv = 1; st.ucVelocity = (u8) nv; return UIActRedraw; }
-				if (nX >= 620 && nX <= 740) { int nv = (int) st.ucVelocity + 1; if (nv > 127) nv = 127; st.ucVelocity = (u8) nv; return UIActRedraw; }
+				if (nX >= 60 && nX <= 170)  { int nv = (int) st.ucVelocity - 1; if (nv < 1) nv = 1; st.ucVelocity = (u8) nv; st.ucActive = 1; return UIActRedraw; }
+				if (nX >= 630 && nX <= 740) { int nv = (int) st.ucVelocity + 1; if (nv > 127) nv = 127; st.ucVelocity = (u8) nv; st.ucActive = 1; return UIActRedraw; }
 			}
 			// Note offset slider drag (-24..+24)
-			if (nY >= 246 && nY <= 296 && nX >= 56 && nX <= 744)
+			if (nY >= 190 && nY <= 226 && nX >= 56 && nX <= 744)
 			{
 				State.nSeqDragSlider = 1;
 				int nv = -24 + (((int) nX - 60) * 48) / 680;
 				if (nv < -24) nv = -24;
 				if (nv > 24) nv = 24;
 				st.cOffset = (s8) nv;
+				st.ucActive = 1;
 				return UIActRedraw;
 			}
-			if (nY >= 300 && nY <= 338)
+			if (nY >= 228 && nY <= 260)
 			{
-				if (nX >= 60 && nX <= 180)  { int nv = (int) st.cOffset - 1; if (nv < -24) nv = -24; st.cOffset = (s8) nv; return UIActRedraw; }
-				if (nX >= 340 && nX <= 460) { st.cOffset = 0; return UIActRedraw; }
-				if (nX >= 620 && nX <= 740) { int nv = (int) st.cOffset + 1; if (nv > 24) nv = 24; st.cOffset = (s8) nv; return UIActRedraw; }
+				if (nX >= 60 && nX <= 170)  { int nv = (int) st.cOffset - 1; if (nv < -24) nv = -24; st.cOffset = (s8) nv; st.ucActive = 1; return UIActRedraw; }
+				if (nX >= 345 && nX <= 455) { st.cOffset = 0; st.ucActive = 1; return UIActRedraw; }
+				if (nX >= 630 && nX <= 740) { int nv = (int) st.cOffset + 1; if (nv > 24) nv = 24; st.cOffset = (s8) nv; st.ucActive = 1; return UIActRedraw; }
 			}
+			// Expression flags row
+			if (nY >= 276 && nY <= 312)
+			{
+				if (nX >= 60 && nX <= 272)  { st.ucFlags ^= SQ_STEP_ACCENT; st.ucActive = 1; return UIActRedraw; }
+				if (nX >= 294 && nX <= 506) { st.ucFlags ^= SQ_STEP_TIE; st.ucActive = 1; return UIActRedraw; }
+				if (nX >= 528 && nX <= 740) { st.ucFlags ^= SQ_STEP_SLIDE; st.ucActive = 1; return UIActRedraw; }
+			}
+			// Expression numeric row (cycle tap)
+			if (nY >= 324 && nY <= 360)
+			{
+				if (nX >= 60 && nX <= 188)
+				{
+					unsigned g = st.ucLength ? (unsigned) st.ucLength : 4u;
+					static const u8 s_Gates[6] = { 2, 4, 6, 8, 12, 16 };
+					unsigned nxt = s_Gates[0];
+					for (unsigned k = 0; k < 6; k++) { if (s_Gates[k] > g) { nxt = s_Gates[k]; break; } }
+					st.ucLength = (u8) nxt;
+					st.ucActive = 1;
+					return UIActRedraw;
+				}
+				if (nX >= 196 && nX <= 328)
+				{
+					unsigned p = st.ucProb ? (unsigned) st.ucProb : 100u;
+					p = (p <= 25) ? 100u : (p - 25u);
+					st.ucProb = (u8) p;
+					st.ucActive = 1;
+					return UIActRedraw;
+				}
+				if (nX >= 336 && nX <= 468)
+				{
+					unsigned r = (st.ucRatchet >= 1u && st.ucRatchet <= 4u) ? (unsigned) st.ucRatchet : 1u;
+					st.ucRatchet = (u8) ((r % 4u) + 1u);
+					st.ucActive = 1;
+					return UIActRedraw;
+				}
+				if (nX >= 476 && nX <= 604)
+				{
+					st.ucRatchVel = (u8) ((st.ucRatchVel + 1u) % 3u);
+					st.ucActive = 1;
+					return UIActRedraw;
+				}
+				if (nX >= 612 && nX <= 740)
+				{
+					st.ucRatchSpread = (u8) ((st.ucRatchSpread + 1u) % 3u);
+					st.ucActive = 1;
+					return UIActRedraw;
+				}
+			}
+			return UIActNone;
+		}
+		if (State.Modal == ModalDrumStep && State.pDrums)
+		{
+			CDrumEngine &Dr = *State.pDrums;
+			unsigned ins = (State.nDrumSelIns < DR_NI) ? State.nDrumSelIns : 0u;
+			unsigned si  = (State.nDrumSelStep < Dr.GetLength ()) ? State.nDrumSelStep : 0u;
+			if (nY >= 132 && nY <= 186)
+			{
+				if (nX >= 76 && nX <= 276)  { Dr.ToggleStep (ins, si); return UIActRedraw; }
+				if (nX >= 300 && nX <= 500) { Dr.SetStepAccent (ins, si, (u8) ((Dr.GetStepAccent (ins, si) + 1u) % 3u)); return UIActRedraw; }
+				if (nX >= 524 && nX <= 724)
+				{
+					unsigned p = Dr.GetStepProb (ins, si);
+					p = (p <= 20) ? 100u : (p - 20u);
+					Dr.SetStepProb (ins, si, (u8) p);
+					return UIActRedraw;
+				}
+			}
+			if (nY >= 218 && nY <= 272)
+			{
+				if (nX >= 76 && nX <= 276)  { Dr.SetStepRatchet (ins, si, (u8) ((Dr.GetStepRatchet (ins, si) % 4u) + 1u)); return UIActRedraw; }
+				if (nX >= 300 && nX <= 500) { Dr.SetStepRatchVel (ins, si, (u8) ((Dr.GetStepRatchVel (ins, si) + 1u) % 3u)); return UIActRedraw; }
+				if (nX >= 524 && nX <= 724) { Dr.SetStepRatchSpread (ins, si, (u8) ((Dr.GetStepRatchSpread (ins, si) + 1u) % 3u)); return UIActRedraw; }
+			}
+			if (nY >= 330 && nY <= 378)
+			{
+				if (nX >= 76 && nX <= 256)  { outByte = (int) ins; return UIActDrumHit; }
+				if (nX >= 544 && nX <= 724) return UIActModalCancel;
+			}
+			return UIActNone;
+		}
+		if (State.Modal == ModalSongRow && State.pSong)
+		{
+			TSong &sg = State.pSong->GetSong ();
+			unsigned ri = (State.nSongSelRow < sg.ucRowCount) ? State.nSongSelRow : 0u;
+			TSongRow &rw = sg.Rows[ri];
+
+			// 5 pattern rows (P1..P4, DRM): first tap selects part, second cycles within active bank (P/U1/U2)
+			auto StepBank = [&](s8 &pat, int dir)
+			{
+				int base = (int) (State.nSongModalBank % 3u) * 16;
+				if (pat < base || pat >= base + 16)
+				{
+					pat = (s8) (dir > 0 ? base : base + 15);
+					return;
+				}
+				int np = (int) pat + dir;
+				if (np < base) pat = -1;
+				else if (np >= base + 16) pat = -1;
+				else pat = (s8) np;
+			};
+			for (unsigned p = 0; p < 5; p++)
+			{
+				int ry = 74 + (int) p * 44;
+				if ((int) nY >= ry && (int) nY <= ry + 34)
+				{
+					s8 &pat = State.bSongModalFill ? ((p == 4) ? rw.cFillDrum : rw.cFillMel[p]) : ((p == 4) ? rw.cDrumPat : rw.cMelPat[p]);
+					if (nX >= 108 && nX <= 150) { State.nSongModalPart = p; StepBank (pat, -1); return UIActRedraw; }
+					if (nX >= 526 && nX <= 568) { State.nSongModalPart = p; StepBank (pat, 1); return UIActRedraw; }
+					if (nX >= 158 && nX <= 518)
+					{
+						if (State.nSongModalPart != p)
+						{
+							State.nSongModalPart = p;
+						}
+						else
+						{
+							if (pat >= 0 && pat < 48) State.nSongModalBank = (unsigned) pat / 16u;
+							State.Modal = ModalSongPatPicker;
+						}
+						return UIActRedraw;
+					}
+					if (!State.bSongModalFill && nX >= 582 && nX <= 730) { State.nSongModalPart = p; rw.ucMuteMask ^= (u8) (1u << p); return UIActRedraw; }
+				}
+			}
+			// Bottom row params
+			if (nY >= 308 && nY <= 350)
+			{
+				if (nX >= 48 && nX <= 210)  { rw.ucBlock = (u8) ((rw.ucBlock + 1u) % 5u); return UIActRedraw; }
+				if (nX >= 220 && nX <= 382) { rw.ucReps = (u8) ((rw.ucReps + 1u) % 17u); return UIActRedraw; }
+				if (nX >= 392 && nX <= 554) { int t = (int) rw.cTranspose + 1; rw.cTranspose = (s8) (t > 12 ? -12 : t); return UIActRedraw; }
+				if (nX >= 564 && nX <= 730) { rw.ucBPM = (rw.ucBPM == 0) ? 120 : ((rw.ucBPM >= 165) ? 0 : (u8) (rw.ucBPM + 10)); return UIActRedraw; }
+			}
+			// Quick bank jump buttons: PRESET | U1 | U2 + Close
+			if (nY >= 384 && nY <= 430)
+			{
+				if (nX >= 48 && nX <= 168)  { State.nSongModalBank = 0; return UIActRedraw; }
+				if (nX >= 176 && nX <= 296) { State.nSongModalBank = 1; return UIActRedraw; }
+				if (nX >= 304 && nX <= 424) { State.nSongModalBank = 2; return UIActRedraw; }
+				if (nX >= 434 && nX <= 542) { State.bSongModalFill = !State.bSongModalFill; return UIActRedraw; }
+				if (nX >= 550 && nX <= 730) return UIActModalCancel;
+			}
+			return UIActNone;
+		}
+		if (State.Modal == ModalSongPatPicker && State.pSong)
+		{
+			TSong &sg = State.pSong->GetSong ();
+			unsigned ri = (State.nSongSelRow < sg.ucRowCount) ? State.nSongSelRow : 0u;
+			TSongRow &rw = sg.Rows[ri];
+			unsigned selP = State.nSongModalPart % 5u;
+			s8 &pat = State.bSongModalFill ? ((selP == 4) ? rw.cFillDrum : rw.cFillMel[selP]) : ((selP == 4) ? rw.cDrumPat : rw.cMelPat[selP]);
+			int base = (int) (State.nSongModalBank % 3u) * 16;
+
+			// Bank selector pills + OFF
+			if (nY >= 72 && nY <= 108)
+			{
+				if (nX >= 48  && nX <= 198) { State.nSongModalBank = 0; return UIActRedraw; }
+				if (nX >= 208 && nX <= 358) { State.nSongModalBank = 1; return UIActRedraw; }
+				if (nX >= 368 && nX <= 518) { State.nSongModalBank = 2; return UIActRedraw; }
+				if (nX >= 550 && nX <= 752) { pat = -1; State.Modal = ModalSongRow; return UIActRedraw; }
+			}
+			// 2x8 list of all 16 pattern slots in active bank
+			for (int i = 0; i < 16; i++)
+			{
+				int col = i / 8;
+				int row = i % 8;
+				int bx = (col == 0) ? 48 : 408;
+				int by = 118 + row * 32;
+				if ((int) nX >= bx && (int) nX <= bx + 344 && (int) nY >= by && (int) nY <= by + 28)
+				{
+					pat = (s8) (base + i);
+					State.Modal = ModalSongRow;
+					return UIActRedraw;
+				}
+			}
+			// Close -> back to ModalSongRow
+			if (nY >= 384 && nY <= 430 && nX >= 550 && nX <= 752)
+			{
+				State.Modal = ModalSongRow;
+				return UIActRedraw;
+			}
+			return UIActNone;
+		}
+		if (State.Modal == ModalSeqTiming && State.pSeq)
+		{
+			boolean bDrum = (State.nSeqTimingTarget == 1 && State.pDrums != 0);
+			auto SetBothBPM = [&](int bpm)
+			{
+				if (bpm < 40) bpm = 40;
+				if (bpm > 240) bpm = 240;
+				State.pSeq->SetBPM ((unsigned) bpm);
+				if (State.pDrums) State.pDrums->SetBPM ((unsigned) bpm);
+				State.nBPM = (unsigned) bpm;
+			};
+			// BPM slider drag (40..240)
+			if (nY >= 92 && nY <= 130 && nX >= 56 && nX <= 744)
+			{
+				State.bSeqTimingDragBPM = TRUE;
+				int bpm = 40 + (((int) nX - 60) * 200) / 680;
+				SetBothBPM (bpm);
+				return UIActRedraw;
+			}
+			// BPM buttons & presets
+			if (nY >= 134 && nY <= 166)
+			{
+				int cur = (int) (bDrum ? State.pDrums->GetBPM () : State.pSeq->GetBPM ());
+				if (nX >= 60 && nX <= 132)  { SetBothBPM (cur - 5); return UIActRedraw; }
+				if (nX >= 140 && nX <= 212) { SetBothBPM (cur - 1); return UIActRedraw; }
+				if (nX >= 588 && nX <= 660) { SetBothBPM (cur + 1); return UIActRedraw; }
+				if (nX >= 668 && nX <= 740) { SetBothBPM (cur + 5); return UIActRedraw; }
+				static const unsigned s_BpmPre[5] = { 90, 118, 126, 138, 165 };
+				for (unsigned i = 0; i < 5; i++)
+				{
+					unsigned bx = 224 + i * 70;
+					if (nX >= bx && nX <= bx + 62) { SetBothBPM ((int) s_BpmPre[i]); return UIActRedraw; }
+				}
+			}
+			// DIV quick buttons
+			if (nY >= 204 && nY <= 244)
+			{
+				for (unsigned d = 0; d < 5; d++)
+				{
+					unsigned bx = 60 + d * 138;
+					if (nX >= bx && nX <= bx + 128)
+					{
+						if (bDrum) State.pDrums->SetDivision (d);
+						else       State.pSeq->SetDivision (d);
+						return UIActRedraw;
+					}
+				}
+			}
+			// LENGTH quick buttons
+			if (nY >= 282 && nY <= 320)
+			{
+				static const unsigned s_LenPre[8] = { 4, 8, 12, 16, 24, 32, 48, 64 };
+				for (unsigned i = 0; i < 8; i++)
+				{
+					unsigned bx = 60 + i * 86;
+					if (nX >= bx && nX <= bx + 78)
+					{
+						if (bDrum) State.pDrums->SetLength (s_LenPre[i]);
+						else       State.pSeq->SetLength (s_LenPre[i]);
+						return UIActRedraw;
+					}
+				}
+			}
+			if (nY >= 330 && nY <= 364)
+			{
+				int cur = (int) (bDrum ? State.pDrums->GetLength () : State.pSeq->GetLength ());
+				if (nX >= 60 && nX <= 180)
+				{
+					if (bDrum) State.pDrums->SetLength ((unsigned) (cur > 1 ? cur - 1 : 1));
+					else       State.pSeq->SetLength ((unsigned) (cur > 1 ? cur - 1 : 1));
+					return UIActRedraw;
+				}
+				if (nX >= 190 && nX <= 310)
+				{
+					if (bDrum) State.pDrums->SetLength ((unsigned) (cur < 64 ? cur + 1 : 64));
+					else       State.pSeq->SetLength ((unsigned) (cur < 64 ? cur + 1 : 64));
+					return UIActRedraw;
+				}
+			}
+			if (nY >= 384 && nY <= 430 && nX >= 572 && nX <= 752) return UIActModalCancel;
 			return UIActNone;
 		}
 		if (State.Modal == ModalPickModAmt)
@@ -4315,7 +5757,9 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			outByte = (int) p;
 			return UIActPerfPickOpen;
 		}
-		if (State.Page != PageGlo && State.Page != PageCredits)
+		boolean bHideParts = (State.Page == PageGlo || State.Page == PageCredits ||
+				      (State.Page == PageSeq && (State.nSeqSub == 2 || State.nSeqSub == 3)));
+		if (!bHideParts)
 		{
 			for (unsigned p = 0; p < 4; p++)
 			{
@@ -4337,15 +5781,66 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		return UIActNone;
 	}
 
-	// Bottom navigation bar (14 tabs)
+	// Bottom navigation bar (15 tabs; re-tapping active tab cycles its sub-tabs)
 	if (nY >= 434)
 	{
 		for (unsigned i = 0; i < PageCount; i++)
 		{
-			unsigned tx = 8 + i * 56;
-			if (nX >= tx && nX <= tx + 54)
+			unsigned tx = 10 + i * 52;
+			if (nX >= tx && nX <= tx + 50)
 			{
-				State.Page = (TUIPage) i;
+				TUIPage target = (TUIPage) i;
+				if (State.Page == target)
+				{
+					switch (target)
+					{
+					case PageOsc:  State.nOscSub  = (State.nOscSub  + 1u) % 3u; break;
+					case PageFilt: State.nFiltSub = (State.nFiltSub + 1u) % 2u; break;
+					case PageLfo:  State.nLfoSub  = (State.nLfoSub  + 1u) % 3u; break;
+					case PageArp:  State.nArpSub  = (State.nArpSub  + 1u) % 3u; break;
+					case PageSeq:
+						// Cycle: SONG(0) -> SEQ(1) -> DRUM(2) -> KIT(3) -> LIB MEL(4/0) -> LIB DRM(4/1) -> LIB SONG(4/2) -> SONG(0)
+						if (State.nSeqSub < 4u)
+						{
+							State.nSeqSub++;
+							if (State.nSeqSub == 4u) { State.nSeqLibMode = 0u; State.nSeqLibPage = 0u; State.nSeqLibSel = 0u; }
+						}
+						else
+						{
+							if (State.nSeqLibMode < 2u)
+							{
+								State.nSeqLibMode++;
+								State.nSeqLibPage = 0u;
+								State.nSeqLibSel = 0u;
+							}
+							else
+							{
+								State.nSeqSub = 0u;
+								State.nSeqLibMode = 0u;
+								if (State.pSong && State.pSong->IsPlaying ())
+								{
+									unsigned cr = State.pSong->GetCurrentRow ();
+									if (cr < State.nSongTopRow) State.nSongTopRow = cr;
+									else if (cr >= State.nSongTopRow + 5u) State.nSongTopRow = cr - 4u;
+								}
+							}
+						}
+						break;
+					case PageGlo:
+						// Follow visual order: GLOBAL(0) -> MICRO(1) -> VEL(3) -> MIDI(2) -> GLOBAL(0)
+						if (State.nGloSub == 0u)      State.nGloSub = 1u;
+						else if (State.nGloSub == 1u) State.nGloSub = 3u;
+						else if (State.nGloSub == 3u) State.nGloSub = 2u;
+						else                          State.nGloSub = 0u;
+						break;
+					default:
+						break;
+					}
+				}
+				else
+				{
+					State.Page = target;
+				}
 				State.nSelectedKnob = 0;
 				State.nDragKnob = -1;
 				State.bPerfEnc6IsTR = FALSE;
@@ -5236,9 +6731,9 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		}
 		if (nY >= 53 && nY <= 79)
 		{
-			if (nX >= 204 && nX <= 254) { State.nArpSub = 0; return UIActRedraw; }
-			if (nX >= 258 && nX <= 320) { State.nArpSub = 1; return UIActRedraw; }
-			if (nX >= 324 && nX <= 376) { State.nArpSub = 2; return UIActRedraw; }
+			if (nX >= 24  && nX <= 78)  { State.nArpSub = 0; return UIActRedraw; }
+			if (nX >= 82  && nX <= 150) { State.nArpSub = 1; return UIActRedraw; }
+			if (nX >= 154 && nX <= 208) { State.nArpSub = 2; return UIActRedraw; }
 		}
 		// 7 Mode pills (OFF, UP, DN, U/D, DNU, RND, CHD)
 		if (nY >= 206 && nY <= 240)
@@ -5354,35 +6849,383 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		return UIActNone;
 	}
 
+	if (State.Page == PageLive && State.pSong)
+	{
+		CSongEngine &Sg = *State.pSong;
+		unsigned cntR = Sg.GetSong ().ucRowCount ? Sg.GetSong ().ucRowCount : 1u;
+		if (nY >= 56 && nY <= 96)
+		{
+			if (nX >= 420 && nX <= 506) { Sg.PrevRow (); return UIActRedraw; }
+			if (nX >= 514 && nX <= 608) { Sg.ToggleRowLoop (); return UIActRedraw; }
+			if (nX >= 616 && nX <= 702) { Sg.NextRow (); return UIActRedraw; }
+			if (nX >= 710 && nX <= 782) return UIActSongPlay;
+		}
+		if (cntR > 8u && nY >= 110 && nY <= 132)
+		{
+			if (nX >= 660 && nX <= 720 && State.nLiveTopRow > 0) { State.nLiveTopRow = (State.nLiveTopRow >= 8u) ? State.nLiveTopRow - 8u : 0u; return UIActRedraw; }
+			if (nX >= 728 && nX <= 788 && State.nLiveTopRow + 8u < cntR) { State.nLiveTopRow += 8u; return UIActRedraw; }
+		}
+		// 8 Section pads (quantized jump)
+		if (nY >= 136 && nY <= 236)
+		{
+			for (unsigned i = 0; i < 8; i++)
+			{
+				unsigned col = i % 4;
+				unsigned row = i / 4;
+				unsigned px = 10 + col * 197;
+				unsigned py = 136 + row * 54;
+				if (nX >= px && nX <= px + 189 && nY >= py && nY <= py + 46)
+				{
+					unsigned rIdx = State.nLiveTopRow + i;
+					if (rIdx < cntR) { outByte = (int) rIdx; return UIActLiveJump; }
+				}
+			}
+		}
+		// 5 Live Mute pads
+		if (nY >= 268 && nY <= 310)
+		{
+			for (unsigned i = 0; i < 5; i++)
+			{
+				unsigned mx = 10 + i * 158;
+				if (nX >= mx && nX <= mx + 148) { outByte = (int) i; return UIActLiveMute; }
+			}
+		}
+		// Momentary ROLL | QNT/FREE | FILL
+		if (nY >= 318 && nY <= 364)
+		{
+			if (nX >= 10 && nX <= 296)  return UIActLiveRollDown;
+			if (nX >= 304 && nX <= 394) { Sg.ToggleRollQuant (); return UIActRedraw; }
+			if (nX >= 406 && nX <= 790) return UIActLiveFillDown;
+		}
+		return UIActNone;
+	}
+
 	if (State.Page == PageSeq && State.pSeq)
 	{
-		CArpSequencer &Seq = *State.pSeq;
-		if (nY >= 50 && nY <= 90)
+		// 5 Sub-tabs: SONG | SEQ | DRUM SEQ | DRUM KIT | LIBRARIAN
+		if (nY >= 48 && nY <= 76)
 		{
-			if (nX >= 10 && nX <= 126)  return UIActSeqPlay;
-			if (nX >= 134 && nX <= 242) return UIActSeqRec;
-			if (nX >= 250 && nX <= 338) return UIActSeqClear;
-			if (nX >= 348 && nX <= 396) { Seq.SetBPM (Seq.GetBPM () - 2); return UIActRedraw; }
-			if (nX >= 528 && nX <= 576) { Seq.SetBPM (Seq.GetBPM () + 2); return UIActRedraw; }
-			if (nX >= 590 && nX <= 790) { Seq.SetDivision (Seq.GetDivision () + 1); return UIActRedraw; }
-		}
-		if (nY >= 100 && nY <= 136)
-		{
-			if (nX >= 10 && nX <= 198)  { Seq.SetFlag (SQ_FLAG_PLAY_OVER, !Seq.GetFlag (SQ_FLAG_PLAY_OVER)); return UIActRedraw; }
-			if (nX >= 206 && nX <= 394) { Seq.SetFlag (SQ_FLAG_KEY_LATCH, !Seq.GetFlag (SQ_FLAG_KEY_LATCH)); return UIActRedraw; }
-			if (nX >= 402 && nX <= 590) { Seq.SetFlag (SQ_FLAG_REC_QUANT, !Seq.GetFlag (SQ_FLAG_REC_QUANT)); return UIActRedraw; }
-			if (nX >= 598 && nX <= 790) { Seq.SetFlag (SQ_FLAG_PATCH_ARP, !Seq.GetFlag (SQ_FLAG_PATCH_ARP)); return UIActRedraw; }
-		}
-		// Step presses are handled by CKernel for short-tap toggle vs long-press ModalSeqStep!
-		for (unsigned i = 0; i < 16; i++)
-		{
-			unsigned col = i % 8;
-			unsigned row = i / 8;
-			unsigned x = 10 + col * 98;
-			unsigned y = 148 + row * 108;
-			if (nX >= x && nX <= x + 92 && nY >= y && nY <= y + 96)
+			if (nX >= 10 && nX <= 88)   { State.nSeqSub = 0; return UIActRedraw; }
+			if (nX >= 92 && nX <= 168)  { State.nSeqSub = 1; return UIActRedraw; }
+			if (nX >= 172 && nX <= 280) { State.nSeqSub = 2; return UIActRedraw; }
+			if (nX >= 284 && nX <= 392) { State.nSeqSub = 3; return UIActRedraw; }
+			if (nX >= 396 && nX <= 510) { State.nSeqSub = 4; return UIActRedraw; }
+			if (State.nSeqSub == 0 && nX >= 624 && nX <= 708 && State.pSong)
 			{
-				return UIActNone;
+				State.pSong->CycleRollSpeed ();
+				return UIActRedraw;
+			}
+			if (State.nSeqSub == 0 && nX >= 714 && nX <= 790) return UIActSongPlay;
+			if (State.nSeqSub == 4)
+			{
+				if (nX >= 516 && nX <= 610) { State.nSeqLibMode = 0; return UIActRedraw; }
+				if (nX >= 614 && nX <= 696) { State.nSeqLibMode = 1; return UIActRedraw; }
+				if (nX >= 700 && nX <= 790) { State.nSeqLibMode = 2; State.nSeqLibPage = 0; State.nSeqLibSel %= SONG_LIB_COUNT; return UIActRedraw; }
+			}
+			else if (State.nSeqSub == 1 && nX >= 734 && nX <= 790)
+			{
+				return UIActSeqAllPlay;
+			}
+			else if (State.nSeqSub == 2)
+			{
+				if (nX >= 672 && nX <= 728) { State.Modal = ModalDrumStep; return UIActRedraw; }
+				if (nX >= 734 && nX <= 790) return UIActSeqAllPlay;
+			}
+		}
+
+		if (State.nSeqSub == 0 && State.pSong)
+		{
+			CSongEngine &Sg = *State.pSong;
+			TSong &song = Sg.GetSong ();
+			unsigned top = (State.nSongTopRow < song.ucRowCount) ? State.nSongTopRow : 0u;
+			// 4 Patch Picker buttons
+			if (nY >= 81 && nY <= 107)
+			{
+				for (unsigned p = 0; p < 4; p++)
+				{
+					unsigned px = 10 + p * 197;
+					if (nX >= px && nX <= px + 189)
+					{
+						State.nPickPart = p;
+						State.nPickBank = State.Parts[p].nBank % 26u;
+						State.nPickIdx  = State.Parts[p].nPatchIdx & 127u;
+						State.nPickTop  = (State.nPickIdx / 16u) * 16u;
+						State.Modal = ModalPatchPicker;
+						return UIActRedraw;
+					}
+				}
+			}
+			// First tap selects row; tapping the already-selected row opens ModalSongRow!
+			if (nY >= 138 && nY < 138 + 5 * 36)
+			{
+				unsigned row = (nY - 138u) / 36u;
+				unsigned ri = top + row;
+				if (ri < song.ucRowCount)
+				{
+					if (State.nSongSelRow != ri)
+					{
+						State.nSongSelRow = ri;
+					}
+					else
+					{
+						State.bSongModalFill = FALSE;
+						State.Modal = ModalSongRow;
+					}
+					return UIActRedraw;
+				}
+			}
+			// Bottom actions (always keep nSongTopRow scrolled to show nSongSelRow!)
+			if (nY >= 326 && nY <= 360)
+			{
+				if (nX >= 10 && nX <= 74)    { State.nSongSelRow = Sg.AddRow (); }
+				else if (nX >= 78 && nX <= 142)  { Sg.DuplicateRow (State.nSongSelRow); }
+				else if (nX >= 146 && nX <= 210) { Sg.DeleteRow (State.nSongSelRow); if (State.nSongSelRow >= song.ucRowCount) State.nSongSelRow = song.ucRowCount - 1u; }
+				else if (nX >= 214 && nX <= 260 && State.nSongSelRow > 0) { Sg.MoveRow (State.nSongSelRow, -1); State.nSongSelRow--; }
+				else if (nX >= 264 && nX <= 310 && State.nSongSelRow + 1u < song.ucRowCount) { Sg.MoveRow (State.nSongSelRow, 1); State.nSongSelRow++; }
+				else if (nX >= 316 && nX <= 382) return UIActSongClear;
+				else if (nX >= 386 && nX <= 456) return UIActSongCopy;
+				else if (nX >= 460 && nX <= 532) return UIActSongPaste;
+				else if (nX >= 538 && nX <= 616) return UIActSongRename;
+				else if (nX >= 620 && nX <= 702) return UIActSongLoad;
+				else if (nX >= 706 && nX <= 790) return UIActSongSave;
+				else return UIActNone;
+
+				if (State.nSongSelRow < State.nSongTopRow) State.nSongTopRow = State.nSongSelRow;
+				if (State.nSongSelRow >= State.nSongTopRow + 5u) State.nSongTopRow = State.nSongSelRow - 4u;
+				if (State.nSongTopRow >= song.ucRowCount) State.nSongTopRow = 0u;
+				return UIActRedraw;
+			}
+			return UIActNone;
+		}
+
+		if (State.nSeqSub == 2 && State.pDrums)
+		{
+			CDrumEngine &Dr = *State.pDrums;
+			if (nY >= 80 && nY <= 110)
+			{
+				if (nX >= 10 && nX <= 102)  return UIActDrumPlay;
+				if (nX >= 108 && nX <= 172) return UIActDrumClear;
+				if (nX >= 178 && nX <= 210) { Dr.SetBPM (Dr.GetBPM () - 2); return UIActRedraw; }
+				if (nX >= 211 && nX <= 285) { State.nSeqTimingTarget = 1; State.bSeqTimingDragBPM = FALSE; State.Modal = ModalSeqTiming; return UIActRedraw; }
+				if (nX >= 286 && nX <= 318) { Dr.SetBPM (Dr.GetBPM () + 2); return UIActRedraw; }
+				if (nX >= 324 && nX <= 356) { Dr.SetLength (Dr.GetLength () - 1); return UIActRedraw; }
+				if (nX >= 357 && nX <= 435) { State.nSeqTimingTarget = 1; State.bSeqTimingDragBPM = FALSE; State.Modal = ModalSeqTiming; return UIActRedraw; }
+				if (nX >= 436 && nX <= 468) { Dr.SetLength (Dr.GetLength () + 1); return UIActRedraw; }
+				if (nX >= 474 && nX <= 530) { State.nSeqTimingTarget = 1; State.bSeqTimingDragBPM = FALSE; State.Modal = ModalSeqTiming; return UIActRedraw; }
+				for (unsigned b = 0; b < 4; b++)
+				{
+					unsigned bx = 536 + b * 64;
+					if (nX >= bx && nX <= bx + 60) { State.nDrumBlock = b; return UIActRedraw; }
+				}
+			}
+			// 11 tracks x 16 steps grid
+			if (nY >= 116 && nY < 116 + (int) DR_NI * 22)
+			{
+				unsigned ins = (nY - 116u) / 22u;
+				if (ins < DR_NI)
+				{
+					if (nX >= 10 && nX <= 60)
+					{
+						State.nDrumSelIns = ins;
+						outByte = (int) ins;
+						return UIActDrumHit;
+					}
+					for (unsigned c = 0; c < 16; c++)
+					{
+						unsigned cx = 64 + c * 45 + (c / 4) * 3;
+						if (nX >= cx && nX <= cx + 42)
+						{
+							unsigned gs = (State.nDrumBlock & 3u) * 16u + c;
+							if (gs < Dr.GetLength ())
+							{
+								Dr.ToggleStep (ins, gs);
+								return UIActRedraw;
+							}
+						}
+					}
+				}
+			}
+			return UIActNone;
+		}
+
+		if (State.nSeqSub == 3 && State.pDrums)
+		{
+			CDrumEngine &Dr = *State.pDrums;
+			TDrumKit &kit = Dr.GetKit ();
+			unsigned ins = (State.nDrumSelIns < DR_NI) ? State.nDrumSelIns : 0u;
+			TDrumKitParam &kp = kit.Ins[ins];
+
+			if (nY >= 82 && nY <= 112)
+			{
+				for (unsigned i = 0; i < DR_NI; i++)
+				{
+					unsigned bx = 10 + i * 71;
+					if (nX >= bx && nX <= bx + 67)
+					{
+						State.nDrumSelIns = i;
+						outByte = (int) i;
+						return UIActDrumHit;
+					}
+				}
+			}
+			if (nX >= 374 && nX <= 480 && nY >= 126 && nY <= 154)
+			{
+				outByte = (int) ins;
+				return UIActDrumHit;
+			}
+			// Left voice parameter rows (-/+ buttons AND touch-draggable slider bars!)
+			auto HitRow = [&](unsigned sIdx, int ry, int &val, int step, int minV, int maxV) -> boolean
+			{
+				if ((int) nY >= ry && (int) nY <= ry + 24)
+				{
+					if (nX >= 114 && nX <= 146) { val -= step; if (val < minV) val = minV; return TRUE; }
+					if (nX >= 368 && nX <= 400) { val += step; if (val > maxV) val = maxV; return TRUE; }
+					if (nX >= 150 && nX <= 364)
+					{
+						State.nDrumDragSlider = (int) sIdx;
+						val = minV + (((int) nX - 152) * (maxV - minV)) / 210;
+						if (val < minV) val = minV;
+						if (val > maxV) val = maxV;
+						return TRUE;
+					}
+				}
+				return FALSE;
+			};
+			int v;
+			v = (int) kp.ucLev;   if (HitRow (0, 164, v, 5, 0, 127))  { kp.ucLev = (u8) v; return UIActRedraw; }
+			v = (int) kp.ucTune;  if (HitRow (1, 196, v, 1, 0, 24))   { kp.ucTune = (u8) v; return UIActRedraw; }
+			v = (int) kp.ucDecay; if (HitRow (2, 228, v, 1, 0, 24))   { kp.ucDecay = (u8) v; return UIActRedraw; }
+			v = (int) kp.ucAtt;   if (HitRow (3, 260, v, 1, 0, 25))   { kp.ucAtt = (u8) v; return UIActRedraw; }
+			v = (int) kp.ucTone;  if (HitRow (4, 292, v, 1, 0, 24))   { kp.ucTone = (u8) v; return UIActRedraw; }
+			v = (int) kp.cPan;    if (HitRow (5, 324, v, 5, -50, 50)) { kp.cPan = (s8) v; return UIActRedraw; }
+
+			// Right master bus controls
+			if (ins < 5 && nX >= 516 && nX <= 776 && nY >= 160 && nY <= 190)
+			{
+				kp.ucModel ^= 1u;
+				outByte = (int) ins;
+				return UIActDrumHit;
+			}
+			if (nY >= 220 && nY <= 246)
+			{
+				if (nX >= 516 && nX <= 560) { int x = (int) kit.ucBusLevel - 5; if (x < 0) x = 0; kit.ucBusLevel = (u8) x; return UIActRedraw; }
+				if (nX >= 732 && nX <= 776) { int x = (int) kit.ucBusLevel + 5; if (x > 127) x = 127; kit.ucBusLevel = (u8) x; return UIActRedraw; }
+				if (nX >= 564 && nX <= 728)
+				{
+					State.nDrumDragSlider = 6;
+					int x = (((int) nX - 566) * 127) / 160;
+					kit.ucBusLevel = (u8) (x < 0 ? 0 : (x > 127 ? 127 : x));
+					return UIActRedraw;
+				}
+			}
+			if (nY >= 272 && nY <= 298)
+			{
+				if (nX >= 516 && nX <= 560) { int x = (int) kit.ucBusDrive - 5; if (x < 0) x = 0; kit.ucBusDrive = (u8) x; return UIActRedraw; }
+				if (nX >= 732 && nX <= 776) { int x = (int) kit.ucBusDrive + 5; if (x > 100) x = 100; kit.ucBusDrive = (u8) x; return UIActRedraw; }
+				if (nX >= 564 && nX <= 728)
+				{
+					State.nDrumDragSlider = 7;
+					int x = (((int) nX - 566) * 100) / 160;
+					kit.ucBusDrive = (u8) (x < 0 ? 0 : (x > 100 ? 100 : x));
+					return UIActRedraw;
+				}
+			}
+			if (nY >= 304 && nY <= 328)
+			{
+				if (nX >= 516 && nX <= 642) { kit.ucBusComp = (u8) ((kit.ucBusComp + 1u) & 3u); return UIActRedraw; }
+				if (nX >= 650 && nX <= 776) { kit.ucBusOut  = (u8) ((kit.ucBusOut + 1u) & 3u); return UIActRedraw; }
+			}
+			if (nY >= 333 && nY <= 357)
+			{
+				if (nX >= 516 && nX <= 642) return UIActDrumKitReset;
+				if (nX >= 650 && nX <= 776) return UIActDrumKitSave;
+			}
+			return UIActNone;
+		}
+
+		if (State.nSeqSub == 4)
+		{
+			boolean bSong = (State.nSeqLibMode == 2);
+			if (nY >= 330 && nY <= 362)
+			{
+				unsigned clickedGrp = 3u;
+				if (nX >= 10 && nX <= 160)       clickedGrp = 0u;
+				else if (nX >= 168 && nX <= 318) clickedGrp = 1u;
+				else if (nX >= 326 && nX <= 476) clickedGrp = 2u;
+				if (clickedGrp < 3u)
+				{
+					if (bSong)
+					{
+						State.nSeqLibPage = clickedGrp;
+						State.nSeqLibSel  = clickedGrp * 8u;
+					}
+					else
+					{
+						// Re-tapping active bank toggles 1-8 / 9-16 half-page
+						unsigned curGrp = (State.nSeqLibPage % 6u) / 2u;
+						unsigned newPg  = (curGrp == clickedGrp) ? (State.nSeqLibPage ^ 1u) : (clickedGrp * 2u);
+						State.nSeqLibPage = newPg % 6u;
+						State.nSeqLibSel  = State.nSeqLibPage * 8u;
+					}
+					return UIActRedraw;
+				}
+			}
+			if (nX >= 12 && nX <= 474 && nY >= 84 && nY <= 324)
+			{
+				unsigned row = (nY - 84u) / 30u;
+				if (row < 8)
+				{
+					unsigned maxPg = bSong ? 3u : 6u;
+					State.nSeqLibSel = (State.nSeqLibPage % maxPg) * 8u + row;
+					return UIActRedraw;
+				}
+			}
+			if (nX >= 500 && nX <= 778 && nY >= 214 && nY <= 252)
+			{
+				outByte = (int) State.nSeqLibSel;
+				return UIActSeqLibPreview;
+			}
+			if (nY >= 260 && nY <= 294)
+			{
+				outByte = (int) State.nSeqLibSel;
+				if (nX >= 500 && nX <= 634) return UIActSeqLibLoad;
+				if (nX >= 644 && nX <= 778) return UIActSeqLibSave;
+			}
+			if (nY >= 302 && nY <= 336)
+			{
+				outByte = (int) State.nSeqLibSel;
+				if (nX >= 500 && nX <= 588) return UIActSeqLibDupl;
+				if (nX >= 596 && nX <= 684) return UIActSeqLibRename;
+				if (nX >= 692 && nX <= 778) return UIActSeqLibDelete;
+			}
+			return UIActNone;
+		}
+
+		// Sub-tab 0: SEQ (melodic)
+		CArpSequencer &Seq = *State.pSeq;
+		if (nY >= 82 && nY <= 114)
+		{
+			if (nX >= 10 && nX <= 96)   return UIActSeqPlay;
+			if (nX >= 102 && nX <= 178) return UIActSeqRec;
+			if (nX >= 184 && nX <= 250) return UIActSeqClear;
+			if (nX >= 258 && nX <= 292) { Seq.SetBPM (Seq.GetBPM () - 2); return UIActRedraw; }
+			if (nX >= 293 && nX <= 375) { State.nSeqTimingTarget = 0; State.bSeqTimingDragBPM = FALSE; State.Modal = ModalSeqTiming; return UIActRedraw; }
+			if (nX >= 376 && nX <= 410) { Seq.SetBPM (Seq.GetBPM () + 2); return UIActRedraw; }
+			if (nX >= 418 && nX <= 452) { Seq.SetLength (Seq.GetLength () - 1); return UIActRedraw; }
+			if (nX >= 453 && nX <= 535) { State.nSeqTimingTarget = 0; State.bSeqTimingDragBPM = FALSE; State.Modal = ModalSeqTiming; return UIActRedraw; }
+			if (nX >= 536 && nX <= 570) { Seq.SetLength (Seq.GetLength () + 1); return UIActRedraw; }
+			if (nX >= 580 && nX <= 790) { State.nSeqTimingTarget = 0; State.bSeqTimingDragBPM = FALSE; State.Modal = ModalSeqTiming; return UIActRedraw; }
+		}
+		if (nY >= 120 && nY <= 148)
+		{
+			if (nX >= 10 && nX <= 132)  { Seq.SetFlag (SQ_FLAG_PLAY_OVER, !Seq.GetFlag (SQ_FLAG_PLAY_OVER)); return UIActRedraw; }
+			if (nX >= 138 && nX <= 260) { Seq.SetFlag (SQ_FLAG_KEY_LATCH, !Seq.GetFlag (SQ_FLAG_KEY_LATCH)); return UIActRedraw; }
+			if (nX >= 266 && nX <= 388) { Seq.SetFlag (SQ_FLAG_REC_QUANT, !Seq.GetFlag (SQ_FLAG_REC_QUANT)); return UIActRedraw; }
+			if (nX >= 394 && nX <= 508) { Seq.SetFlag (SQ_FLAG_PATCH_ARP, !Seq.GetFlag (SQ_FLAG_PATCH_ARP)); return UIActRedraw; }
+			for (unsigned b = 0; b < 4; b++)
+			{
+				unsigned bx = 518 + b * 68;
+				if (nX >= bx && nX <= bx + 64) { State.nSeqBlock = b; return UIActRedraw; }
 			}
 		}
 		return UIActNone;
@@ -5595,23 +7438,70 @@ int CEssenceUI::HandleTouchMove (TUIState &State, unsigned nX, unsigned nY, int 
 		}
 		return UIActNone;
 	}
+	// Smooth continuous horizontal drag inside ModalSeqTiming BPM slider!
+	if (State.Modal == ModalSeqTiming && State.pSeq && State.bSeqTimingDragBPM)
+	{
+		int bpm = 40 + (((int) nX - 60) * 200) / 680;
+		if (bpm < 40) bpm = 40;
+		if (bpm > 240) bpm = 240;
+		State.pSeq->SetBPM ((unsigned) bpm);
+		if (State.pDrums) State.pDrums->SetBPM ((unsigned) bpm);
+		State.nBPM = (unsigned) bpm;
+		return UIActRedraw;
+	}
 	// Smooth continuous horizontal drag inside ModalSeqStep sliders!
 	if (State.Modal == ModalSeqStep && State.pSeq && State.nSeqDragSlider >= 0)
 	{
-		TSQStep &st = State.pSeq->GetStep (State.nSeqEditStep & 15u);
+		TSQStep &st = State.pSeq->GetStep (State.nSeqEditStep & 63u);
 		if (State.nSeqDragSlider == 0)
 		{
 			int nv = 1 + (((int) nX - 60) * 126) / 680;
 			if (nv < 1) nv = 1;
 			if (nv > 127) nv = 127;
-			if ((u8) nv != st.ucVelocity) { st.ucVelocity = (u8) nv; return UIActRedraw; }
+			if ((u8) nv != st.ucVelocity || !st.ucActive) { st.ucVelocity = (u8) nv; st.ucActive = 1; return UIActRedraw; }
 		}
 		else if (State.nSeqDragSlider == 1)
 		{
 			int nv = -24 + (((int) nX - 60) * 48) / 680;
 			if (nv < -24) nv = -24;
 			if (nv > 24) nv = 24;
-			if ((s8) nv != st.cOffset) { st.cOffset = (s8) nv; return UIActRedraw; }
+			if ((s8) nv != st.cOffset || !st.ucActive) { st.cOffset = (s8) nv; st.ucActive = 1; return UIActRedraw; }
+		}
+		return UIActNone;
+	}
+	// Smooth continuous horizontal drag inside DRUM KIT sliders!
+	if (State.Page == PageSeq && State.nSeqSub == 3 && State.pDrums && State.nDrumDragSlider >= 0)
+	{
+		TDrumKit &kit = State.pDrums->GetKit ();
+		unsigned ins = (State.nDrumSelIns < DR_NI) ? State.nDrumSelIns : 0u;
+		TDrumKitParam &kp = kit.Ins[ins];
+		int d = State.nDrumDragSlider;
+		if (d >= 0 && d <= 5)
+		{
+			int minV = (d == 5) ? -50 : 0;
+			int maxV = (d == 0) ? 127 : ((d == 3) ? 25 : ((d == 5) ? 50 : 24));
+			int nv = minV + (((int) nX - 152) * (maxV - minV)) / 210;
+			if (nv < minV) nv = minV;
+			if (nv > maxV) nv = maxV;
+			if (d == 0) kp.ucLev = (u8) nv;
+			else if (d == 1) kp.ucTune = (u8) nv;
+			else if (d == 2) kp.ucDecay = (u8) nv;
+			else if (d == 3) kp.ucAtt = (u8) nv;
+			else if (d == 4) kp.ucTone = (u8) nv;
+			else kp.cPan = (s8) nv;
+			return UIActRedraw;
+		}
+		if (d == 6)
+		{
+			int nv = (((int) nX - 566) * 127) / 160;
+			kit.ucBusLevel = (u8) (nv < 0 ? 0 : (nv > 127 ? 127 : nv));
+			return UIActRedraw;
+		}
+		if (d == 7)
+		{
+			int nv = (((int) nX - 566) * 100) / 160;
+			kit.ucBusDrive = (u8) (nv < 0 ? 0 : (nv > 100 ? 100 : nv));
+			return UIActRedraw;
 		}
 		return UIActNone;
 	}
@@ -5720,4 +7610,6 @@ void CEssenceUI::HandleTouchUp (TUIState &State)
 	State.bDragBacklight = FALSE;
 	State.bKeyDragging = FALSE;
 	State.nSeqDragSlider = -1;
+	State.nDrumDragSlider = -1;
+	State.bSeqTimingDragBPM = FALSE;
 }

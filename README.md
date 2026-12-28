@@ -4,7 +4,7 @@
 
 It transforms the EssenceFM into a **4-part multitimbral virtual analog powerhouse** while keeping your original Kodamo firmware completely safe via dual-boot.
 
-> **Status:** Active development (**v9.9**). Tested live on Kodamo EssenceFM MK1 hardware.
+> **Status:** Active development (**v11.0**). Tested live on Kodamo EssenceFM MK1 hardware.
 
 ---
 
@@ -14,22 +14,40 @@ It transforms the EssenceFM into a **4-part multitimbral virtual analog powerhou
   - One dedicated Cortex-A53 core per part (4 independent synth instances running in parallel, up to 40 voices).
   - Live vertical console mixer with dual LED peak meters, draggable volume faders, pan, mute/solo, MIDI channel, transpose (`TR`), and per-part CPU/voice telemetry.
   - **4 independent stereo outputs (`OUT 1-2 / 3-4 / 5-6 / 7-8`)** over the EssenceFM's 192 kHz I2S bus.
-- **Virus TI-Inspired 800×480 Touch & Mouse Interface**
-  - Persistent `PART 1..4` selector in the top bar (high-contrast amber highlight).
-  - Contextual **6-encoder strip (`[1]..[6]`)** mapped 1:1 to the six physical encoders under the screen.
-  - Full synthesis pages: `MULTI`, `PERF`, `PATCH`, `BRWS`, `OSC`, `FILT`, `ENV`, `LFO`, `MOD`, `FX`, `ARP`, `SEQ`, `GLO`, `CRED`.
+- **LIVE Performance Mode (`LIVE` — first tab)**
+  - Stage-safe live screen (no destructive editing controls) with beat/bar-quantized song section launching, per-part mutes, and live transpose (`TR`).
+  - **Pro-DJ Slip Roll / Loop Roll**: non-destructive beat-anchored stutter stepping `1/4 → 1/8 → 1/16 → 1/32` with configurable Roll speed per song, retroactive flam-free quantized capture, offbeat/breakdown fallback, true Slip Timeline tracking, and finish-current-stage release landing cleanly on the Slip Timeline or queued section.
+  - **Momentary `FILL`**: active while held, beat-quantized under `QNT` (with `ROLL` priority), triggering per-row assigned melodic and drum fill patterns with automatic last-beat buildup fallback (`AUTO FILL`).
+- **SONG Arranger (`SEQ -> SONG`)**
+  - Multi-row song arrangement storing per-row melodic/drum patterns, per-part repeats, patches, Roll speed, and per-row `FILL` assignments.
+  - Touch row editor modal with tap-to-select / second-tap-to-edit workflow, dedicated pattern list picker (`PRESET` / `USER 1` / `USER 2`), and automatic marker scrolling during playback.
+  - **8 curated read-only Factory Electronic Genre Songs** matched to audited Banks `A` & `B`: `CLASSIC HOUSE`, `PEAK TECHNO`, `ACID RAVE`, `TRANCE`, `ELECTRO 808`, `INDUSTRIAL EBM`, `HARDCORE`, and `DRUM & BASS`.
+  - **2 User Song banks** (`CLEAR`, `COPY`, `PASTE`, `RENAME`, `LOAD`, `SAVE` to `SD:/ESSOSSNG.BIN`, v7 format with automatic v6 migration).
+- **4-Part Melodic Sequencer, 11-Track 808/909 Drum Sequencer, Drum Kit & Expanded Librarian (`SEQ`)**
+  - **4 independent per-part 64-step melodic sequencers** with per-step note, velocity, gate, accent, probability, ratchet, and swing; tap-to-select / second-tap-to-toggle; long-press step editor; quick timing modal for `BPM` / `DIV` / `LEN`.
+  - **Dedicated 11-track 64-step 808/909 Drum Sequencer** (`BD`, `SD`, `LT`, `MT`, `HT`, `RS`, `CP`, `CH`/`OH` choke, `CY`, `CB`) with optional melodic/drum sync, short-tap toggle / long-press step editor, interactive draggable **`DRUM KIT`** sound editor, master bus drive/comp, and stereo **`OUT 1-2..7-8`** routing.
+  - **Shared `MELODIC`, `DRUM`, and `SONG` Librarian**: expanded **16 Preset + 16 User 1 + 16 User 2** slots (48 total) for Melodic and Drum patterns (`SD:/ESSOSSEQ.BIN`, `SD:/ESSOSDRM.BIN`), plus 8 Factory + 2 User Song banks.
+- **Full InfeKt Engine Parity & Editing Workflow**
+  - Full 74-parameter InfeKt engine parity across column-first sub-tabs (`OSC`, `FILT` with `F1 0..7` & `LINK`, `ENV`, `LFO`, `MOD`, `FX`, `ARP`) and dynamic per-sub-tab encoder mapping.
+  - Persistent `PART 1..4` selector in the top bar (high-contrast amber highlight; hidden automatically on `DRUM SEQ` and `DRUM KIT`).
+  - Front-panel mode button cycling (`PERF`, `PATCH`, `VOICE`, `GLOBAL`), **`DEC` / `INC` panel navigation**, and cyclic sub-tab switching when tapping an already-selected bottom tab.
+  - Integrated **Contextual Help (`?`)** system across all 5 languages (`EN / FR / ITA / DE / ES`).
+  - Full synthesis pages: `LIVE`, `MULTI`, `PERF`, `PATCH`, `BRWS`, `OSC`, `FILT`, `ENV`, `LFO`, `MOD`, `FX`, `ARP`, `SEQ`, `GLO`, `CRED`.
   - **Per-part 88-key piano swipe range selector (`KEY`)** on `MULTI` to define `LOW..HIGH` keyboard splits visually.
   - **Dedicated `PERF` Performance Manager** (32 slots saved to `SD:/ESSOSPRF.BIN`) with `LOAD`, `SAVE`, `RENAME`, `CLEAR`, and selective part copy (`P1–P4` / `ALL`).
-  - **Virtual QWERTY touch keyboard** for renaming both Performances and single Patches.
+  - **Virtual QWERTY touch keyboard** for renaming Performances, Patches, Songs, and Patterns.
   - **USB mouse support** (arrow cursor, left-click/drag for touch controls, scroll wheel).
 - **Professional Editing Workflow**
-  - Contextual element selection across `OSC`, `FILT`, `ENV`, `LFO`, `MOD`, and `FX` (touch to select, targeted `DECK`/`INC` control).
+  - Contextual element selection across `OSC`, `FILT`, `ENV`, `LFO`, `MOD`, and `FX` (touch to select, targeted `DEC`/`INC` control).
   - **Undo / Redo** editing history (with continuous encoder gesture grouping).
   - Typed **Copy / Paste** clipboard with an explicit **Copy Scope** modal (`SINGLE` / `ALL` / `CANCEL`) and confirmation prompts before destructive pastes.
   - Full **Part Copy / Paste** in `MULTI` (copies patch data plus part mixer settings).
   - **`NOTE`** button auditions a C major chord on the active part without altering patch data or history.
-- **Full DIN & USB MIDI**
-  - MIDI IN, DIN **MIDI OUT** (notes, `NOTE` audition, `ARP`/`SEQ`), and configurable **SOFT THRU** (`ON/OFF` in `GLO`).
+- **Zero-Loss DIN & USB MIDI Pipeline, MIDI Monitor & Velocity Curves**
+  - Lock-free USB FIQ + USB-MIDI ring buffer, USB boost polling, full DIN drain, and NoteOff priority queues.
+  - MIDI IN, DIN **MIDI OUT** (notes, `NOTE` audition, `ARP`/`SEQ`), configurable **SOFT THRU** (`ON/OFF` in `GLO`), and full **PANIC** stopping all notes, sequencers, and song playback.
+  - Live **MIDI Monitor (`GLO -> MIDI`)** with USB drive diagnostics logging.
+  - Interactive **Velocity Curves (`GLO -> VEL`)** with 6 preset curves, `SMOOTH`, freehand touch drawing, rename, and persistence to `SD:/ESSOSVEL.BIN`.
 - **26 Patch Banks (`A–Z`, 3,328 slots) & MicroSD Persistence**
   - Preloaded factory Banks `A` and `B` (restorable at any time).
   - Save to any slot in any bank, copy entire banks or ranges (`START..END`), clear single patches or whole banks — always with confirmation prompts.
@@ -51,7 +69,7 @@ Our **EssenceX** code is kept cleanly separated from the upstream **InfeKt-FM1**
 
 | Folder | Description |
 | :--- | :--- |
-| `os/` | **EssenceX firmware** — HAL, 4-core performance engine, 800×480 UI, editing workflow (`edit_ctx`), I18n (`EN/FR/ITA/DE/ES`), sequencer, banks & SD persistence |
+| `os/` | **EssenceX firmware** — HAL, 4-core performance engine, 800×480 UI, editing workflow (`edit_ctx`), contextual Help (`help.cpp`), I18n (`EN/FR/ITA/DE/ES`), melodic sequencer (`seq`), 808/909 drum engine/sequencer (`drums`), SONG arranger & LIVE mode (`song`), banks & SD persistence |
 | `bootloader/` | Dual-boot loader (`USB:/BOOT.IMG`, `USB:/ESSENCE.IMG`, `SD:/ESSENCE.IMG` on touch within 3s, default `SD:/KODAMO.IMG`) |
 | `patches/` | Our 4-core thread-safety patch against upstream `InfeKt-FM1` (`infekt-fm1-multicore.patch`) |
 | `tests/` | Host unit tests (e.g. `test_edit_ctx.cpp` for selection, clipboard, and Undo/Redo) |
@@ -64,7 +82,7 @@ Our **EssenceX** code is kept cleanly separated from the upstream **InfeKt-FM1**
 ## Getting Started (Installation & Boot Guide)
 
 ### 1. Download the Latest Release
-Go to the **Releases** page on GitHub and download both files from the latest release (currently **`v9.9`**):
+Go to the **Releases** page on GitHub and download both files from the latest release (currently **`v11.0`**):
 - **`BOOT.IMG`** — the EssenceX dual-boot bootloader
 - **`ESSENCE.IMG`** — the EssenceX firmware image
 
@@ -94,9 +112,9 @@ Whenever you power on the EssenceFM, the bootloader checks in this exact order:
 > - To **update the bootloader**, place the new `BOOT.IMG` on a FAT32 USB stick and power on.
 
 ### 4. Quick Controls & Saving
-- **Navigating:** Tap any bottom tab (`MULTI`, `PATCH`, `BRWS`, `OSC`, `FILT`, `ENV`, `LFO`, `MOD`, `FX`, `ARP`, `SEQ`, `GLO`, `CRED`) or use the front-panel mode buttons (`PERF`, `PATCH`, `VOICE`, `GLOBAL`).
-- **Editing:** Turn the **6 physical encoders** beneath the screen to adjust `[1]..[6]`. Tap any element card (`OSC`, `FILT`, `ENV`, `LFO`, `MOD`, `FX`) to select it for `DECK`/`INC`, `COPY`/`PASTE`, and `UNDO`/`REDO`.
-- **Saving:** Patches saved in `BRWS` are written to `SD:/ESSOSBNK.BIN`. Global preferences (language, screensaver, digital output level, backlight, angle compensation, key LED, MIDI Soft Thru) are written to `SD:/ESSOSCFG.BIN`.
+- **Navigating:** Tap any bottom tab (`LIVE`, `MULTI`, `PERF`, `PATCH`, `BRWS`, `OSC`, `FILT`, `ENV`, `LFO`, `MOD`, `FX`, `ARP`, `SEQ`, `GLO`, `CRED`) or use the front-panel mode buttons (`PERF`, `PATCH`, `VOICE`, `GLOBAL`). Tapping an already-selected bottom tab cycles through its sub-tabs.
+- **Editing:** Turn the **6 physical encoders** beneath the screen to adjust `[1]..[6]`. Tap any element card (`OSC`, `FILT`, `ENV`, `LFO`, `MOD`, `FX`) to select it for `DEC`/`INC`, `COPY`/`PASTE`, and `UNDO`/`REDO`. Tap **`?`** for contextual help on any screen.
+- **Saving:** All user data is stored safely on microSD without touching Kodamo's files: patch banks (`SD:/ESSOSBNK.BIN`), performances (`SD:/ESSOSPRF.BIN`), global settings (`SD:/ESSOSCFG.BIN`), velocity curves (`SD:/ESSOSVEL.BIN`), melodic patterns (`SD:/ESSOSSEQ.BIN`), drum patterns (`SD:/ESSOSDRM.BIN`), and songs (`SD:/ESSOSSNG.BIN`).
 
 ### 5. Building from Source (Developers)
 If you want to compile EssenceX yourself instead of using a prebuilt release:

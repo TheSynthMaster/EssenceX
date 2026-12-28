@@ -8,11 +8,14 @@
 #include <circle/2dgraphics.h>
 #include <circle/types.h>
 #include "seq.h"
+#include "drums.h"
+#include "song.h"
 #include "i18n.h"
 
 enum TUIPage
 {
-	PagePerf = 0,	// MULTI (4-Part / 4-Core Console Mixer) - Default boot page!
+	PageLive = 0,	// LIVE  (Safe Performance Mode: Mutes / Quantized Jump / Loop / Roll / Fill)
+	PagePerf,	// MULTI (4-Part / 4-Core Console Mixer) - Default boot page!
 	PagePerfMgr,	// PERF  (Performance Bank Manager: Load / Save / Rename / Selective Copy)
 	PageHome,	// PATCH (Active part 2x2 live overview dashboard)
 	PagePatch,	// BRWS  (26-Bank A-Z Browser + Save / Copy / Restore)
@@ -57,7 +60,11 @@ enum TModalType
 	ModalPickModSrc,
 	ModalPickModDst,
 	ModalPickModAmt,
-	ModalSeqStep
+	ModalSeqStep,
+	ModalDrumStep,
+	ModalSeqTiming,
+	ModalSongRow,
+	ModalSongPatPicker
 };
 
 enum TRenameTarget
@@ -65,7 +72,9 @@ enum TRenameTarget
 	RenameNone = 0,
 	RenamePatch,
 	RenamePerf,
-	RenameVelCurve
+	RenameVelCurve,
+	RenameSeqLib,
+	RenameSong
 };
 
 struct TKnobDef
@@ -298,8 +307,36 @@ struct TUIState
 	TUILang		Lang;		// UI language (EN/FR/ITA/DE/ES)
 	TPerfPartUI	Parts[4];
 
-	// Sequencer snapshot
+	// Sequencer snapshot & Shared Librarian (MELODIC | DRUM) + Drum Engine + Song Arranger
 	CArpSequencer	*pSeq;
+	CDrumEngine	*pDrums;
+	CSongEngine	*pSong;
+	unsigned	nSeqSub;		// 0 = SONG, 1 = SEQ, 2 = DRUM SEQ, 3 = DRUM KIT, 4 = LIBRARIAN
+	unsigned	nSongSelRow;		// 0..31 selected row in SONG editor
+	unsigned	nSongTopRow;		// scroll offset for SONG editor table
+	unsigned	nSongModalPart;		// 0..4 selected part inside ModalSongRow
+	unsigned	nSongModalBank;		// 0 = PRESET, 1 = U1 (1-8), 2 = U2 (9-16)
+	boolean		bSongModalFill;		// TRUE = ModalSongRow/PatPicker edit the row's FILL patterns
+	unsigned	nLiveTopRow;		// scroll offset for LIVE section pads
+	unsigned	nSeqBlock;		// 0..3 (16-step page for 1..64 length)
+	unsigned	nSeqSelStep;		// 0..63 encoder-selected melodic step
+	unsigned	nDrumBlock;		// 0..3 (16-step page for 1..64 length)
+	unsigned	nDrumSelIns;		// 0..10 selected instrument in DRUM KIT / DRUM SEQ
+	unsigned	nDrumSelStep;		// 0..63 encoder-selected drum step
+	int		nDrumDragSlider;	// -1 = none, 0..5 = voice sliders, 6 = bus lvl, 7 = bus drv
+	unsigned	nSeqTimingTarget;	// 0 = melodic SEQ, 1 = DRUM SEQ
+	boolean		bSeqTimingDragBPM;	// TRUE while dragging BPM slider in ModalSeqTiming
+	unsigned	nSeqLibMode;		// 0 = MELODIC, 1 = DRUM, 2 = SONG
+	unsigned	nSeqLibSel;		// 0..23 (or 0..7 for SONG)
+	unsigned	nSeqLibPage;		// 0 = presets, 1 = user 1-8, 2 = user 9-16
+	boolean		bSeqLibPreview;		// TRUE when previewing from librarian
+	int		nSeqLibPreviewIdx;	// -1 or index currently previewed
+	unsigned	nSeqLibPreviewMode;	// 0 = MELODIC, 1 = DRUM, 2 = SONG
+	char		SeqCurName[4][20];	// name of loaded melodic sequence per part (0..3)
+	char		DrumCurName[20];	// name of loaded drum pattern
+	const TSeqLibEntry *pSeqLib;		// owned by CKernel (SEQ_LIB_TOTAL_COUNT entries)
+	const TDrumPattern *pDrumLib;		// owned by CKernel (DR_LIB_TOTAL_COUNT entries)
+	const TSong        *pSongLib;		// owned by CKernel (SONG_LIB_COUNT entries)
 };
 
 // Action codes returned by HandleTouchDown / HandleTouchMove / HandleEncoder
@@ -394,14 +431,43 @@ enum TUIAction
 	UIActVelCustomSave = 86,
 	UIActVelCustomReset = 87,
 	UIActVelCustomDraw = 88,
-	UIActVelCustomSmooth = 89
+	UIActVelCustomSmooth = 89,
+	UIActSeqLibPreview = 90,
+	UIActSeqLibLoad = 91,
+	UIActSeqLibSave = 92,
+	UIActSeqLibDupl = 93,
+	UIActSeqLibRename = 94,
+	UIActSeqLibDelete = 95,
+	UIActDrumPlay = 96,
+	UIActDrumClear = 97,
+	UIActDrumHit = 98,
+	UIActDrumKitReset = 99,
+	UIActDrumKitSave = 100,
+	UIActSeqAllPlay = 101,
+	UIActSongPlay = 102,
+	UIActSongSave = 103,
+	UIActSongLoad = 104,
+	UIActSongRename = 105,
+	UIActLiveJump = 106,
+	UIActLiveMute = 107,
+	UIActLiveRollDown = 108,
+	UIActLiveRollUp = 109,
+	UIActLiveFillDown = 110,
+	UIActLiveFillUp = 111,
+	UIActSongDefault = 112,
+	UIActSongClear = 113,
+	UIActSongCopy = 114,
+	UIActSongPaste = 115
 };
 
 class CEssenceUI
 {
 public:
+	typedef void (*TUITickFn) (void *pArg);
+
 	CEssenceUI (C2DGraphics *pGraphics);
 
+	void SetTickCallback (TUITickFn pFn, void *pArg) { m_pTickFn = pFn; m_pTickArg = pArg; }
 	void Draw (const TUIState &State);
 	void DrawSavingBanner (const char *pSub, TUILang Lang = LangEN);
 
@@ -435,6 +501,7 @@ private:
 	void DrawPillButton (int x, int y, int w, int h, const char *pLabel, boolean bActive, T2DColor Col);
 
 	void DrawHomePage (const TUIState &State);
+	void DrawLivePage (const TUIState &State);
 	void DrawPerfPage (const TUIState &State);
 	void DrawPerfMgrPage (const TUIState &State);
 	void DrawPatchPage (const TUIState &State);
@@ -458,6 +525,8 @@ private:
 
 private:
 	C2DGraphics *m_pG;
+	TUITickFn    m_pTickFn;
+	void        *m_pTickArg;
 };
 
 #endif

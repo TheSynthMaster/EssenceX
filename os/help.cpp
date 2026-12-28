@@ -380,11 +380,45 @@ static const THelpText5 H_GLO_GLOBAL = { "GLOBAL SETTINGS", "Master Tune (A4 415
 static const THelpText5 H_GLO_MICRO = { "MICROTONALITY (.SCL)", "12 built-in scales, tonic ROOT (C..B), LOAD .SCL from USB:/, CUSTOM .SCL slot and 12-note cent deviation readout.", "12 gammes integrees, tonique ROOT, LOAD .SCL USB:/ et deviation en cents.", "12 scale integrate, tonica ROOT (C..B), CARICA .SCL da USB:/, slot CUSTOM e lettura deviazione in cent.", "12 Skalen, Grundton, .SCL-Laden von USB:/ und Cent-Anzeige.", "12 escalas, tonica ROOT, cargar .SCL de USB:/ y desviacion en cents." };
 static const THelpText5 H_DEFAULT = { "CONTROL", "Interactive synth control. Tap (?) again to exit Help Mode.", "Controle interactif. (?) pour quitter l'aide.", "Controllo interattivo. Tocca (?) per uscire dalla modalita Help.", "Interaktive Steuerung. (?) beendet Hilfe.", "Control interactivo. (?) para salir." };
 
+// LIVE & SEQ targeted contextual help (all 5 languages)
+static const THelpText5 H_TAB_LIVE     = { "LIVE TAB", "Safe performance screen: quantized section jumps, live mutes, ROLL & FILL without risk of editing.", "Ecran live securise : sauts quantifies, mutes, ROLL et FILL.", "Schermata Live sicura: salti quantizzati tra sezioni, mute live, ROLL e FILL senza rischi di modifica.", "Sichere Live-Ansicht: quantisierte Sprunge, Mutes, ROLL & FILL.", "Pantalla Live segura: saltos cuantizados, mutes, ROLL y FILL." };
+static const THelpText5 H_LIVE_TRANS   = { "LIVE TRANSPORT", "PREV/NEXT queue the adjacent section at bar end. LOOP holds the current row. PLAY/STOP starts or stops the song.", "PREV/NEXT sautent a la fin de mesure. LOOP bloque la ligne. PLAY/STOP lance la song.", "PREC/SUCC mettono in coda la sezione adiacente a fine battuta. LOOP blocca la riga corrente. PLAY/STOP avvia o ferma la song.", "PREV/NEXT springen am Taktende. LOOP halt Zeile. PLAY/STOP startet Song.", "PREV/NEXT saltan al final de compas. LOOP fija fila. PLAY/STOP inicia song." };
+static const THelpText5 H_LIVE_PADS    = { "SECTION JUMP PADS", "Tap any pad to queue a quantized jump to that song row at the next bar boundary (amber = queued, green = playing).", "Touchez un pad pour programmer un saut quantifie a la mesure suivante.", "Tocca un pad per mettere in coda un salto quantizzato alla riga scelta a fine battuta (ambra = in coda, verde = in play).", "Pad antippen fur quantisierten Sprung am nachsten Taktende.", "Toca un pad para programar un salto cuantizado al siguiente compas." };
+static const THelpText5 H_LIVE_MUTES   = { "LIVE MUTE PADS", "Toggle P1..P4 and DRUM immediately without stopping playback or altering the saved song.", "Active/coupe P1..P4 et DRUM en direct sans modifier la song.", "Attiva/silenzia al volo P1..P4 e DRUM senza fermare la riproduzione ne modificare la song salvata.", "Schaltet P1..P4 und DRUM live stumm ohne Song zu andern.", "Activa/silencia P1..P4 y DRUM en directo sin alterar la song." };
+static const THelpText5 H_LIVE_FX      = { "ROLL & FILL", "Hold ROLL for a BPM-synced DJ stutter loop (1/4->1/8->1/16->1/32, speed set in SONG). Hold FILL (song playing) to swap in each row's FILL patterns, or an automatic fill (snare/tom roll, ratchets) if none is set; QNT starts/ends it on the beat.", "Maintenez ROLL pour boucle stutter synchro BPM. Maintenez FILL (song en lecture) pour jouer les patterns FILL de la ligne ou un fill auto; QNT = sur le temps.", "Tieni premuto ROLL per stutter loop DJ sincronizzato al BPM (1/4->1/8->1/16->1/32, velocita in SONG). Tieni FILL (song in play) per suonare i pattern FILL della riga, o un fill automatico (rullata rullante/tom, ratchet) se non assegnati; con QNT entra ed esce a tempo.", "ROLL halten fur BPM-synchrone Stutter-Loop. FILL halten (Song lauft): FILL-Patterns der Zeile oder Auto-Fill; QNT = auf dem Beat.", "Manten ROLL para bucle stutter sync BPM. Manten FILL (song en marcha) para los patrones FILL de la fila o fill automatico; QNT = al compas." };
+
+static const THelpText5 H_SEQ_SUBS     = { "SEQ SUB-TABS", "Switch between SONG, SEQ, DRUM SEQ, DRUM KIT and LIBRARIAN. Re-tapping the SEQ bottom tab cycles all sub-tabs and lib modes.", "Changez entre SONG, SEQ, DRUM SEQ, DRUM KIT et LIB. Re-appuyer sur SEQ cycle tout.", "Passa tra SONG, SEQ, DRUM SEQ, DRUM KIT e LIBRERIA. Ripremendo il tab SEQ in basso cicli tutti i sottotab e i modi libreria.", "Wechselt SONG/SEQ/DRUM/KIT/LIB. Erneutes Tippen auf SEQ zyklisiert alle.", "Cambia SONG/SEQ/DRUM/KIT/LIB. Volver a pulsar SEQ recorre todos." };
+static const THelpText5 H_SONG_HDR     = { "SONG ROLL SPEED & PLAY", "R:2BAR..R:1BT sets how fast DJ ROLL steps 1/4->1/8->1/16->1/32 (synced to BPM). PLAY/STOP starts from the selected row.", "R:2BAR..R:1BT regle la vitesse du ROLL synchro BPM. PLAY/STOP demarre la song.", "R:2BAR..R:1BT imposta la velocita con cui ROLL accelera 1/4->1/8->1/16->1/32 (sincronizzata al BPM). PLAY/STOP avvia dalla riga scelta.", "R:2BAR..R:1BT stellt ROLL-Geschwindigkeit ein. PLAY/STOP startet Song.", "R:2BAR..R:1BT ajusta velocidad de ROLL sync BPM. PLAY/STOP inicia." };
+static const THelpText5 H_SONG_PATCH   = { "SONG PART PATCHES", "Tap P1..P4 to assign each part's Bank/Patch. These patches are saved and recalled automatically with the song.", "Touchez P1..P4 pour choisir banque/patch sauvegardes avec la song.", "Tocca P1..P4 per assegnare Banco/Patch di ogni parte. Le patch sono salvate e richiamate automaticamente insieme alla song.", "Tippe P1..P4 fur Bank/Patch je Part (wird mit Song gespeichert).", "Toca P1..P4 para asignar banco/patch (se guarda con la song)." };
+static const THelpText5 H_SONG_TABLE   = { "SONG ARRANGER TABLE", "1st tap selects a row; 2nd tap on the selected row opens the Row Editor modal. Table auto-scrolls during playback.", "1er appui selectionne la ligne, 2e ouvre l'editeur. Defilement auto en lecture.", "1o tocco seleziona la riga; 2o tocco sulla riga selezionata apre la modale di edit. La tabella scorre da sola durante il play.", "1. Tippen wahlt Zeile, 2. offnet Editor. Auto-Scroll bei Wiedergabe.", "1er toque elige fila, 2o abre editor. Auto-scroll al reproducir." };
+static const THelpText5 H_SONG_ACTS    = { "SONG ACTIONS", "ADD/DUPL/DEL/UP/DN edit rows. CLR resets, COPY/PASTE clone a song with patches, RENAME/LOAD/SAVE manage ESSOSSNG.BIN.", "ADD/DUPL/DEL/UP/DN editent. CLR vide, COPY/PASTE clone avec patchs, LOAD/SAVE SD.", "AGG/DUPL/ELIM/SU/GIU gestiscono righe. AZZ azzera, COPIA/INCOL duplica la song con patch, RIN/CAR/SALV gestiscono SD:/ESSOSSNG.BIN.", "ADD/DUPL/DEL/UP/DN bearbeiten. LER/KOPI/EINF kopieren Song+Patch, LOAD/SAVE SD.", "ADD/DUPL/DEL/UP/DN editan. BOR/COPI/PEG copian song+patches, LOAD/SAVE SD." };
+
+static const THelpText5 H_SEQ_GRID     = { "MELODIC SEQ (PER-PART)", "1st short tap selects step; 2nd tap toggles ON/OFF. Long press opens Step Editor (NOTE/VEL/PROB/ACC/TIE/SLIDE/RATCHET).", "1er appui selectionne, 2e ON/OFF. Appui long ouvre l'editeur de step.", "1o tocco breve seleziona lo step; 2o tocco ON/OFF. Tocco lungo apre l'editor step (NOTA/VEL/PROB/ACC/TIE/SLIDE/RATCHET).", "1. Kurz wahlt Step, 2. EIN/AUS. Lang offnet Step-Editor.", "1er toque elige paso, 2o ON/OFF. Largo abre editor de paso." };
+static const THelpText5 H_SEQ_BAR      = { "SEQ TIMING & TRANSPORT", "PLAY/REC/CLR control transport. Tap BPM, DIV or LEN to open the quick timing modal. BPM is global; DIV & LEN are per part.", "PLAY/REC/CLR. Touchez BPM, DIV ou LEN pour la modale rapide.", "PLAY/REC/CLR controllano il trasporto. Tocca BPM, DIV o LUNG per la modale rapida. BPM e globale; DIV e LUNG sono per parte.", "PLAY/REC/CLR. BPM/DIV/LEN offnen Schnell-Modal. BPM global, DIV/LEN je Part.", "PLAY/REC/CLR. Toca BPM/DIV/LEN para modal rapida. BPM global." };
+static const THelpText5 H_DRUM_GRID    = { "DRUM SEQ (11 TRACKS)", "Short tap toggles hit ON/OFF. Long press opens the Drum Step Editor (ACCENT, PROB, RATCHET, VEL CURVE, SPREAD).", "Appui court ON/OFF. Appui long ouvre l'editeur (ACCENT, PROB, RATCHET).", "Tocco breve accende/spegne il colpo. Tocco lungo apre l'editor (ACCENTO, PROB, RATCHET, CURVA VEL, SPREAD).", "Kurz: Schlag EIN/AUS. Lang: Editor (ACCENT, PROB, RATCHET).", "Corto: golpe ON/OFF. Largo: editor (ACCENT, PROB, RATCHET)." };
+static const THelpText5 H_DRUM_KIT     = { "808/909 DRUM KIT", "Select BD..CB above, toggle 808/909 model, drag the 6 voice sliders (LEV..PAN) or Master Bus sliders. Encoders 1-6 control them too.", "Choisissez BD..CB, modele 808/909, glissez les 6 sliders et le Master Bus.", "Seleziona BD..CB, alterna 808/909, trascina i 6 slider voce (LEV..PAN) e il Master Bus. Anche gli encoder 1-6 li controllano.", "Wahle BD..CB, 808/909-Modell, ziehe die 6 Regler und Master-Bus.", "Elige BD..CB, modelo 808/909, arrastra los 6 sliders y Master Bus." };
+static const THelpText5 H_SEQ_LIB      = { "SHARED LIBRARIAN", "MELODIC/DRUM: 16 RO presets (P01..P16) + 32 user slots (USR1/USR2). SONG: 8 RO + 16 user. Re-tap bank pill to toggle 1-8/9-16.", "MELODIC/DRUM: 16 presets + 32 user. SONG: 8 RO + 16 user. Re-appuyez 1-8/9-16.", "MELODIC/DRUM: 16 preset RO (P01..P16) + 32 user (USR1/USR2). SONG: 8 RO + 16 user. Ripremi il banco per alternare 1-8 / 9-16.", "MELODIC/DRUM: 16 Presets + 32 User. SONG: 8 RO + 16 User. Erneut tippen 1-8/9-16.", "MELODIC/DRUM: 16 presets + 32 user. SONG: 8 RO + 16 user. Repulsa 1-8/9-16." };
+
+static const THelpText5 H_MOD_SONGROW  = { "SONG ROW EDITOR MODAL", "1st tap on P1..P4/DRM selects the part; 2nd tap opens the preset list modal. Use -/+ to step, MUTE, BLK/REPS/TR/BPM below. FILL button: edit the row's FILL patterns (AUTO = automatic fill) played while FILL is held on LIVE.", "1er appui selectionne, 2e ouvre la liste des presets. -/+, MUTE, BLK/REPS/TR/BPM.", "1o tocco su P1..P4/DRM seleziona la parte; 2o tocco apre la lista preset. Usa -/+ per scorrere, MUTE, BLK/RIP/TR/BPM in basso. Tasto FILL: modifica i pattern FILL della riga (AUTO = fill automatico) suonati tenendo FILL in LIVE.", "1. Tippen wahlt Part, 2. offnet Preset-Liste. -/+, MUTE, BLK/WDH/TR/BPM.", "1er toque elige parte, 2o abre lista de presets. -/+, MUTE, BLK/REPS/TR/BPM." };
+static const THelpText5 H_MOD_PATPICK  = { "PATTERN LIST PICKER", "Switch PRESET | U1 | U2 to browse all 48 slots (16 per bank), tap a pattern to assign it, or tap OFF to silence this part in the row.", "PRESET | U1 | U2 pour parcourir les 48 slots (16 par banque), OFF pour couper.", "Usa PRESET | U1 | U2 per sfogliare tutti i 48 slot (16 per banco), tocca un pattern per assegnarlo oppure OFF per disattivare la parte.", "PRESET | U1 | U2 zeigt alle 48 Slots (16 je Bank). Tippen weist zu, OFF aus.", "PRESET | U1 | U2 muestra 48 slots (16 por banco). Toca para asignar u OFF." };
+static const THelpText5 H_MOD_TIMING   = { "TIMING MODAL", "Drag or tap BPM (40-240, synced globally), pick DIV (0.25x..4x) and LEN (1..64, per part/drum).", "Glissez/touchez BPM (global), DIV (0.25x..4x) et LEN (1..64).", "Trascina o tocca i BPM (40-240, globali), scegli DIV (0.25x..4x) e LUNG (1..64, per singola parte/drum).", "BPM ziehen/tippen (global), DIV (0.25x..4x) und LEN (1..64) wahlen.", "Arrastra/toca BPM (global), elige DIV (0.25x..4x) y LEN (1..64)." };
+static const THelpText5 H_MOD_STEP     = { "STEP EDITOR MODAL", "Fine-tune NOTE/VEL/GATE/PROB/ACC/TIE/SLIDE and Ratchet (count, velocity curve, spread). Editing auto-enables the step.", "Reglez NOTE/VEL/GATE/PROB/ACC/TIE/SLIDE et Ratchet. Active le step.", "Regola NOTA/VEL/GATE/PROB/ACC/TIE/SLIDE e Ratchet (conteggio, curva vel, spread). Modificando un parametro lo step si attiva.", "Stellt NOTE/VEL/GATE/PROB/ACC/TIE/SLIDE & Ratchet ein. Aktiviert Step.", "Ajusta NOTE/VEL/GATE/PROB/ACC/TIE/SLIDE y Ratchet. Activa el paso." };
+
 void HelpResolve (const TUIState &State, unsigned nX, unsigned nY,
 		  char *pTitleOut, unsigned nTitleMax,
 		  char *pBodyOut, unsigned nBodyMax)
 {
 	TUILang L = State.Lang;
+
+	// 0) Active modals get priority targeted help
+	if (State.Modal == ModalSongRow)       { SetHelp (H_MOD_SONGROW, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
+	if (State.Modal == ModalSongPatPicker) { SetHelp (H_MOD_PATPICK, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
+	if (State.Modal == ModalSeqTiming)     { SetHelp (H_MOD_TIMING,  L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
+	if (State.Modal == ModalSeqStep || State.Modal == ModalDrumStep)
+	{
+		SetHelp (H_MOD_STEP, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+		return;
+	}
 
 	// 1) Top header bar (0..43)
 	if (nY < 44)
@@ -393,17 +427,20 @@ void HelpResolve (const TUIState &State, unsigned nX, unsigned nY,
 		if (nX < 84)   { SetHelp (H_HEADER_LOGO, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
 		if (nX >= 620) { SetHelp (H_HEADER_BPM, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
 		if (State.Page == PageGlo && nX >= 318 && nX <= 620) { SetHelp (H_SUB_SWITCH, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
-		if (nX >= 318 && nX <= 620 && State.Page != PageCredits) { SetHelp (H_HEADER_PART, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
+		boolean bHideParts = (State.Page == PageGlo || State.Page == PageCredits ||
+				      (State.Page == PageSeq && (State.nSeqSub == 2 || State.nSeqSub == 3)));
+		if (!bHideParts && nX >= 318 && nX <= 620) { SetHelp (H_HEADER_PART, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
 		SetHelp (H_HEADER_PATCH, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
 		return;
 	}
 
-	// 2) Bottom 14 tabs (434..479)
+	// 2) Bottom 15 tabs (434..479): 0=LIVE, 1..14=H_TABS[0..13]
 	if (nY >= 434)
 	{
-		unsigned idx = (nX >= 8) ? (nX - 8) / 56 : 0;
-		if (idx >= 14) idx = 13;
-		SetHelp (H_TABS[idx], L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+		unsigned idx = (nX >= 10) ? (nX - 10) / 52 : 0;
+		if (idx >= PageCount) idx = PageCount - 1;
+		if (idx == 0) SetHelp (H_TAB_LIVE,      L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+		else          SetHelp (H_TABS[idx - 1], L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
 		return;
 	}
 
@@ -412,6 +449,13 @@ void HelpResolve (const TUIState &State, unsigned nX, unsigned nY,
 
 	switch (State.Page)
 	{
+	case PageLive:
+		if (nY <= 104)      SetHelp (H_LIVE_TRANS, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+		else if (nY <= 254) SetHelp (H_LIVE_PADS,  L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+		else if (nY <= 310) SetHelp (H_LIVE_MUTES, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+		else                SetHelp (H_LIVE_FX,    L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+		return;
+
 	case PagePerf:    SetHelp (H_MULTI_CARD, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return;
 	case PagePerfMgr: SetHelp (H_TABS[1],    L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return;
 	case PageHome:    SetHelp (H_TABS[2],    L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return;
@@ -527,11 +571,42 @@ void HelpResolve (const TUIState &State, unsigned nX, unsigned nY,
 			else          SetHelp (H_DEFAULT, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
 			return;
 		}
-		if (nY >= 50 && nY <= 78 && nX >= 204 && nX <= 376) { SetHelp (H_SUB_SWITCH, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
+		if (nY >= 50 && nY <= 78 && nX >= 20 && nX <= 212) { SetHelp (H_SUB_SWITCH, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
 		SetHelp (H_ARP_CTRL, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
 		return;
 
-	case PageSeq: SetHelp (H_SEQ_CTRL, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return;
+	case PageSeq:
+		if (nY <= 78)
+		{
+			if (State.nSeqSub == 0 && nX >= 516) SetHelp (H_SONG_HDR, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+			else                                 SetHelp (H_SEQ_SUBS, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+			return;
+		}
+		if (State.nSeqSub == 0)
+		{
+			if (nY <= 109)      SetHelp (H_SONG_PATCH, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+			else if (nY <= 320) SetHelp (H_SONG_TABLE, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+			else                SetHelp (H_SONG_ACTS,  L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+		}
+		else if (State.nSeqSub == 1)
+		{
+			if (nY <= 114)      SetHelp (H_SEQ_BAR,  L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+			else                SetHelp (H_SEQ_GRID, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+		}
+		else if (State.nSeqSub == 2)
+		{
+			if (nY <= 114)      SetHelp (H_SEQ_BAR,   L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+			else                SetHelp (H_DRUM_GRID, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+		}
+		else if (State.nSeqSub == 3)
+		{
+			SetHelp (H_DRUM_KIT, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+		}
+		else
+		{
+			SetHelp (H_SEQ_LIB, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+		}
+		return;
 
 	case PageGlo:
 		if (State.nGloSub == 1) { SetHelp (H_GLO_MICRO, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }

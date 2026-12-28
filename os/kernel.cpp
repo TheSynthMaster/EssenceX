@@ -345,6 +345,7 @@ CInfeKtI2S::CInfeKtI2S (CInterruptSystem *pInterrupt, CPerfWorkers *pWorkers,
 	m_Clock (GPIOClockPCM, GPIOClockSourcePLLD),
 	m_TXBuffers (TRUE, ARM_PCM_FIFO_A, DREQSourcePCMTX, nChunkSize, pInterrupt),
 	m_pWorkers (pWorkers),
+	m_pDrums (0),
 	m_nBlockPos (SY_BLOCK),
 	m_nSeq (0),
 	m_nTDMShift (2),
@@ -550,6 +551,12 @@ unsigned CInfeKtI2S::GetChunk (u32 *pBuffer, unsigned nChunkSize)
 				}
 			}
 
+			if (m_pDrums)
+			{
+				unsigned dBus = m_pDrums->GetKit ().ucBusOut & 3u;
+				m_pDrums->RenderBlock (m_OutL[dBus], m_OutR[dBus], SY_BLOCK);
+			}
+
 			m_nCPUPercent = m_pWorkers->m_nCoreCPU[0];
 			m_nBlockPos = 0;
 		}
@@ -676,8 +683,9 @@ static const char *GetBankPatchName (unsigned nBank, unsigned nIdx, char *pBuf)
 
 static void SeqMIDIOutStub (void *pArg, u8 ucStatus, u8 ucD1, u8 ucD2, boolean bAllOff)
 {
-	CKernel *pK = (CKernel *) pArg;
-	if (pK == 0) return;
+	CKernel::TSeqOutCtx *pCtx = (CKernel::TSeqOutCtx *) pArg;
+	if (pCtx == 0 || pCtx->pKernel == 0) return;
+	CKernel *pK = pCtx->pKernel;
 	if (bAllOff)
 	{
 		pK->BroadcastAllNotesOff ();
@@ -685,8 +693,8 @@ static void SeqMIDIOutStub (void *pArg, u8 ucStatus, u8 ucD1, u8 ucD2, boolean b
 	}
 	else
 	{
-		pK->BroadcastMIDI (ucStatus, ucD1, ucD2);
-		pK->SendDINMIDIMsg (ucStatus, ucD1, ucD2);
+		pK->SendPartMIDI (pCtx->nPart, ucStatus, ucD1, ucD2);
+		pK->SendDINMIDIMsg ((u8) ((ucStatus & 0xF0u) | (pCtx->nPart & 0x0Fu)), (u8) (ucD1 & 0x7Fu), ucD2);
 	}
 }
 
@@ -721,6 +729,11 @@ CKernel::CKernel (void)
 	m_bTouchAvailable (FALSE),
 	m_bScreenBlanked (FALSE),
 	m_nIdleMs (0),
+	m_bHasSongClip (FALSE),
+	m_nRollFingerID (-1),
+	m_nFillFingerID (-1),
+	m_nLastTransportUs (0),
+	m_bInTransportPump (FALSE),
 	m_nScreenSaverMin (5),
 	m_nModalTimeoutDs (20),
 	m_nMasterTuneIdx (2),	// 440 Hz default
@@ -747,6 +760,10 @@ CKernel::CKernel (void)
 	m_nSeqHoldStep (-1),
 	m_nSeqHoldUs (0),
 	m_bSeqHoldOpened (FALSE),
+	m_nDrumHoldIns (-1),
+	m_nDrumHoldStep (-1),
+	m_nDrumHoldUs (0),
+	m_bDrumHoldOpened (FALSE),
 	m_nEditClockMs (0),
 	m_NoteAuditionPart (0),
 	m_bNoteAuditionActive (FALSE),
@@ -834,8 +851,48 @@ CKernel::CKernel (void)
 	m_UIState.nSeqDragSlider = -1;
 	m_pPerfs = new TPerformance[PERF_BANK_COUNT];
 	InitDefaultPerfs ();
-	m_UIState.pSeq = &m_Seq;
-	m_Seq.SetMIDIOutput (SeqMIDIOutStub, this);
+	m_pSeqLib = new TSeqLibEntry[SEQ_LIB_TOTAL_COUNT];
+	InitSeqLibrary ();
+	m_pDrumLib = new TDrumPattern[DR_LIB_TOTAL_COUNT];
+	CDrumEngine::InitPresets (m_pDrumLib);
+	m_pSongLib = new TSong[SONG_LIB_COUNT];
+	memset (m_pSongLib, 0, sizeof (TSong) * SONG_LIB_COUNT);
+	CSongEngine::InitGenreSongs (m_pSongLib);
+	m_Song.GetSong () = m_pSongLib[0];
+	m_UIState.pSongLib = m_pSongLib;
+	m_UIState.pSeq = &m_Seq[0];
+	m_UIState.pDrums = &m_Drums;
+	m_UIState.pSong = &m_Song;
+	m_UIState.nSeqSub = 1; // Default to SEQ melodic sub-tab (0=SONG, 1=SEQ, 2=DRUM, 3=KIT, 4=LIB)
+	m_UIState.nSongSelRow = 0;
+	m_UIState.nSongTopRow = 0;
+	m_UIState.nLiveTopRow = 0;
+	m_UIState.nSeqBlock = 0;
+	m_UIState.nDrumBlock = 0;
+	m_UIState.nDrumSelStep = 0;
+	m_UIState.nDrumDragSlider = -1;
+	m_UIState.nSeqLibMode = 0;
+	m_UIState.nSeqLibSel = 0;
+	m_UIState.nSeqLibPage = 0;
+	m_UIState.bSeqLibPreview = FALSE;
+	m_UIState.nSeqLibPreviewIdx = -1;
+	m_UIState.nSeqLibPreviewMode = 0;
+	for (unsigned p = 0; p < PERF_PARTS; p++)
+	{
+		strncpy (m_UIState.SeqCurName[p], "INIT DEMO", 19);
+		m_UIState.SeqCurName[p][19] = '\0';
+	}
+	strncpy (m_UIState.DrumCurName, "FOUR ON FLOOR", 19);
+	m_UIState.DrumCurName[19] = '\0';
+	m_UIState.pSeqLib = m_pSeqLib;
+	m_UIState.pDrumLib = m_pDrumLib;
+	m_UI.SetTickCallback (UITickStub, this);
+	for (unsigned p = 0; p < PERF_PARTS; p++)
+	{
+		m_SeqOutCtx[p].pKernel = this;
+		m_SeqOutCtx[p].nPart   = p;
+		m_Seq[p].SetMIDIOutput (SeqMIDIOutStub, &m_SeqOutCtx[p]);
+	}
 
 	for (unsigned p = 0; p < PERF_PARTS; p++)
 	{
@@ -879,6 +936,25 @@ CKernel::~CKernel (void)
 	{
 		delete m_Workers.m_pSynth[p];
 		m_Workers.m_pSynth[p] = 0;
+	}
+}
+
+void CKernel::SendPartMIDI (unsigned nPart, u8 ucStatus, u8 ucData1, u8 ucData2)
+{
+	if (nPart >= PERF_PARTS) return;
+	if (!m_UIState.Parts[nPart].bEnabled) return;
+	u8 ucType = ucStatus & 0xF0u;
+	if (ucType == 0x90u || ucType == 0x80u)
+	{
+		u8 plain = ucData1 & 0x80u;
+		int nNote = (int) (ucData1 & 0x7Fu) + (int) m_UIState.Parts[nPart].cTranspose;
+		if (nNote < 0) nNote = 0;
+		if (nNote > 127) nNote = 127;
+		m_Workers.PushEvent (nPart, PartEvtMIDI, ucStatus, (u8) ((u8) nNote | plain), ucData2);
+	}
+	else
+	{
+		m_Workers.PushEvent (nPart, PartEvtMIDI, ucStatus, ucData1, ucData2);
 	}
 }
 
@@ -1841,7 +1917,7 @@ boolean CKernel::SaveBanksToSD (const char *pSubMsg)
 	u8 hdr[16];
 	memset (hdr, 0, sizeof (hdr));
 	memcpy (hdr, "ESOSBNK1", 8);
-	hdr[8] = 1; // version 1
+	hdr[8] = 2; // version 1
 
 	boolean bOK = (FS.FileWrite (h, hdr, 16) == 16);
 	if (bOK)
@@ -1961,6 +2037,586 @@ boolean CKernel::LoadPerfsFromSD (void)
 	return bOK;
 }
 
+boolean CKernel::LoadSongFromSD (void)
+{
+	if (!m_bSDReady) return FALSE;
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0) return FALSE;
+
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart)) return FALSE;
+
+	unsigned h = FS.FileOpen ("ESSOSSNG.BIN");
+	if (h == 0) { FS.UnMount (); return FALSE; }
+
+	u8 hdr[16];
+	boolean bOK = (FS.FileRead (h, hdr, 16) == 16) && (memcmp (hdr, "ESOSSNG1", 8) == 0) && (hdr[8] >= 6);
+	if (bOK && hdr[8] == 6)
+	{
+		// Legacy v6 (no FILL fields): convert song by song, FILL = AUTO
+		TSong &sg = m_Song.GetSong ();
+		TSongV6 old;
+		bOK = (FS.FileRead (h, &old, sizeof (TSongV6)) == sizeof (TSongV6));
+		if (bOK)
+		{
+			CSongEngine::ConvertV6 (old, sg);
+			sg.ucRollSpeed &= 7u;
+			if (m_pSongLib)
+			{
+				for (unsigned i = 0; i < SONG_LIB_COUNT; i++)
+				{
+					if (FS.FileRead (h, &old, sizeof (TSongV6)) != sizeof (TSongV6)) break;
+					CSongEngine::ConvertV6 (old, m_pSongLib[i]);
+					m_pSongLib[i].ucRollSpeed &= 7u;
+				}
+				CSongEngine::InitGenreSongs (m_pSongLib);
+			}
+			ApplySongPatches (sg);
+		}
+	}
+	else if (bOK)
+	{
+		TSong &sg = m_Song.GetSong ();
+		bOK = (FS.FileRead (h, &sg, sizeof (TSong)) == sizeof (TSong));
+		if (bOK)
+		{
+			sg.ucRollSpeed &= 7u; // keep bits 0..1 (speed) + bit 2 (QNT)
+			if (m_pSongLib)
+			{
+				const unsigned libBytes = sizeof (TSong) * SONG_LIB_COUNT;
+				if (FS.FileRead (h, m_pSongLib, libBytes) == libBytes)
+				{
+					for (unsigned i = 0; i < SONG_LIB_COUNT; i++)
+						m_pSongLib[i].ucRollSpeed &= 7u;
+				}
+				// Keep read-only genre presets P01..P08 always synced to firmware (preserving U01..U16)
+				CSongEngine::InitGenreSongs (m_pSongLib);
+			}
+			ApplySongPatches (sg);
+		}
+	}
+	FS.FileClose (h);
+	FS.UnMount ();
+	return bOK;
+}
+
+boolean CKernel::SaveSongToSD (void)
+{
+	if (!m_bSDReady) return FALSE;
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0) return FALSE;
+
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart)) return FALSE;
+
+	unsigned h = FS.FileCreate ("ESSOSSNG.BIN");
+	if (h == 0) { FS.UnMount (); return FALSE; }
+
+	u8 hdr[16];
+	memset (hdr, 0, sizeof (hdr));
+	memcpy (hdr, "ESOSSNG1", 8);
+	hdr[8] = 7; // v7: v6 + per-row FILL patterns (cFillMel/cFillDrum)
+	boolean bOK = (FS.FileWrite (h, hdr, 16) == 16);
+	if (bOK)
+	{
+		TSong &sg = m_Song.GetSong ();
+		sg.ucHasPatches = 1;
+		for (unsigned p = 0; p < PERF_PARTS; p++)
+		{
+			sg.ucPartEnabled[p] = m_UIState.Parts[p].bEnabled ? 1 : 0;
+			sg.ucPartBank[p]    = (u8) (m_UIState.Parts[p].nBank % 26u);
+			sg.ucPartSlot[p]    = (u8) (m_UIState.Parts[p].nPatchIdx & 127u);
+			sg.ucPartVol[p]     = m_UIState.Parts[p].ucVol;
+		}
+		bOK = (FS.FileWrite (h, &sg, sizeof (TSong)) == sizeof (TSong));
+		if (bOK && m_pSongLib)
+		{
+			const unsigned libBytes = sizeof (TSong) * SONG_LIB_COUNT;
+			bOK = (FS.FileWrite (h, m_pSongLib, libBytes) == libBytes);
+		}
+	}
+	FS.FileClose (h);
+	FS.UnMount ();
+	return bOK;
+}
+
+void CKernel::InitSeqLibrary (void)
+{
+	if (!m_pSeqLib) return;
+	memset (m_pSeqLib, 0, sizeof (TSeqLibEntry) * SEQ_LIB_TOTAL_COUNT);
+
+	struct TSeqPresetDef
+	{
+		const char *pName;
+		u8          ucBPM;
+		u8          ucBaseNote;
+		u8          ucDiv;
+		u8          ucGate;
+		s8          Off[16];
+		u8          On[16];
+		u8          Vel[16];
+	};
+
+	static const TSeqPresetDef s_Presets[8] = {
+		{
+			// Pink Floyd - On The Run (EMS Synthi AKS, E2 G2 A2 G2 D3 C3 D3 E3 @ 165 BPM)
+			"ON THE RUN", 165, 40, 2, 4,
+			{  0,  3,  5,  3, 10,  8, 10, 12,  0,  3,  5,  3, 10,  8, 10, 12 },
+			{  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1 },
+			{118, 92,102, 86,115, 90,100,112,118, 92,102, 86,115, 90,100,112 }
+		},
+		{
+			// Donna Summer / Giorgio Moroder - I Feel Love (C2 bassline w/ octave + b7 @ 126 BPM)
+			"I FEEL LOVE", 126, 36, 2, 5,
+			{  0,  0, 12, 10,  7, 12,  7, 10,  0,  0, 12, 10,  7, 12,  7, 10 },
+			{  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1 },
+			{118, 86,112, 98, 92,112, 94, 96,118, 86,112, 98, 92,112, 94, 96 }
+		},
+		{
+			// The Who - Baba O'Riley (Lowrey organ pattern in F @ 117 BPM)
+			"BABA O'RILEY", 117, 53, 2, 4,
+			{  0,  7, 12,  7,  0,  7, 12,  7,  0, 12,  7, 12,  0, 12,  7, 12 },
+			{  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1 },
+			{116, 94,110, 92,108, 94,112, 92,104,114, 90,108,104,114, 90,108 }
+		},
+		{
+			// Kyle Dixon & Michael Stein - Stranger Things (CMaj7 arp @ 84 BPM)
+			"STRANGER THGS", 84, 48, 2, 6,
+			{  0,  4,  7, 11, 12, 11,  7,  4,  0,  4,  7, 11, 12, 11,  7,  4 },
+			{  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1 },
+			{110, 92,100,106,114, 98, 90, 96,110, 92,100,106,114, 98, 90, 96 }
+		},
+		{
+			// Gershon Kingsley / Hot Butter - Popcorn (A minor: A4 G4 A4 E4 C4 E4 A3 rest @ 138 BPM)
+			"POPCORN", 138, 57, 2, 3,
+			{ 12, 10, 12,  7,  3,  7,  0,  0, 12, 10, 12,  7,  3,  7,  0,  0 },
+			{  1,  1,  1,  1,  1,  1,  1,  0,  1,  1,  1,  1,  1,  1,  1,  0 },
+			{116,104,112, 98,106, 96,110, 90,116,104,112, 98,106, 96,110, 90 }
+		},
+		{
+			// Jean-Michel Jarre - Oxygene IV (C minor hypnotic arp @ 118 BPM)
+			"OXYGENE IV", 118, 48, 2, 4,
+			{  0,  0,  7, 10, 12, 10,  7,  3,  0,  0,  7, 10, 12,  7,  5,  3 },
+			{  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1 },
+			{118, 82,104, 92,114, 96,100, 88,118, 82,106, 92,114, 98, 94, 88 }
+		},
+		{
+			// Classic TB-303 Acid Line (C2 minor @ 132 BPM)
+			"ACID 303", 132, 36, 2, 4,
+			{  0,  0, 12,  3,  0,  7,  0, 12, 10,  0,  0,  3,  7, 12,  0, 10 },
+			{  1,  0,  1,  1,  1,  1,  0,  1,  1,  1,  0,  1,  1,  1,  0,  1 },
+			{124, 90,120, 88,102,118, 90,122,112, 86, 90, 96,114,124, 90,104 }
+		},
+		{
+			// New Order - Blue Monday (D2-D3 octave bass: D -> F -> G @ 130 BPM)
+			"BLUE MONDAY", 130, 38, 2, 5,
+			{  0, 12,  0, 12,  0, 12,  0, 12,  3, 15,  3, 15,  5, 17,  5, 17 },
+			{  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1,  1 },
+			{118,100,114, 98,116,100,114, 98,118,102,114, 98,120,104,116,100 }
+		}
+	};
+
+	for (unsigned p = 0; p < 8; p++)
+	{
+		TSeqLibEntry &e = m_pSeqLib[p];
+		e.ucUsed     = 1;
+		e.ucLength   = 16;
+		e.ucDivision = s_Presets[p].ucDiv;
+		e.ucBPM      = s_Presets[p].ucBPM;
+		e.ucBaseNote = s_Presets[p].ucBaseNote;
+		e.ucFlags    = (u8) (SQ_FLAG_KEY_LATCH | SQ_FLAG_REC_QUANT);
+		strncpy (e.Name, s_Presets[p].pName, 19);
+		e.Name[19] = '\0';
+		for (unsigned s = 0; s < 16; s++)
+		{
+			e.Steps[s].ucActive   = s_Presets[p].On[s];
+			e.Steps[s].ucEvent    = SQEvNote;
+			e.Steps[s].cOffset    = s_Presets[p].Off[s];
+			e.Steps[s].ucLength   = s_Presets[p].ucGate;
+			e.Steps[s].ucVelocity = s_Presets[p].Vel[s];
+			e.Steps[s].ucProb     = 100;
+			e.Steps[s].ucRatchet  = 1;
+			if (p == 6) // ACID 303 accents & slides
+			{
+				if (s == 0 || s == 2 || s == 7 || s == 13) e.Steps[s].ucFlags |= SQ_STEP_ACCENT;
+				if (s == 2 || s == 5 || s == 12)           e.Steps[s].ucFlags |= SQ_STEP_SLIDE;
+			}
+		}
+	}
+
+	InitDefaultUserSeqs ();
+}
+
+void CKernel::InitDefaultUserSeqs (void)
+{
+	if (!m_pSeqLib) return;
+
+	// Read-only preset slots P09..P16 (indices 8..15): 64-step 4-block genre suites!
+	// Group A (P09..P12): Blk1=House (Cm), Blk2=Techno (Fm), Blk3=Acid (Cm), Blk4=Trance (Am)
+	// Group B (P13..P16): Blk1=Electro (Cm), Blk2=Industrial (Dm), Blk3=Hardcore (Em), Blk4=DnB (Fm)
+	static const char *const s_Names[8] = {
+		"GENRE BASS A", "GENRE STAB A", "GENRE LEAD A", "GENRE PAD A",
+		"GENRE BASS B", "GENRE STAB B", "GENRE LEAD B", "GENRE PAD B"
+	};
+	for (unsigned i = 0; i < 8; i++)
+	{
+		TSeqLibEntry &e = m_pSeqLib[8u + i];
+		memset (&e, 0, sizeof (TSeqLibEntry));
+		e.ucUsed     = 1;
+		e.ucLength   = 64;
+		e.ucDivision = 2;
+		e.ucBPM      = (i < 4) ? 132 : 148;
+		e.ucBaseNote = 48; // C3
+		e.ucFlags    = (u8) (SQ_FLAG_KEY_LATCH | SQ_FLAG_REC_QUANT); // PATCH ARP OFF -> SY_PLAIN!
+		strncpy (e.Name, s_Names[i], 19);
+		e.Name[19] = '\0';
+		for (unsigned s = 0; s < 64; s++)
+		{
+			e.Steps[s].ucEvent   = SQEvNote;
+			e.Steps[s].ucProb    = 100;
+			e.Steps[s].ucRatchet = 1;
+		}
+	}
+
+	auto S = [&](unsigned libIdx, unsigned blk, unsigned st, s8 off, u8 gate, u8 vel, u8 flags = 0)
+	{
+		TSQStep &x = m_pSeqLib[libIdx].Steps[(blk & 3u) * 16u + (st & 15u)];
+		x.ucActive   = 1;
+		x.ucEvent    = SQEvNote;
+		x.cOffset    = off;
+		x.ucLength   = gate;
+		x.ucVelocity = vel;
+		x.ucFlags    = flags;
+	};
+	auto Pad = [&](unsigned libIdx, unsigned blk, s8 off, u8 vel)
+	{
+		// Full 16-step sustained note (124 ticks = 15.5 steps, tied cleanly)
+		S (libIdx, blk, 0, off, 124, vel, SQ_STEP_TIE);
+	};
+
+	// ================= GROUP A (P09=8 Bass, P10=9 Stab, P11=10 Lead, P12=11 Pad) =================
+	// Blk 0: CLASSIC HOUSE (124 BPM, C minor)
+	// P1 Bass: A091 UK'Bass MS (TR=-12 -> cOff 0 = C2)
+	S (8, 0, 0,   0, 5, 118, SQ_STEP_ACCENT); S (8, 0, 3,   0, 4, 96);
+	S (8, 0, 6,   3, 4, 108);                 S (8, 0, 8,   7, 5, 112);
+	S (8, 0, 10, 10, 4, 104);                 S (8, 0, 12,  7, 4, 100);
+	S (8, 0, 14,  3, 4,  96);
+	// P2 Stab: B031 UK-Pikes1 (TR=0 -> cOff 0 = C3; dotted-8th house chord stab!)
+	S (9, 0, 0,   0, 4, 110, SQ_STEP_ACCENT); S (9, 0, 3,   3, 4, 104);
+	S (9, 0, 6,   7, 4, 108);                 S (9, 0, 10,  3, 4, 100);
+	S (9, 0, 12,  0, 4, 106);
+	// P3 Lead: A088 Pulsar MS (TR=0 -> cOff +12 = C4)
+	S (10, 0, 2,  19, 4, 100); S (10, 0, 6,  15, 4, 106);
+	S (10, 0, 10, 12, 4,  98); S (10, 0, 14, 19, 5, 112);
+	// P4 Pad: A115 Smoothy MS (TR=0 -> cOff 0 = C3)
+	Pad (11, 0, 0, 92);
+
+	// Blk 1: PEAK TECHNO (134 BPM, F minor)
+	// P1 Bass: A079 ClubSub MS (TR=-24 -> cOff +5 = F1, +17 = F2; off-kick rolling sub!)
+	for (unsigned b = 0; b < 4; b++)
+	{
+		unsigned s0 = b * 4u;
+		S (8, 1, s0 + 1u, 5, 4,  92);
+		S (8, 1, s0 + 2u, 5, 4, 110);
+		S (8, 1, s0 + 3u, (b == 3u) ? 8 : 5, 4, 102);
+	}
+	// P2 Stab: B102 Tekknitzer (TR=0 -> cOff +5 = F3 sparse dub chord stab)
+	S (9, 1, 2,   5, 5, 110, SQ_STEP_ACCENT);
+	S (9, 1, 11,  8, 5, 100);
+	// P3 Lead: B063 Kult Lead (TR=0 -> cOff +5 = F3 hypnotic 3-note Berlin motif)
+	S (10, 1, 0,  17, 4, 106); S (10, 1, 3,  12, 4, 96);
+	S (10, 1, 6,  13, 4, 104); S (10, 1, 8,  17, 4, 108);
+	S (10, 1, 11, 12, 4,  96); S (10, 1, 14,  5, 4, 102);
+	// P4 Pad: A066 X-FlangeMS (TR=-12 -> cOff +17 = F3 dark drone)
+	Pad (11, 1, 17, 88);
+
+	// Blk 2: ACID RAVE (136 BPM, C minor)
+	// P1 Bass: A126 Tb303Clone (TR=-24 -> cOff +12 = C2)
+	S (8, 2, 0,  12, 5, 116, SQ_STEP_ACCENT);
+	S (8, 2, 1,  12, 4,  92);
+	S (8, 2, 2,  24, 6, 112, SQ_STEP_SLIDE);
+	S (8, 2, 3,  15, 4,  94);
+	S (8, 2, 4,  12, 4, 102);
+	S (8, 2, 5,  19, 6, 114, SQ_STEP_SLIDE);
+	S (8, 2, 7,  24, 5, 118, SQ_STEP_ACCENT);
+	S (8, 2, 8,  22, 4, 104);
+	S (8, 2, 9,  12, 4,  90);
+	S (8, 2, 11, 15, 4,  98);
+	S (8, 2, 12, 19, 6, 114, SQ_STEP_SLIDE);
+	S (8, 2, 13, 24, 5, 120, SQ_STEP_ACCENT);
+	S (8, 2, 15, 22, 4, 102);
+	// P2 Stab: A127 HearMy 303 (TR=-12 -> cOff +12 = C3)
+	S (9, 2, 0,  12, 4, 104); S (9, 2, 6,  15, 4, 100);
+	S (9, 2, 8,  19, 4, 108); S (9, 2, 14, 15, 4,  98);
+	// P3 Lead: A019 KoolSawsMS (TR=0 -> cOff +12 = C4)
+	S (10, 2, 0,  24, 6, 110); S (10, 2, 6,  27, 5, 104);
+	S (10, 2, 8,  24, 6, 108); S (10, 2, 12, 22, 5, 102);
+	// P4 Pad: B001 AM Andrmda (TR=0 -> cOff 0 = C3)
+	Pad (11, 2, 0, 86);
+
+	// Blk 3: TRANCE (138 BPM, A minor; interval-safe root/5th/oct for Am(0) -> F(-4) -> G(-2)!)
+	// P1 Bass: B043 TranceBass (TR=-12 -> cOff -3 = A1, +9 = A2)
+	for (unsigned b = 0; b < 4; b++)
+	{
+		unsigned s0 = b * 4u;
+		S (8, 3, s0 + 1u, -3, 4, 104);
+		S (8, 3, s0 + 2u,  9, 4, 114);
+		S (8, 3, s0 + 3u, -3, 4, 108);
+	}
+	// P2 Pluck Arp: B060 DreamPick (TR=0 -> cOff +9 = A3; root/5th/oct only!)
+	static const s8 s_TrPlk[16] = { 9, 16, 21, 16,  9, 16, 21, 28,  21, 16, 9, 16,  21, 16, 28, 21 };
+	for (unsigned s = 0; s < 16; s++) S (9, 3, s, s_TrPlk[s], 4, (s % 4 == 0) ? 114 : 96);
+	// P3 Lead: A030 EuroSaw2MS (TR=0 -> cOff +9 = A3; anthemic root/5th/oct!)
+	S (10, 3, 0,  21, 7, 114); S (10, 3, 6,  28, 5, 110);
+	S (10, 3, 8,  21, 7, 112); S (10, 3, 12, 16, 7, 108);
+	// P4 Pad: B017 AylasDream (TR=0 -> cOff +9 = A3)
+	Pad (11, 3, 9, 90);
+
+	// ================= GROUP B (P13=12 Bass, P14=13 Stab, P15=14 Lead, P16=15 Pad) =================
+	// Blk 0: ELECTRO 808 (126 BPM, C minor; locks to kick 0,3,7,10!)
+	// P1 Bass: A015 PunchBssMS (TR=-12 -> cOff 0 = C2)
+	S (12, 0, 0,   0, 5, 120, SQ_STEP_ACCENT); S (12, 0, 3,   0, 4, 110);
+	S (12, 0, 6,  12, 4, 104);                 S (12, 0, 7,   0, 5, 116);
+	S (12, 0, 10,  3, 4, 112);                 S (12, 0, 12,  7, 4, 108);
+	S (12, 0, 14, 10, 4, 106);
+	// P2 Stab: A107 CoolBlipMS (TR=0 -> cOff +12 = C4)
+	S (13, 0, 2,  12, 3, 104); S (13, 0, 4,  15, 3, 100);
+	S (13, 0, 9,  19, 3, 106); S (13, 0, 11, 15, 3,  98);
+	S (13, 0, 14, 12, 3, 108);
+	// P3 Lead: B087 PowerSID (TR=0 -> cOff +12 = C4)
+	S (14, 0, 0,  12, 4, 106); S (14, 0, 2,  19, 4, 102);
+	S (14, 0, 4,  15, 4, 108); S (14, 0, 7,  24, 4, 112);
+	S (14, 0, 10, 22, 4, 104); S (14, 0, 12, 19, 4, 100);
+	S (14, 0, 14, 15, 4,  98);
+	// P4 Pad: B049 JunoMoon (TR=-12 -> cOff +12 = C3)
+	Pad (15, 0, 12, 86);
+
+	// Blk 1: INDUSTRIAL EBM (122 BPM, D minor / Phrygian)
+	// P1 Bass: A094 RawBlineMS (TR=-12 -> cOff +2 = D2)
+	static const s8 s_EbmB[16] = { 2, 2, 14, 2,  2, 14, 5, 2,  2, 2, 14, 2,  3, 2, 14, 2 };
+	for (unsigned s = 0; s < 16; s++) S (12, 1, s, s_EbmB[s], 4, (s % 4 == 0) ? 120 : 102);
+	// P2 Stab: A014 TubeDstxMS (TR=-12 -> cOff +14 = D3)
+	S (13, 1, 0,  14, 4, 114, SQ_STEP_ACCENT); S (13, 1, 4,  14, 4, 110);
+	S (13, 1, 8,  15, 4, 114);                 S (13, 1, 12, 14, 4, 110);
+	// P3 Lead: B089 Aggressor (TR=+12 -> cOff -10 = D3)
+	S (14, 1, 2,  -10, 5, 110); S (14, 1, 6,   -9, 5, 114);
+	S (14, 1, 10,  -5, 5, 108); S (14, 1, 14,  -9, 5, 112);
+	// P4 Pad: A036 DarksideMS (TR=-12 -> cOff +2 = D2 dark drone)
+	Pad (15, 1, 2, 84);
+
+	// Blk 2: HARDCORE (172 BPM, E minor / Phrygian)
+	// P1 Bass: B128 Basstation (TR=-12 -> cOff +4 = E2; heavy offbeat gabber bass!)
+	S (12, 2, 2,   4, 5, 118); S (12, 2, 6,   4, 5, 118);
+	S (12, 2, 10,  4, 5, 118); S (12, 2, 14,  5, 5, 120);
+	// P2 Stab: B046 Beasty (TR=-12 -> cOff +16 = E3 rave chord riff!)
+	S (13, 2, 0,  16, 6, 116); S (13, 2, 3,  17, 5, 112);
+	S (13, 2, 6,  16, 5, 110); S (13, 2, 8,  19, 6, 116);
+	S (13, 2, 12, 17, 5, 112); S (13, 2, 14, 16, 5, 110);
+	// P3 Lead: B028 Overkill (TR=0 -> cOff +4 = E3)
+	S (14, 2, 0,  16, 6, 112); S (14, 2, 6,  17, 5, 108);
+	S (14, 2, 8,  19, 6, 114); S (14, 2, 14, 17, 5, 108);
+	// P4 Pad: A028 PowerPadMS (TR=0 -> cOff +4 = E3 break pad)
+	Pad (15, 2, 4, 88);
+
+	// Blk 3: DRUM & BASS (174 BPM, F minor; Reese bass locked to 2-step kick 0 & 10!)
+	// P1 Bass: B059 DreamBass (TR=-12 -> cOff +5 = F2; long sustained Reese notes!)
+	S (12, 3, 0,   5, 12, 120, SQ_STEP_ACCENT);
+	S (12, 3, 10,  8,  9, 116, SQ_STEP_SLIDE);
+	S (12, 3, 14, 12,  5, 110, SQ_STEP_SLIDE);
+	// P2 Stab: B120 X Focus (TR=0 -> cOff +5 = F3 neuro impact)
+	S (13, 3, 0,   5, 4, 112); S (13, 3, 10,  8, 4, 106);
+	// P3 Lead: B062 Kult ARP (TR=0 -> cOff +17 = F4 liquid arp!)
+	S (14, 3, 0,  17, 4, 102); S (14, 3, 2,  24, 4, 96);
+	S (14, 3, 4,  20, 4, 100); S (14, 3, 6,  29, 4, 106);
+	S (14, 3, 8,  24, 4,  98); S (14, 3, 10, 20, 4, 102);
+	S (14, 3, 12, 17, 4,  96); S (14, 3, 14, 27, 4, 104);
+	// P4 Pad: A100 CrystalsMS (TR=0 -> cOff +5 = F3 liquid pad)
+	Pad (15, 3, 5, 92);
+}
+
+void CKernel::ApplySongPatches (const TSong &sg)
+{
+	if (!sg.ucHasPatches) return;
+	for (unsigned p = 0; p < PERF_PARTS; p++)
+	{
+		m_UIState.Parts[p].bEnabled = (sg.ucPartEnabled[p] != 0);
+		m_UIState.Parts[p].ucVol    = sg.ucPartVol[p];
+		m_Workers.m_bPartEnabled[p] = m_UIState.Parts[p].bEnabled;
+		m_Workers.m_ucPartVol[p]    = sg.ucPartVol[p];
+		LoadPartPatch (p, sg.ucPartBank[p] % 26u, sg.ucPartSlot[p] & 127u);
+	}
+}
+
+boolean CKernel::LoadSeqLibFromSD (void)
+{
+	if (!m_bSDReady || !m_pSeqLib) return FALSE;
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0) return FALSE;
+
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart)) return FALSE;
+
+	unsigned h = FS.FileOpen ("ESSOSSEQ.BIN");
+	if (h == 0) { FS.UnMount (); return FALSE; }
+
+	u8 hdr[16];
+	boolean bOK = (FS.FileRead (h, hdr, 16) == 16) && (memcmp (hdr, "ESOSSEQ1", 8) == 0) && (hdr[8] >= 3);
+	if (bOK)
+	{
+		const unsigned nTotal = (unsigned) (sizeof (TSeqLibEntry) * SEQ_LIB_USER_COUNT);
+		u8 *pDst = (u8 *) &m_pSeqLib[SEQ_LIB_PRESET_COUNT];
+		unsigned nDone = 0;
+		while (nDone < nTotal)
+		{
+			unsigned nChunk = (nTotal - nDone > 32768u) ? 32768u : (nTotal - nDone);
+			unsigned rd = FS.FileRead (h, pDst + nDone, nChunk);
+			if (rd == 0 || rd == 0xFFFFFFFF) { bOK = FALSE; break; }
+			nDone += rd;
+		}
+	}
+	FS.FileClose (h);
+	FS.UnMount ();
+	return bOK;
+}
+
+boolean CKernel::SaveSeqLibToSD (void)
+{
+	if (!m_bSDReady || !m_pSeqLib) return FALSE;
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0) return FALSE;
+
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart)) return FALSE;
+
+	unsigned h = FS.FileCreate ("ESSOSSEQ.BIN");
+	if (h == 0) { FS.UnMount (); return FALSE; }
+
+	u8 hdr[16];
+	memset (hdr, 0, sizeof (hdr));
+	memcpy (hdr, "ESOSSEQ1", 8);
+	hdr[8] = 3;
+	boolean bOK = (FS.FileWrite (h, hdr, 16) == 16);
+	if (bOK)
+	{
+		const unsigned nTotal = (unsigned) (sizeof (TSeqLibEntry) * SEQ_LIB_USER_COUNT);
+		const u8 *pSrc = (const u8 *) &m_pSeqLib[SEQ_LIB_PRESET_COUNT];
+		unsigned nDone = 0;
+		while (nDone < nTotal)
+		{
+			unsigned nChunk = (nTotal - nDone > 32768u) ? 32768u : (nTotal - nDone);
+			unsigned wr = FS.FileWrite (h, pSrc + nDone, nChunk);
+			if (wr == 0 || wr == 0xFFFFFFFF) { bOK = FALSE; break; }
+			nDone += wr;
+		}
+	}
+	FS.FileClose (h);
+	FS.UnMount ();
+	return bOK;
+}
+
+void CKernel::StopSeqLibPreview (boolean bRestore)
+{
+	if (!m_UIState.bSeqLibPreview) return;
+	if (m_UIState.nSeqLibPreviewMode == 2)
+	{
+		m_Song.Stop (m_Seq, m_Drums);
+		if (bRestore) m_Song.GetSong () = m_SongPreviewBackup;
+	}
+	else if (m_UIState.nSeqLibPreviewMode == 1)
+	{
+		m_Drums.SetPlaying (FALSE);
+		if (bRestore) m_Drums.ImportPattern (m_DrumPreviewBackup);
+	}
+	else
+	{
+		ActiveSeq ().SetPlaying (FALSE, 0);
+		if (bRestore) ActiveSeq ().ImportPattern (m_SeqPreviewBackup);
+	}
+	m_UIState.bSeqLibPreview = FALSE;
+	m_UIState.nSeqLibPreviewIdx = -1;
+}
+
+boolean CKernel::LoadDrumLibFromSD (void)
+{
+	if (!m_bSDReady || !m_pDrumLib) return FALSE;
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0) return FALSE;
+
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart)) return FALSE;
+
+	unsigned h = FS.FileOpen ("ESSOSDRM.BIN");
+	if (h == 0) { FS.UnMount (); return FALSE; }
+
+	u8 hdr[16];
+	boolean bOK = (FS.FileRead (h, hdr, 16) == 16) && (memcmp (hdr, "ESOSDRM1", 8) == 0) && (hdr[8] >= 3);
+	if (bOK)
+	{
+		bOK = (FS.FileRead (h, &m_Drums.GetKit (), sizeof (TDrumKit)) == sizeof (TDrumKit));
+	}
+	if (bOK)
+	{
+		const unsigned nTotal = (unsigned) (sizeof (TDrumPattern) * DR_LIB_USER_COUNT);
+		u8 *pDst = (u8 *) &m_pDrumLib[DR_LIB_PRESET_COUNT];
+		unsigned nDone = 0;
+		while (nDone < nTotal)
+		{
+			unsigned nChunk = (nTotal - nDone > 32768u) ? 32768u : (nTotal - nDone);
+			unsigned rd = FS.FileRead (h, pDst + nDone, nChunk);
+			if (rd == 0 || rd == 0xFFFFFFFF) { bOK = FALSE; break; }
+			nDone += rd;
+		}
+	}
+	FS.FileClose (h);
+	FS.UnMount ();
+	return bOK;
+}
+
+boolean CKernel::SaveDrumLibToSD (void)
+{
+	if (!m_bSDReady || !m_pDrumLib) return FALSE;
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0) return FALSE;
+
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart)) return FALSE;
+
+	unsigned h = FS.FileCreate ("ESSOSDRM.BIN");
+	if (h == 0) { FS.UnMount (); return FALSE; }
+
+	u8 hdr[16];
+	memset (hdr, 0, sizeof (hdr));
+	memcpy (hdr, "ESOSDRM1", 8);
+	hdr[8] = 3;
+	boolean bOK = (FS.FileWrite (h, hdr, 16) == 16);
+	if (bOK)
+	{
+		bOK = (FS.FileWrite (h, &m_Drums.GetKit (), sizeof (TDrumKit)) == sizeof (TDrumKit));
+	}
+	if (bOK)
+	{
+		const unsigned nTotal = (unsigned) (sizeof (TDrumPattern) * DR_LIB_USER_COUNT);
+		const u8 *pSrc = (const u8 *) &m_pDrumLib[DR_LIB_PRESET_COUNT];
+		unsigned nDone = 0;
+		while (nDone < nTotal)
+		{
+			unsigned nChunk = (nTotal - nDone > 32768u) ? 32768u : (nTotal - nDone);
+			unsigned wr = FS.FileWrite (h, pSrc + nDone, nChunk);
+			if (wr == 0 || wr == 0xFFFFFFFF) { bOK = FALSE; break; }
+			nDone += wr;
+		}
+	}
+	FS.FileClose (h);
+	FS.UnMount ();
+	return bOK;
+}
+
 boolean CKernel::SavePerfsToSD (const char *pSubMsg)
 {
 	if (!m_bSDReady || !m_pPerfs) return FALSE;
@@ -1979,7 +2635,7 @@ boolean CKernel::SavePerfsToSD (const char *pSubMsg)
 	u8 hdr[16];
 	memset (hdr, 0, sizeof (hdr));
 	memcpy (hdr, "ESOSPRF1", 8);
-	hdr[8] = 1;
+	hdr[8] = 2;
 	boolean bOK = (FS.FileWrite (h, hdr, 16) == 16);
 	if (bOK)
 	{
@@ -2024,7 +2680,7 @@ void CKernel::ExecuteLoadPerf (unsigned nSlot)
 	}
 	if (pf.nBPM >= 40 && pf.nBPM <= 240)
 	{
-		m_Seq.SetBPM (pf.nBPM);
+		for (unsigned p = 0; p < PERF_PARTS; p++) m_Seq[p].SetBPM (pf.nBPM);
 		m_UIState.nBPM = pf.nBPM;
 	}
 	SelectActivePart (m_UIState.nActivePart);
@@ -2043,7 +2699,7 @@ void CKernel::ExecuteSavePerf (unsigned nSlot)
 		pf.szName[16] = 0;
 	}
 	pf.ucUsed = 1;
-	pf.nBPM = (u16) m_Seq.GetBPM ();
+	pf.nBPM = (u16) ActiveSeq ().GetBPM ();
 	for (unsigned p = 0; p < PERF_PARTS; p++)
 	{
 		pf.Parts[p] = m_UIState.Parts[p];
@@ -2556,6 +3212,7 @@ void CKernel::SelectActivePart (unsigned nPart)
 {
 	nPart &= 3;
 	m_UIState.nActivePart = nPart;
+	m_UIState.pSeq = &m_Seq[nPart];
 	unsigned nb = m_UIState.Parts[nPart].nBank;
 	unsigned ni = m_UIState.Parts[nPart].nPatchIdx;
 	m_UIState.nBank = nb;
@@ -2626,7 +3283,13 @@ void CKernel::HandleEncoderDelta (int nIndex, int nDelta)
 	{
 		// Physical encoders [1]..[6] under the screen map 1:1 to contextual strip!
 		int outByte = 0, outVal = 0;
+		unsigned prevBPM = m_UIState.nBPM;
 		int nRes = m_UI.HandleStripEncoder (m_UIState, (unsigned) nIndex, nDelta, outByte, outVal);
+		if (m_UIState.nBPM != prevBPM && m_UIState.nBPM >= 40 && m_UIState.nBPM <= 240)
+		{
+			for (unsigned p = 0; p < PERF_PARTS; p++) m_Seq[p].SetBPM (m_UIState.nBPM);
+			m_Drums.SetBPM (m_UIState.nBPM);
+		}
 		if (nRes == UIActRedraw)
 		{
 			m_bUIChanged = TRUE;
@@ -2866,10 +3529,10 @@ void CKernel::HandleEncoderDelta (int nIndex, int nDelta)
 	}
 	else if (m_UIState.Page == PageSeq || m_UIState.Page == PageGlo)
 	{
-		int bpm = (int) m_Seq.GetBPM () + nDelta;
+		int bpm = (int) ActiveSeq ().GetBPM () + nDelta;
 		if (bpm < 40) bpm = 40;
 		if (bpm > 240) bpm = 240;
-		m_Seq.SetBPM ((unsigned) bpm);
+		for (unsigned p = 0; p < PERF_PARTS; p++) m_Seq[p].SetBPM ((unsigned) bpm);
 		m_UIState.nBPM = (unsigned) bpm;
 		m_bUIChanged = TRUE;
 	}
@@ -3114,10 +3777,20 @@ void CKernel::ScanPanelMatrix (void)
 							}
 						}
 					}
-					else if (c == 2 && r == 1) // PANIC
+					else if (c == 2 && r == 1) // PANIC: stop song, all sequencers, drums, preview & voices
 					{
+						m_nRollFingerID = -1;
+						m_nFillFingerID = -1;
+						m_Song.Stop (m_Seq, m_Drums);
+						m_Drums.SetPlaying (FALSE);
+						m_UIState.bSeqLibPreview = FALSE;
+						m_UIState.nSeqLibPreviewIdx = -1;
+						for (unsigned p = 0; p < PERF_PARTS; p++)
+						{
+							m_Seq[p].SetPlaying (FALSE, m_Workers.GetSynth (p));
+							m_Seq[p].AllNotesOff (m_Workers.GetSynth (p));
+						}
 						BroadcastAllNotesOff ();
-						m_Seq.AllNotesOff (m_Workers.GetSynth (0));
 						m_bNoteAuditionActive = FALSE;
 						ShowToast ("ALL NOTES OFF", FALSE);
 					}
@@ -3633,7 +4306,15 @@ void CKernel::HandleMIDIMessage (u8 ucStatus, u8 ucData1, u8 ucData2, const char
 		m_nMIDILedTicks = 6;
 		return;
 	}
-	m_Seq.HandleNote (m_Workers.GetSynth (0), ucStatus, ucData1, ucData2);
+	CArpSequencer &seq = ActiveSeq ();
+	if (seq.IsPlaying () || seq.IsRecording ())
+	{
+		seq.HandleNote (m_Workers.GetSynth (m_UIState.nActivePart & 3u), ucStatus, ucData1, ucData2);
+	}
+	else
+	{
+		BroadcastMIDI (ucStatus, ucData1, ucData2);
+	}
 	m_UIState.nMIDICount++;
 	m_nMIDILedTicks = 6;
 
@@ -3801,7 +4482,7 @@ void CKernel::PollUSBMIDI (void)
 		}
 		m_pUSBMIDI = 0;
 		m_UIState.bUSBMIDIOK = FALSE;
-		m_Seq.AllNotesOff (m_Workers.GetSynth (0));
+		for (unsigned p = 0; p < PERF_PARTS; p++) m_Seq[p].AllNotesOff (m_Workers.GetSynth (p));
 		BroadcastAllNotesOff ();
 		m_bUIChanged = TRUE;
 	}
@@ -3921,38 +4602,17 @@ boolean CKernel::Initialize (void)
 			if (m_bSDReady)
 			{
 				LoadPrefsFromSD ();
-				// Detect warm software reboot vs cold power-on via SD:/ESSOSRBT.FLG
-				boolean bWarmReboot = FALSE;
-				{
-					CPartitionManager PM (&m_EMMC, "emmc1");
-					if (PM.Initialize ())
-					{
-						CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
-						if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
-						if (pPart != 0)
-						{
-							CFATFileSystem FS;
-							if (FS.Mount (pPart))
-							{
-								unsigned h = FS.FileOpen ("ESSOSRBT.FLG");
-								if (h != 0)
-								{
-									bWarmReboot = TRUE;
-									FS.FileClose (h);
-									FS.FileDelete ("ESSOSRBT.FLG");
-								}
-								FS.UnMount ();
-							}
-						}
-					}
-				}
-				m_nTDMShift = bWarmReboot ? 6u : 2u;
-				m_UIState.nTDMShift = m_nTDMShift;
+				// Always start with DAC 2 as default preset (DAC 2 / DAC 6 toggle stays available in GLO)
+				m_nTDMShift = 2u;
+				m_UIState.nTDMShift = 2u;
 				if (LoadBanksFromSD ())
 				{
 					SetStatusToast (I18nT (m_Lang, K_TOAST_SD_LOADED));
 				}
 				LoadPerfsFromSD ();
+				LoadSeqLibFromSD ();
+				LoadDrumLibFromSD ();
+				LoadSongFromSD ();
 			}
 		}
 	}
@@ -4010,6 +4670,7 @@ boolean CKernel::Initialize (void)
 		{
 			m_pSound->SetTDMShift (m_nTDMShift);
 			m_pSound->SetOutGainPct (m_nOutGainPct);
+			m_pSound->SetDrums (&m_Drums);
 			m_pSound->ResetBlockPos ();
 			bOK = m_pSound->Start ();
 		}
@@ -4028,6 +4689,22 @@ void CKernel::TouchEventStub (TTouchScreenEvent Event, unsigned nID, unsigned nP
 
 void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPosX, unsigned nPosY)
 {
+	if (Event == TouchScreenEventFingerUp)
+	{
+		if (m_nRollFingerID >= 0 && (int) nID == m_nRollFingerID)
+		{
+			m_nRollFingerID = -1;
+			m_Song.SetRoll (FALSE);
+			m_bUIChanged = TRUE;
+		}
+		if (m_nFillFingerID >= 0 && (int) nID == m_nFillFingerID)
+		{
+			m_nFillFingerID = -1;
+			m_Song.SetFill (FALSE);
+			m_bUIChanged = TRUE;
+		}
+	}
+
 	if (m_bScreenBlanked)
 	{
 		// First touch wakes the screen without triggering underlying buttons!
@@ -4047,27 +4724,74 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 		// Any touch switches an open modal to manual mode (stays open until closed explicitly)
 		m_nAutoModalUs = 0;
 		// Track long-press on SEQ step grid (short tap toggles on FingerUp, 450 ms opens ModalSeqStep)
-		if (m_UIState.Page == PageSeq && m_UIState.Modal == ModalNone)
+		if (m_UIState.Page == PageSeq && m_UIState.nSeqSub == 1 && m_UIState.Modal == ModalNone)
 		{
 			m_nSeqHoldStep = -1;
 			for (unsigned i = 0; i < 16; i++)
 			{
 				unsigned x = 10 + (i % 8) * 98;
-				unsigned y = 148 + (i / 8) * 108;
-				if (nPosX >= x && nPosX <= x + 92 && nPosY >= y && nPosY <= y + 96)
+				unsigned y = 158 + (i / 8) * 102;
+				if (nPosX >= x && nPosX <= x + 92 && nPosY >= y && nPosY <= y + 94)
 				{
-					m_nSeqHoldStep = (int) i;
+					m_nSeqHoldStep = (int) (m_UIState.nSeqBlock * 16u + i);
 					m_nSeqHoldUs = 0;
 					m_bSeqHoldOpened = FALSE;
 					return;
 				}
 			}
 		}
+		// Track long-press on DRUM SEQ step grid (short tap toggles on FingerUp, 450 ms opens ModalDrumStep)
+		if (m_UIState.Page == PageSeq && m_UIState.nSeqSub == 2 && m_UIState.Modal == ModalNone)
+		{
+			if (nPosY >= 116 && nPosY < 116 + DR_NI * 22 && nPosX >= 64)
+			{
+				unsigned ins = (nPosY - 116u) / 22u;
+				if (ins < DR_NI)
+				{
+					for (unsigned c = 0; c < 16; c++)
+					{
+						unsigned cx = 64 + c * 45 + (c / 4) * 3;
+						if (nPosX >= cx && nPosX <= cx + 42)
+						{
+							unsigned gs = (m_UIState.nDrumBlock & 3u) * 16u + c;
+							if (gs < m_Drums.GetLength ())
+							{
+								m_nDrumHoldIns = (int) ins;
+								m_nDrumHoldStep = (int) gs;
+								m_nDrumHoldUs = 0;
+								m_bDrumHoldOpened = FALSE;
+								m_UIState.nDrumSelIns = ins;
+								m_UIState.nDrumSelStep = gs;
+								return;
+							}
+						}
+					}
+				}
+			}
+		}
 		nRes = m_UI.HandleTouchDown (m_UIState, nPosX, nPosY, outByte, outVal);
+		if (m_UIState.Modal == ModalSeqTiming)
+		{
+			unsigned b = m_UIState.nBPM;
+			if (b >= 40 && b <= 240)
+			{
+				for (unsigned p = 0; p < PERF_PARTS; p++) m_Seq[p].SetBPM (b);
+				m_Drums.SetBPM (b);
+			}
+		}
 	}
 	else if (Event == TouchScreenEventFingerMove)
 	{
 		nRes = m_UI.HandleTouchMove (m_UIState, nPosX, nPosY, outByte, outVal);
+		if (m_UIState.Modal == ModalSeqTiming)
+		{
+			unsigned b = m_UIState.nBPM;
+			if (b >= 40 && b <= 240)
+			{
+				for (unsigned p = 0; p < PERF_PARTS; p++) m_Seq[p].SetBPM (b);
+				m_Drums.SetBPM (b);
+			}
+		}
 	}
 	else if (Event == TouchScreenEventFingerUp)
 	{
@@ -4075,8 +4799,16 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 		{
 			if (!m_bSeqHoldOpened)
 			{
-				TSQStep &st = m_Seq.GetStep ((unsigned) m_nSeqHoldStep);
-				st.ucActive = !st.ucActive;
+				unsigned target = (unsigned) m_nSeqHoldStep;
+				if (m_UIState.nSeqSelStep != target)
+				{
+					m_UIState.nSeqSelStep = target;
+				}
+				else
+				{
+					TSQStep &st = ActiveSeq ().GetStep (target);
+					st.ucActive = !st.ucActive;
+				}
 				m_bUIChanged = TRUE;
 			}
 			m_nSeqHoldStep = -1;
@@ -4084,7 +4816,32 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 			m_bSeqHoldOpened = FALSE;
 			return;
 		}
+		if (m_nDrumHoldStep >= 0 && m_nDrumHoldIns >= 0)
+		{
+			if (!m_bDrumHoldOpened)
+			{
+				m_Drums.ToggleStep ((unsigned) m_nDrumHoldIns, (unsigned) m_nDrumHoldStep);
+				m_bUIChanged = TRUE;
+			}
+			m_nDrumHoldIns = -1;
+			m_nDrumHoldStep = -1;
+			m_nDrumHoldUs = 0;
+			m_bDrumHoldOpened = FALSE;
+			return;
+		}
 		boolean bSavePrefs = (m_UIState.bDragOutGain || m_UIState.bDragBacklight);
+		if (m_nRollFingerID >= 0 && (int) nID == m_nRollFingerID)
+		{
+			m_nRollFingerID = -1;
+			m_Song.SetRoll (FALSE);
+			m_bUIChanged = TRUE;
+		}
+		if (m_nFillFingerID >= 0 && (int) nID == m_nFillFingerID)
+		{
+			m_nFillFingerID = -1;
+			m_Song.SetFill (FALSE);
+			m_bUIChanged = TRUE;
+		}
 		m_UI.HandleTouchUp (m_UIState);
 		if (bSavePrefs) SavePrefsToSD ();
 	}
@@ -4111,21 +4868,23 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 	}
 	else if (nRes == UIActSeqPlay)
 	{
-		m_Seq.SetPlaying (!m_Seq.IsPlaying (), m_Workers.GetSynth (0));
+		CArpSequencer &Seq = ActiveSeq ();
+		Seq.SetPlaying (!Seq.IsPlaying (), m_Workers.GetSynth (m_UIState.nActivePart & 3u));
 		m_bUIChanged = TRUE;
 	}
 	else if (nRes == UIActSeqRec)
 	{
-		m_Seq.SetRecording (!m_Seq.IsRecording ());
-		if (m_Seq.IsRecording () && !m_Seq.IsPlaying ())
+		CArpSequencer &Seq = ActiveSeq ();
+		Seq.SetRecording (!Seq.IsRecording ());
+		if (Seq.IsRecording () && !Seq.IsPlaying ())
 		{
-			m_Seq.SetPlaying (TRUE, m_Workers.GetSynth (0));
+			Seq.SetPlaying (TRUE, m_Workers.GetSynth (m_UIState.nActivePart & 3u));
 		}
 		m_bUIChanged = TRUE;
 	}
 	else if (nRes == UIActSeqClear)
 	{
-		m_Seq.ClearPattern ();
+		ActiveSeq ().ClearPattern ();
 		m_bUIChanged = TRUE;
 	}
 	else if (nRes == UIActPatchPrev)
@@ -4552,8 +5311,18 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 	}
 	else if (nRes == UIActMidiMonPanic)
 	{
+		m_nRollFingerID = -1;
+		m_nFillFingerID = -1;
+		m_Song.Stop (m_Seq, m_Drums);
+		m_Drums.SetPlaying (FALSE);
+		m_UIState.bSeqLibPreview = FALSE;
+		m_UIState.nSeqLibPreviewIdx = -1;
+		for (unsigned p = 0; p < PERF_PARTS; p++)
+		{
+			m_Seq[p].SetPlaying (FALSE, m_Workers.GetSynth (p));
+			m_Seq[p].AllNotesOff (m_Workers.GetSynth (p));
+		}
 		BroadcastAllNotesOff ();
-		m_Seq.AllNotesOff (m_Workers.GetSynth (0));
 		memset (s_NoteOnMs, 0, sizeof (s_NoteOnMs));
 		UpdateMidiMonStuck ();
 		ShowToast ("PANIC: ALL NOTES OFF", FALSE);
@@ -4607,6 +5376,562 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 			memcpy (m_UIState.VelActiveLUT, tmp, 128);
 		}
 		m_UIState.nVelCurveIdx = 6u + (m_UIState.nVelCustomSel & 3u);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSeqLibPreview)
+	{
+		unsigned sel = (unsigned) outByte;
+		if (m_UIState.nSeqLibMode == 2 && m_pSongLib)
+		{
+			if (sel < SONG_LIB_COUNT && m_pSongLib[sel].ucUsed)
+			{
+				if (m_UIState.bSeqLibPreview && m_UIState.nSeqLibPreviewMode == 2 &&
+				    m_UIState.nSeqLibPreviewIdx == (int) sel)
+				{
+					m_Song.Stop (m_Seq, m_Drums);
+					m_Song.GetSong () = m_SongPreviewBackup;
+					m_UIState.bSeqLibPreview = FALSE;
+					m_UIState.nSeqLibPreviewIdx = -1;
+				}
+				else
+				{
+					StopSeqLibPreview (TRUE);
+					m_SongPreviewBackup = m_Song.GetSong ();
+					m_Song.GetSong () = m_pSongLib[sel];
+					m_Song.Start (m_Seq, m_Drums, m_pSeqLib, m_pDrumLib, 0);
+					m_UIState.bSeqLibPreview = TRUE;
+					m_UIState.nSeqLibPreviewMode = 2;
+					m_UIState.nSeqLibPreviewIdx = (int) sel;
+				}
+			}
+			m_bUIChanged = TRUE;
+		}
+		else if (m_UIState.nSeqLibMode == 1 && m_pDrumLib)
+		{
+			if (sel < DR_LIB_TOTAL_COUNT && m_pDrumLib[sel].ucUsed)
+			{
+				if (m_UIState.bSeqLibPreview && m_UIState.nSeqLibPreviewMode == 1 &&
+				    m_UIState.nSeqLibPreviewIdx == (int) sel)
+				{
+					StopSeqLibPreview (TRUE);
+				}
+				else
+				{
+					StopSeqLibPreview (TRUE);
+					m_Drums.ExportPattern (m_DrumPreviewBackup);
+					m_Drums.SetPlaying (FALSE);
+					m_Drums.ImportPattern (m_pDrumLib[sel]);
+					m_UIState.bSeqLibPreview = TRUE;
+					m_UIState.nSeqLibPreviewMode = 1;
+					m_UIState.nSeqLibPreviewIdx = (int) sel;
+					m_Drums.SetPlaying (TRUE);
+				}
+			}
+		}
+		else if (m_pSeqLib)
+		{
+			if (sel < SEQ_LIB_TOTAL_COUNT && m_pSeqLib[sel].ucUsed)
+			{
+				if (m_UIState.bSeqLibPreview && m_UIState.nSeqLibPreviewMode == 0 &&
+				    m_UIState.nSeqLibPreviewIdx == (int) sel)
+				{
+					StopSeqLibPreview (TRUE);
+				}
+				else
+				{
+					StopSeqLibPreview (TRUE);
+					ActiveSeq ().ExportPattern (m_SeqPreviewBackup);
+					ActiveSeq ().SetPlaying (FALSE, 0);
+					ActiveSeq ().ImportPattern (m_pSeqLib[sel]);
+					m_UIState.bSeqLibPreview = TRUE;
+					m_UIState.nSeqLibPreviewMode = 0;
+					m_UIState.nSeqLibPreviewIdx = (int) sel;
+					ActiveSeq ().SetPlaying (TRUE, 0);
+				}
+			}
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSeqLibLoad)
+	{
+		unsigned sel = (unsigned) outByte;
+		if (m_UIState.nSeqLibMode == 2 && m_pSongLib)
+		{
+			if (sel < SONG_LIB_COUNT && m_pSongLib[sel].ucUsed)
+			{
+				m_Song.Stop (m_Seq, m_Drums);
+				m_Song.GetSong () = m_pSongLib[sel];
+				m_UIState.bSeqLibPreview = FALSE;
+				m_UIState.nSeqLibPreviewIdx = -1;
+				m_UIState.nSongSelRow = 0;
+				m_UIState.nSongTopRow = 0;
+				TSong &sg = m_Song.GetSong ();
+				sg.ucRollSpeed &= 7u;
+				ApplySongPatches (sg);
+				if (sg.ucRowCount > 0 && sg.Rows[0].ucBPM >= 40 && sg.Rows[0].ucBPM <= 240)
+				{
+					m_UIState.nBPM = sg.Rows[0].ucBPM;
+					for (unsigned p = 0; p < PERF_PARTS; p++) m_Seq[p].SetBPM (sg.Rows[0].ucBPM);
+					m_Drums.SetBPM (sg.Rows[0].ucBPM);
+				}
+				ShowToast (I18nT (m_Lang, K_SONG_LOADED), FALSE);
+			}
+			m_bUIChanged = TRUE;
+		}
+		else if (m_UIState.nSeqLibMode == 1 && m_pDrumLib)
+		{
+			if (sel < DR_LIB_TOTAL_COUNT && m_pDrumLib[sel].ucUsed)
+			{
+				StopSeqLibPreview (FALSE);
+				m_Drums.ImportPattern (m_pDrumLib[sel]);
+				strncpy (m_UIState.DrumCurName, m_pDrumLib[sel].Name, 19);
+				m_UIState.DrumCurName[19] = '\0';
+				unsigned bpm = m_Drums.GetBPM ();
+				if (bpm >= 40 && bpm <= 240)
+				{
+					m_UIState.nBPM = bpm;
+					for (unsigned p = 0; p < PERF_PARTS; p++) m_Seq[p].SetBPM (bpm);
+				}
+				ShowToast (I18nT (m_Lang, K_DR_LIB_LOADED), FALSE);
+			}
+		}
+		else if (m_pSeqLib)
+		{
+			if (sel < SEQ_LIB_TOTAL_COUNT && m_pSeqLib[sel].ucUsed)
+			{
+				StopSeqLibPreview (FALSE);
+				ActiveSeq ().ImportPattern (m_pSeqLib[sel]);
+				strncpy (m_UIState.SeqCurName[m_UIState.nActivePart & 3u], m_pSeqLib[sel].Name, 19);
+				m_UIState.SeqCurName[m_UIState.nActivePart & 3u][19] = '\0';
+				unsigned bpm = ActiveSeq ().GetBPM ();
+				if (bpm >= 40 && bpm <= 240)
+				{
+					m_UIState.nBPM = bpm;
+					for (unsigned p = 0; p < PERF_PARTS; p++) m_Seq[p].SetBPM (bpm);
+					m_Drums.SetBPM (bpm);
+				}
+				ShowToast (I18nT (m_Lang, K_SEQ_LIB_LOADED), FALSE);
+			}
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSeqLibSave)
+	{
+		unsigned dst = (unsigned) outByte;
+		if (m_UIState.nSeqLibMode == 2 && m_pSongLib)
+		{
+			if (dst < SONG_LIB_PRESET_COUNT || dst >= SONG_LIB_TOTAL_COUNT)
+			{
+				dst = SONG_LIB_TOTAL_COUNT;
+				for (unsigned i = SONG_LIB_PRESET_COUNT; i < SONG_LIB_TOTAL_COUNT; i++)
+				{
+					if (!m_pSongLib[i].ucUsed) { dst = i; break; }
+				}
+				if (dst >= SONG_LIB_TOTAL_COUNT)
+				{
+					ShowToast (I18nT (m_Lang, K_SEQ_LIB_FULL), TRUE);
+					m_bUIChanged = TRUE;
+					return;
+				}
+			}
+			TSong &sg = m_Song.GetSong ();
+			sg.ucUsed = 1;
+			sg.ucHasPatches = 1;
+			for (unsigned p = 0; p < PERF_PARTS; p++)
+			{
+				sg.ucPartEnabled[p] = m_UIState.Parts[p].bEnabled ? 1 : 0;
+				sg.ucPartBank[p]    = (u8) (m_UIState.Parts[p].nBank % 26u);
+				sg.ucPartSlot[p]    = (u8) (m_UIState.Parts[p].nPatchIdx & 127u);
+				sg.ucPartVol[p]     = m_UIState.Parts[p].ucVol;
+			}
+			m_pSongLib[dst] = sg;
+			m_UIState.nSeqLibSel = dst;
+			m_UIState.nSeqLibPage = dst / 8u;
+			SaveSongToSD ();
+			ShowToast (I18nT (m_Lang, K_SONG_SAVED), FALSE);
+			m_bUIChanged = TRUE;
+		}
+		else if (m_UIState.nSeqLibMode == 1 && m_pDrumLib)
+		{
+			if (dst < DR_LIB_PRESET_COUNT || dst >= DR_LIB_TOTAL_COUNT)
+			{
+				dst = DR_LIB_TOTAL_COUNT;
+				for (unsigned i = DR_LIB_PRESET_COUNT; i < DR_LIB_TOTAL_COUNT; i++)
+				{
+					if (!m_pDrumLib[i].ucUsed) { dst = i; break; }
+				}
+				if (dst >= DR_LIB_TOTAL_COUNT)
+				{
+					ShowToast (I18nT (m_Lang, K_SEQ_LIB_FULL), TRUE);
+					m_bUIChanged = TRUE;
+					return;
+				}
+			}
+			TDrumPattern &e = m_pDrumLib[dst];
+			char oldName[20];
+			strncpy (oldName, e.ucUsed ? e.Name : m_UIState.DrumCurName, 19);
+			oldName[19] = '\0';
+			if (oldName[0] == '\0') strcpy (oldName, "USER DRUM");
+			m_Drums.ExportPattern (e);
+			strncpy (e.Name, oldName, 19);
+			e.Name[19] = '\0';
+			m_UIState.nSeqLibSel = dst;
+			m_UIState.nSeqLibPage = dst / 8u;
+			SaveDrumLibToSD ();
+			ShowToast (I18nT (m_Lang, K_DR_LIB_SAVED), FALSE);
+		}
+		else if (m_pSeqLib)
+		{
+			if (dst < SEQ_LIB_PRESET_COUNT || dst >= SEQ_LIB_TOTAL_COUNT)
+			{
+				dst = SEQ_LIB_TOTAL_COUNT;
+				for (unsigned i = SEQ_LIB_PRESET_COUNT; i < SEQ_LIB_TOTAL_COUNT; i++)
+				{
+					if (!m_pSeqLib[i].ucUsed) { dst = i; break; }
+				}
+				if (dst >= SEQ_LIB_TOTAL_COUNT)
+				{
+					ShowToast (I18nT (m_Lang, K_SEQ_LIB_FULL), TRUE);
+					m_bUIChanged = TRUE;
+					return;
+				}
+			}
+			TSeqLibEntry &e = m_pSeqLib[dst];
+			char oldName[20];
+			strncpy (oldName, e.ucUsed ? e.Name : m_UIState.SeqCurName[m_UIState.nActivePart & 3u], 19);
+			oldName[19] = '\0';
+			if (oldName[0] == '\0') strcpy (oldName, "USER SEQ");
+			ActiveSeq ().ExportPattern (e);
+			strncpy (e.Name, oldName, 19);
+			e.Name[19] = '\0';
+			m_UIState.nSeqLibSel = dst;
+			m_UIState.nSeqLibPage = dst / 8u;
+			SaveSeqLibToSD ();
+			ShowToast (I18nT (m_Lang, K_SEQ_LIB_SAVED), FALSE);
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSeqLibDupl)
+	{
+		unsigned src = (unsigned) outByte;
+		if (m_UIState.nSeqLibMode == 2 && m_pSongLib)
+		{
+			if (src < SONG_LIB_TOTAL_COUNT && m_pSongLib[src].ucUsed)
+			{
+				unsigned dst = SONG_LIB_TOTAL_COUNT;
+				for (unsigned i = SONG_LIB_PRESET_COUNT; i < SONG_LIB_TOTAL_COUNT; i++) { if (!m_pSongLib[i].ucUsed) { dst = i; break; } }
+				if (dst < SONG_LIB_TOTAL_COUNT)
+				{
+					m_pSongLib[dst] = m_pSongLib[src];
+					m_pSongLib[dst].ucUsed = 1;
+					m_UIState.nSeqLibSel = dst;
+					m_UIState.nSeqLibPage = dst / 8u;
+					SaveSongToSD ();
+					ShowToast (I18nT (m_Lang, K_SEQ_LIB_DUPED), FALSE);
+				}
+				else ShowToast (I18nT (m_Lang, K_SEQ_LIB_FULL), TRUE);
+			}
+			m_bUIChanged = TRUE;
+		}
+		else if (m_UIState.nSeqLibMode == 1 && m_pDrumLib)
+		{
+			if (src < DR_LIB_TOTAL_COUNT && m_pDrumLib[src].ucUsed)
+			{
+				unsigned dst = DR_LIB_TOTAL_COUNT;
+				for (unsigned i = DR_LIB_PRESET_COUNT; i < DR_LIB_TOTAL_COUNT; i++)
+				{
+					if (!m_pDrumLib[i].ucUsed) { dst = i; break; }
+				}
+				if (dst >= DR_LIB_TOTAL_COUNT)
+				{
+					ShowToast (I18nT (m_Lang, K_SEQ_LIB_FULL), TRUE);
+				}
+				else
+				{
+					m_pDrumLib[dst] = m_pDrumLib[src];
+					m_pDrumLib[dst].ucUsed = 1;
+					m_UIState.nSeqLibSel = dst;
+					m_UIState.nSeqLibPage = dst / 8u;
+					SaveDrumLibToSD ();
+					ShowToast (I18nT (m_Lang, K_SEQ_LIB_DUPED), FALSE);
+				}
+			}
+		}
+		else if (m_pSeqLib)
+		{
+			if (src < SEQ_LIB_TOTAL_COUNT && m_pSeqLib[src].ucUsed)
+			{
+				unsigned dst = SEQ_LIB_TOTAL_COUNT;
+				for (unsigned i = SEQ_LIB_PRESET_COUNT; i < SEQ_LIB_TOTAL_COUNT; i++)
+				{
+					if (!m_pSeqLib[i].ucUsed) { dst = i; break; }
+				}
+				if (dst >= SEQ_LIB_TOTAL_COUNT)
+				{
+					ShowToast (I18nT (m_Lang, K_SEQ_LIB_FULL), TRUE);
+				}
+				else
+				{
+					m_pSeqLib[dst] = m_pSeqLib[src];
+					m_pSeqLib[dst].ucUsed = 1;
+					m_UIState.nSeqLibSel = dst;
+					m_UIState.nSeqLibPage = dst / 8u;
+					SaveSeqLibToSD ();
+					ShowToast (I18nT (m_Lang, K_SEQ_LIB_DUPED), FALSE);
+				}
+			}
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSeqLibRename)
+	{
+		unsigned sel = (unsigned) outByte;
+		unsigned presetCnt = (m_UIState.nSeqLibMode == 2) ? SONG_LIB_PRESET_COUNT
+				   : (m_UIState.nSeqLibMode == 1) ? DR_LIB_PRESET_COUNT : SEQ_LIB_PRESET_COUNT;
+		unsigned totalCnt  = (m_UIState.nSeqLibMode == 2) ? SONG_LIB_TOTAL_COUNT
+				   : (m_UIState.nSeqLibMode == 1) ? DR_LIB_TOTAL_COUNT : SEQ_LIB_TOTAL_COUNT;
+		if (sel < presetCnt)
+		{
+			ShowToast (I18nT (m_Lang, K_SEQ_LIB_RO), TRUE);
+		}
+		else if (sel < totalCnt)
+		{
+			m_UIState.nSeqLibSel = sel;
+			m_UIState.RenameTarget = RenameSeqLib;
+			const char *pDef = (m_UIState.nSeqLibMode == 2 && m_pSongLib)
+				? (m_pSongLib[sel].ucUsed ? m_pSongLib[sel].Name : "USER SONG")
+				: ((m_UIState.nSeqLibMode == 1 && m_pDrumLib)
+					? (m_pDrumLib[sel].ucUsed ? m_pDrumLib[sel].Name : "USER DRUM")
+					: ((m_pSeqLib && m_pSeqLib[sel].ucUsed) ? m_pSeqLib[sel].Name : "USER SEQ"));
+			strncpy (m_UIState.RenameBuf, pDef, 19);
+			m_UIState.RenameBuf[19] = '\0';
+			m_UIState.nRenameMaxLen = 18;
+			m_UIState.bRenameShift = TRUE;
+			m_UIState.Modal = ModalRename;
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSeqLibDelete)
+	{
+		unsigned sel = (unsigned) outByte;
+		unsigned presetCnt = (m_UIState.nSeqLibMode == 2) ? SONG_LIB_PRESET_COUNT
+				   : (m_UIState.nSeqLibMode == 1) ? DR_LIB_PRESET_COUNT : SEQ_LIB_PRESET_COUNT;
+		unsigned totalCnt  = (m_UIState.nSeqLibMode == 2) ? SONG_LIB_TOTAL_COUNT
+				   : (m_UIState.nSeqLibMode == 1) ? DR_LIB_TOTAL_COUNT : SEQ_LIB_TOTAL_COUNT;
+		if (sel < presetCnt)
+		{
+			ShowToast (I18nT (m_Lang, K_SEQ_LIB_RO), TRUE);
+		}
+		else if (sel < totalCnt)
+		{
+			if (m_UIState.bSeqLibPreview && m_UIState.nSeqLibPreviewMode == m_UIState.nSeqLibMode &&
+			    m_UIState.nSeqLibPreviewIdx == (int) sel)
+			{
+				StopSeqLibPreview (TRUE);
+			}
+			if (m_UIState.nSeqLibMode == 2 && m_pSongLib)
+			{
+				memset (&m_pSongLib[sel], 0, sizeof (TSong));
+				SaveSongToSD ();
+			}
+			else if (m_UIState.nSeqLibMode == 1 && m_pDrumLib)
+			{
+				memset (&m_pDrumLib[sel], 0, sizeof (TDrumPattern));
+				SaveDrumLibToSD ();
+			}
+			else if (m_pSeqLib)
+			{
+				memset (&m_pSeqLib[sel], 0, sizeof (TSeqLibEntry));
+				SaveSeqLibToSD ();
+			}
+			ShowToast (I18nT (m_Lang, K_SEQ_LIB_DELETED), FALSE);
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActDrumPlay)
+	{
+		m_Drums.SetPlaying (!m_Drums.IsPlaying ());
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActDrumClear)
+	{
+		m_Drums.ClearPattern ();
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActDrumHit)
+	{
+		m_Drums.Trigger ((unsigned) outByte, 2);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActDrumKitReset)
+	{
+		m_Drums.ResetKit ();
+		SaveDrumLibToSD ();
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActDrumKitSave)
+	{
+		SaveDrumLibToSD ();
+		ShowToast (I18nT (m_Lang, K_DR_LIB_SAVED), FALSE);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSongPlay)
+	{
+		if (m_Song.IsPlaying ())
+		{
+			m_Song.Stop (m_Seq, m_Drums);
+		}
+		else
+		{
+			m_Song.Start (m_Seq, m_Drums, m_pSeqLib, m_pDrumLib, m_UIState.nSongSelRow);
+			unsigned curSR = m_Song.GetCurrentRow ();
+			if (curSR < m_UIState.nSongTopRow)
+				m_UIState.nSongTopRow = curSR;
+			else if (curSR >= m_UIState.nSongTopRow + 5u)
+				m_UIState.nSongTopRow = curSR - 4u;
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSongSave)
+	{
+		SaveSongToSD ();
+		ShowToast (I18nT (m_Lang, K_SONG_SAVED), FALSE);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSongLoad)
+	{
+		if (LoadSongFromSD ()) ShowToast (I18nT (m_Lang, K_SONG_LOADED), FALSE);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSongClear)
+	{
+		m_Song.Stop (m_Seq, m_Drums);
+		m_Song.Clear ();
+		m_UIState.nSongSelRow = 0;
+		m_UIState.nSongTopRow = 0;
+		m_UIState.nLiveTopRow = 0;
+		ShowToast (I18nT (m_Lang, K_SONG_CLEARED), FALSE);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSongCopy)
+	{
+		TSong &sg = m_Song.GetSong ();
+		sg.ucHasPatches = 1;
+		for (unsigned p = 0; p < PERF_PARTS; p++)
+		{
+			sg.ucPartEnabled[p] = m_UIState.Parts[p].bEnabled ? 1 : 0;
+			sg.ucPartBank[p]    = (u8) (m_UIState.Parts[p].nBank % 26u);
+			sg.ucPartSlot[p]    = (u8) (m_UIState.Parts[p].nPatchIdx & 127u);
+			sg.ucPartVol[p]     = m_UIState.Parts[p].ucVol;
+		}
+		m_SongClipboard = sg;
+		m_bHasSongClip = TRUE;
+		ShowToast (I18nT (m_Lang, K_SONG_COPIED), FALSE);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSongPaste)
+	{
+		if (m_bHasSongClip)
+		{
+			m_Song.Stop (m_Seq, m_Drums);
+			m_Song.GetSong () = m_SongClipboard;
+			ApplySongPatches (m_Song.GetSong ());
+			m_UIState.nSongSelRow = 0;
+			m_UIState.nSongTopRow = 0;
+			m_UIState.nLiveTopRow = 0;
+			unsigned b = m_Song.GetSong ().Rows[0].ucBPM;
+			if (b >= 40 && b <= 240)
+			{
+				m_UIState.nBPM = b;
+				for (unsigned p = 0; p < PERF_PARTS; p++) m_Seq[p].SetBPM (b);
+				m_Drums.SetBPM (b);
+			}
+			ShowToast (I18nT (m_Lang, K_SONG_PASTED), FALSE);
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSongDefault)
+	{
+		InitDefaultUserSeqs ();
+		CDrumEngine::InitDefaultUserPresets (m_pDrumLib);
+		if (m_pSongLib)
+		{
+			CSongEngine::InitGenreSongs (m_pSongLib);
+			m_Song.GetSong () = m_pSongLib[0];
+		}
+		else
+		{
+			m_Song.InitDemoSong ();
+		}
+		ApplySongPatches (m_Song.GetSong ());
+		m_UIState.nSongSelRow = 0;
+		m_UIState.nSongTopRow = 0;
+		m_UIState.nLiveTopRow = 0;
+		unsigned b = m_Song.GetSong ().Rows[0].ucBPM;
+		if (b >= 40 && b <= 240)
+		{
+			m_UIState.nBPM = b;
+			for (unsigned p = 0; p < PERF_PARTS; p++) m_Seq[p].SetBPM (b);
+			m_Drums.SetBPM (b);
+		}
+		ShowToast (I18nT (m_Lang, K_SONG_DEFAULT), FALSE);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActSongRename)
+	{
+		m_UIState.RenameTarget = RenameSong;
+		strncpy (m_UIState.RenameBuf, m_Song.GetSong ().Name, 19);
+		m_UIState.RenameBuf[19] = '\0';
+		m_UIState.nRenameMaxLen = 18;
+		m_UIState.bRenameShift = TRUE;
+		m_UIState.Modal = ModalRename;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActLiveJump)
+	{
+		unsigned target = (unsigned) outByte;
+		if (m_Song.IsPlaying ())
+		{
+			m_Song.QueueJump (target);
+		}
+		else
+		{
+			m_UIState.nSongSelRow = target;
+			m_Song.QueueJump (target);
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActLiveMute)
+	{
+		m_Song.ToggleLiveMute ((unsigned) outByte);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActLiveRollDown) { m_nRollFingerID = (int) nID; m_Song.SetRoll (TRUE); m_bUIChanged = TRUE; }
+	else if (nRes == UIActLiveRollUp)   { m_nRollFingerID = -1; m_Song.SetRoll (FALSE); m_bUIChanged = TRUE; }
+	else if (nRes == UIActLiveFillDown) { m_nFillFingerID = (int) nID; m_Song.SetFill (TRUE); m_bUIChanged = TRUE; }
+	else if (nRes == UIActLiveFillUp)   { m_nFillFingerID = -1; m_Song.SetFill (FALSE); m_bUIChanged = TRUE; }
+	else if (nRes == UIActSeqAllPlay)
+	{
+		boolean bAnyRun = m_Drums.IsPlaying ();
+		for (unsigned p = 0; p < PERF_PARTS; p++)
+		{
+			if (m_Seq[p].IsPlaying ()) bAnyRun = TRUE;
+		}
+		if (bAnyRun)
+		{
+			for (unsigned p = 0; p < PERF_PARTS; p++)
+				m_Seq[p].SetPlaying (FALSE, m_Workers.GetSynth (p));
+			m_Drums.SetPlaying (FALSE);
+		}
+		else
+		{
+			for (unsigned p = 0; p < PERF_PARTS; p++)
+			{
+				if (m_UIState.Parts[p].bEnabled)
+					m_Seq[p].SetPlaying (TRUE, m_Workers.GetSynth (p));
+			}
+			m_Drums.SetPlaying (TRUE);
+		}
 		m_bUIChanged = TRUE;
 	}
 	else if (nRes == UIActVelCustomDraw)
@@ -4713,6 +6038,47 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 			m_UIState.VelCustomNames[slot][15] = '\0';
 			SaveVelCurvesToSD ();
 			ShowToast ("VEL CURVE RENAMED", FALSE);
+		}
+		else if (m_UIState.RenameTarget == RenameSong)
+		{
+			strncpy (m_Song.GetSong ().Name, m_UIState.RenameBuf, 19);
+			m_Song.GetSong ().Name[19] = '\0';
+			SaveSongToSD ();
+			ShowToast (I18nT (m_Lang, K_SONG_SAVED), FALSE);
+		}
+		else if (m_UIState.RenameTarget == RenameSeqLib)
+		{
+			unsigned sel = m_UIState.nSeqLibSel;
+			unsigned presetCnt = (m_UIState.nSeqLibMode == 2) ? SONG_LIB_PRESET_COUNT
+					   : (m_UIState.nSeqLibMode == 1) ? DR_LIB_PRESET_COUNT : SEQ_LIB_PRESET_COUNT;
+			unsigned totalCnt  = (m_UIState.nSeqLibMode == 2) ? SONG_LIB_TOTAL_COUNT
+					   : (m_UIState.nSeqLibMode == 1) ? DR_LIB_TOTAL_COUNT : SEQ_LIB_TOTAL_COUNT;
+			if (sel >= presetCnt && sel < totalCnt)
+			{
+				if (m_UIState.nSeqLibMode == 2 && m_pSongLib)
+				{
+					if (!m_pSongLib[sel].ucUsed) m_pSongLib[sel] = m_Song.GetSong ();
+					m_pSongLib[sel].ucUsed = 1;
+					strncpy (m_pSongLib[sel].Name, m_UIState.RenameBuf, 19);
+					m_pSongLib[sel].Name[19] = '\0';
+					SaveSongToSD ();
+				}
+				else if (m_UIState.nSeqLibMode == 1 && m_pDrumLib)
+				{
+					if (!m_pDrumLib[sel].ucUsed) m_Drums.ExportPattern (m_pDrumLib[sel]);
+					strncpy (m_pDrumLib[sel].Name, m_UIState.RenameBuf, 19);
+					m_pDrumLib[sel].Name[19] = '\0';
+					SaveDrumLibToSD ();
+				}
+				else if (m_pSeqLib)
+				{
+					if (!m_pSeqLib[sel].ucUsed) ActiveSeq ().ExportPattern (m_pSeqLib[sel]);
+					strncpy (m_pSeqLib[sel].Name, m_UIState.RenameBuf, 19);
+					m_pSeqLib[sel].Name[19] = '\0';
+					SaveSeqLibToSD ();
+				}
+				ShowToast (I18nT (m_Lang, K_SEQ_LIB_RENAMED), FALSE);
+			}
 		}
 		else if (m_UIState.RenameTarget == RenamePerf && m_pPerfs)
 		{
@@ -4871,13 +6237,68 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 	}
 }
 
+void CKernel::UITickStub (void *pArg)
+{
+	if (pArg != 0) ((CKernel *) pArg)->PumpTransportClock ();
+}
+
+void CKernel::PumpTransportClock (void)
+{
+	if (m_bInTransportPump) return;
+	m_bInTransportPump = TRUE;
+
+	unsigned nNowUs = m_Timer.GetClockTicks ();
+	unsigned nDeltaUs = nNowUs - m_nLastTransportUs;
+	m_nLastTransportUs = nNowUs;
+	if (nDeltaUs > 100000u) nDeltaUs = 100000u;
+
+	if (nDeltaUs > 0u)
+	{
+		sy_synth *pSynths[4];
+		for (unsigned p = 0; p < PERF_PARTS; p++) pSynths[p] = m_Workers.GetSynth (p);
+
+		unsigned nPrevSongRow = m_Song.GetCurrentRow ();
+		boolean bPrevRollApp = m_Song.IsRollApplied ();
+		boolean bPrevRollRel = m_Song.IsRollReleasing ();
+		unsigned nPrevRollSt = m_Song.GetRollStage ();
+		m_Song.Update (nDeltaUs, m_Seq, m_Drums, m_pSeqLib, m_pDrumLib, m_UIState.nBPM, pSynths);
+		if (m_Song.IsRollApplied () != bPrevRollApp || m_Song.IsRollReleasing () != bPrevRollRel || m_Song.GetRollStage () != nPrevRollSt)
+		{
+			if (m_UIState.Page == PageLive) m_bUIChanged = TRUE;
+		}
+		if (m_Song.IsPlaying ())
+		{
+			unsigned curSR = m_Song.GetCurrentRow ();
+			unsigned cntSR = m_Song.GetSong ().ucRowCount;
+			if (curSR != nPrevSongRow)
+			{
+				// Auto-scroll SONG editor 5-row window to follow the playing row
+				if (curSR < m_UIState.nSongTopRow)
+					m_UIState.nSongTopRow = curSR;
+				else if (curSR >= m_UIState.nSongTopRow + 5u)
+					m_UIState.nSongTopRow = curSR - 4u;
+				if (cntSR > 0 && m_UIState.nSongTopRow >= cntSR)
+					m_UIState.nSongTopRow = 0u;
+				// Auto-page LIVE 8-pad section bank to follow the playing row
+				if (curSR < m_UIState.nLiveTopRow || curSR >= m_UIState.nLiveTopRow + 8u)
+					m_UIState.nLiveTopRow = (curSR / 8u) * 8u;
+				if (m_UIState.Page == PageSeq || m_UIState.Page == PageLive)
+					m_bUIChanged = TRUE;
+			}
+		}
+	}
+
+	m_bInTransportPump = FALSE;
+}
+
 TShutdownMode CKernel::Run (void)
 {
 	m_UI.Draw (m_UIState);
 
 	unsigned nTicks = 0;
-	unsigned nPrevStep = m_Seq.GetCurrentStep ();
+	unsigned nPrevStep = ActiveSeq ().GetCurrentStep ();
 	unsigned nLastClockUs = m_Timer.GetClockTicks ();
+	m_nLastTransportUs = nLastClockUs;
 
 	while (!m_bRequestReboot)
 	{
@@ -4908,18 +6329,33 @@ TShutdownMode CKernel::Run (void)
 				m_nAutoModalUs -= nDeltaUs;
 			}
 		}
+		if (m_nDrumHoldStep >= 0 && m_nDrumHoldIns >= 0 && !m_bDrumHoldOpened)
+		{
+			m_nDrumHoldUs += nDeltaUs;
+			if (m_nDrumHoldUs >= 450000u)
+			{
+				m_bDrumHoldOpened = TRUE;
+				m_UIState.nDrumSelIns = (unsigned) m_nDrumHoldIns;
+				m_UIState.nDrumSelStep = (unsigned) m_nDrumHoldStep;
+				m_UIState.Modal = ModalDrumStep;
+				m_bUIChanged = TRUE;
+			}
+		}
 		if (m_nSeqHoldStep >= 0 && !m_bSeqHoldOpened)
 		{
 			m_nSeqHoldUs += nDeltaUs;
 			if (m_nSeqHoldUs >= 450000u)
 			{
 				m_bSeqHoldOpened = TRUE;
+				m_UIState.nSeqSelStep = (unsigned) m_nSeqHoldStep;
 				m_UIState.nSeqEditStep = (unsigned) m_nSeqHoldStep;
 				m_UIState.nSeqDragSlider = -1;
 				m_UIState.Modal = ModalSeqStep;
 				m_bUIChanged = TRUE;
 			}
 		}
+
+		PumpTransportClock ();
 
 		if (m_bTouchAvailable && m_pTouchDevice != 0)
 		{
@@ -4935,10 +6371,25 @@ TShutdownMode CKernel::Run (void)
 		}
 		ScanPanelMatrix ();
 
-		m_Seq.Update (m_Workers.GetSynth (0), nDeltaUs);
-		if (m_Seq.IsPlaying () && m_Seq.GetCurrentStep () != nPrevStep)
+		if ((m_UIState.Page != PageLive || m_UIState.Modal != ModalNone) &&
+		    (m_nRollFingerID >= 0 || m_nFillFingerID >= 0 || m_Song.IsRollActive () || m_Song.IsFillActive ()))
 		{
-			nPrevStep = m_Seq.GetCurrentStep ();
+			m_nRollFingerID = -1;
+			m_nFillFingerID = -1;
+			m_Song.SetRoll (FALSE);
+			m_Song.SetFill (FALSE);
+		}
+
+		PumpTransportClock ();
+
+		boolean bAnySeqPlaying = m_Song.IsPlaying () || m_Drums.IsPlaying ();
+		for (unsigned p = 0; p < PERF_PARTS; p++)
+		{
+			if (m_Seq[p].IsPlaying ()) bAnySeqPlaying = TRUE;
+		}
+		if (bAnySeqPlaying && ActiveSeq ().GetCurrentStep () != nPrevStep)
+		{
+			nPrevStep = ActiveSeq ().GetCurrentStep ();
 			if (m_UIState.Page == PageSeq)
 			{
 				m_bUIChanged = TRUE;
@@ -5012,7 +6463,7 @@ TShutdownMode CKernel::Run (void)
 		}
 
 		nTicks++;
-		m_Timer.MsDelay (5);
+		m_Timer.MsDelay (bAnySeqPlaying ? 1 : 5);
 	}
 
 	// Do NOT call m_pSound->Cancel() here (floating BCLK/LRCLK/DOUT causes 0.1s white noise!)

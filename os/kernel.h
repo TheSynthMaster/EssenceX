@@ -28,6 +28,8 @@
 #include <circle/types.h>
 #include "ui.h"
 #include "seq.h"
+#include "drums.h"
+#include "song.h"
 #include "edit_ctx.h"
 
 #define PERF_PARTS		4
@@ -138,6 +140,7 @@ public:
 	unsigned GetTDMShift (void) const { return m_nTDMShift; }
 	void SetOutGainPct (unsigned nPct) { m_fOutGain = (float) (nPct > 100u ? 100u : nPct) * 0.01f; }
 	void SetOutCopy4x (boolean bCopy) { m_bOutCopy4x = bCopy; }
+	void SetDrums (CDrumEngine *pDrums) { m_pDrums = pDrums; }
 	void ResetBlockPos (void) { m_nBlockPos = SY_BLOCK; }
 	unsigned GetCPUPercent (void) const { return m_nCPUPercent; }
 
@@ -155,6 +158,7 @@ private:
 	CGPIOClock	  m_Clock;
 	CDMASoundBuffers  m_TXBuffers;
 	CPerfWorkers	 *m_pWorkers;
+	CDrumEngine	 *m_pDrums;
 	float		  m_OutL[4][SY_BLOCK];
 	float		  m_OutR[4][SY_BLOCK];
 	unsigned	  m_nBlockPos;
@@ -187,7 +191,12 @@ public:
 	boolean Initialize (void);
 	TShutdownMode Run (void);
 
+public:
+	struct TSeqOutCtx { CKernel *pKernel; unsigned nPart; };
+	CArpSequencer		&ActiveSeq (void) { return m_Seq[m_UIState.nActivePart & 3u]; }
+
 	void BroadcastMIDI (u8 ucStatus, u8 ucData1, u8 ucData2);
+	void SendPartMIDI (unsigned nPart, u8 ucStatus, u8 ucData1, u8 ucData2);
 	void BroadcastAllNotesOff (void);
 	void SendDINMIDIMsg (u8 ucStatus, u8 ucD1, u8 ucD2);
 	void WakeScreen (void);
@@ -219,6 +228,16 @@ private:
 	boolean SaveBanksToSD (const char *pSubMsg);
 	boolean LoadPerfsFromSD (void);
 	boolean SavePerfsToSD (const char *pSubMsg);
+	void InitSeqLibrary (void);
+	void InitDefaultUserSeqs (void);
+	void ApplySongPatches (const TSong &sg);
+	boolean LoadSeqLibFromSD (void);
+	boolean SaveSeqLibToSD (void);
+	boolean LoadDrumLibFromSD (void);
+	boolean SaveDrumLibToSD (void);
+	boolean LoadSongFromSD (void);
+	boolean SaveSongToSD (void);
+	void StopSeqLibPreview (boolean bRestore);
 	void ExecuteLoadPerf (unsigned nSlot);
 	void ExecuteSavePerf (unsigned nSlot);
 	void ExecuteClearPerf (unsigned nSlot);
@@ -260,6 +279,8 @@ private:
 	static void TouchEventStub (TTouchScreenEvent Event, unsigned nID, unsigned nPosX, unsigned nPosY);
 	static void MouseEventStub (TMouseEvent Event, unsigned nButtons, unsigned nPosX, unsigned nPosY, int nWheelMove);
 	static void USBMIDIPacketStub (unsigned nCable, u8 *pPacket, unsigned nLength);
+	void PumpTransportClock (void);
+	static void UITickStub (void *pArg);
 
 private:
 	CActLED			m_ActLED;
@@ -282,7 +303,10 @@ private:
 
 	CPerfWorkers		m_Workers;
 	CInfeKtI2S		*m_pSound;
-	CArpSequencer		m_Seq;
+	CArpSequencer		m_Seq[PERF_PARTS];
+	TSeqOutCtx		m_SeqOutCtx[PERF_PARTS];
+	CDrumEngine		m_Drums;
+	CSongEngine		m_Song;
 	CEssenceUI		m_UI;
 	TUIState		m_UIState;
 
@@ -341,9 +365,13 @@ private:
 	CCopyDoubleTap		m_CopyTap;
 	unsigned		m_nToastTicks;
 	unsigned		m_nAutoModalUs;		// >0: auto-close encoder-opened modal after N us
-	int			m_nSeqHoldStep;		// -1 = none, 0..15 held step for long-press
+	int			m_nSeqHoldStep;		// -1 = none, 0..63 held step for long-press
 	unsigned		m_nSeqHoldUs;
 	boolean			m_bSeqHoldOpened;
+	int			m_nDrumHoldIns;		// -1 = none, 0..10 held drum inst for long-press
+	int			m_nDrumHoldStep;	// -1 = none, 0..63 held drum step for long-press
+	unsigned		m_nDrumHoldUs;
+	boolean			m_bDrumHoldOpened;
 	unsigned		m_nEditClockMs;
 	u8			m_NoteAuditionPart;
 	boolean			m_bNoteAuditionActive;
@@ -359,6 +387,18 @@ private:
 	unsigned		m_nMidiClkLastUs;
 	unsigned		m_nMidiClkAvgUs;
 	unsigned		m_nMidiClkCount;
+	TSeqLibEntry		*m_pSeqLib;
+	TSeqLibEntry		m_SeqPreviewBackup;
+	TDrumPattern		*m_pDrumLib;
+	TDrumPattern		m_DrumPreviewBackup;
+	TSong			*m_pSongLib;
+	TSong			m_SongPreviewBackup;
+	TSong			m_SongClipboard;
+	boolean			m_bHasSongClip;
+	int			m_nRollFingerID;
+	int			m_nFillFingerID;
+	unsigned		m_nLastTransportUs;
+	boolean			m_bInTransportPump;
 
 	static CKernel		*s_pThis;
 };

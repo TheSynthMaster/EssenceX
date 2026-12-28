@@ -659,15 +659,52 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 
 	if (State.Page == PageLive && State.pSong)
 	{
-		unsigned cntR = State.pSong->GetSong ().ucRowCount ? State.pSong->GetSong ().ucRowCount : 1u;
-		unsigned curR = State.pSong->GetCurrentRow ();
-		unsigned mm = State.pSong->GetLiveMuteMask ();
-		if (idx == 0)      { pLabel = "BPM";  val = (int) State.nBPM; minV = 40; maxV = 240; CString s; s.Format ("%u", State.nBPM); CopyStr (pValBuf, (const char *) s, 16); }
-		else if (idx == 1) { pLabel = T (K_SONG_ROW); val = (int) curR + 1; minV = 1; maxV = (int) cntR; CString s; s.Format ("%02u", curR + 1u); CopyStr (pValBuf, (const char *) s, 16); }
-		else if (idx == 2) { pLabel = "P1";   val = (mm & 1u) ? 0 : 1; maxV = 1; CopyStr (pValBuf, val ? "ON" : "MUTE", 16); }
-		else if (idx == 3) { pLabel = "P2";   val = (mm & 2u) ? 0 : 1; maxV = 1; CopyStr (pValBuf, val ? "ON" : "MUTE", 16); }
-		else if (idx == 4) { pLabel = "P3";   val = (mm & 4u) ? 0 : 1; maxV = 1; CopyStr (pValBuf, val ? "ON" : "MUTE", 16); }
-		else               { pLabel = "DRUM"; val = (mm & 16u) ? 0 : 1; maxV = 1; CopyStr (pValBuf, val ? "ON" : "MUTE", 16); }
+		if (idx < 4)
+		{
+			static const char *const s_CutLbl[4] = { "P1 CUT", "P2 CUT", "P3 CUT", "P4 CUT" };
+			pLabel = s_CutLbl[idx];
+			val = (int) State.cLiveCut[idx];
+			minV = -64; maxV = 63; bBipolar = TRUE;
+			FormatSigned (val, pValBuf, 16);
+		}
+		else if (idx == 4)
+		{
+			pLabel = "DJ FLT";
+			val = (int) State.cLiveDJFilter;
+			minV = -64; maxV = 63; bBipolar = TRUE;
+			CString s;
+			if (val == 0)     s = "OFF";
+			else if (val < 0) s.Format ("LP %d", -val);
+			else              s.Format ("HP %d", val);
+			CopyStr (pValBuf, (const char *) s, 16);
+		}
+		else
+		{
+			unsigned m = State.ucLiveEnc6Mode % 3u;
+			if (m == 0)
+			{
+				pLabel = "SPACE";
+				val = (int) State.ucLiveSpace;
+				minV = 0; maxV = 100; bBipolar = FALSE;
+				CString s; s.Format ("%u%%", (unsigned) State.ucLiveSpace);
+				CopyStr (pValBuf, (const char *) s, 16);
+			}
+			else if (m == 1)
+			{
+				pLabel = "DECAY";
+				val = (int) State.cLiveDecay;
+				minV = -64; maxV = 63; bBipolar = TRUE;
+				FormatSigned (val, pValBuf, 16);
+			}
+			else
+			{
+				pLabel = "BPM";
+				val = (int) State.nBPM;
+				minV = 40; maxV = 240; bBipolar = FALSE;
+				CString s; s.Format ("%u", State.nBPM);
+				CopyStr (pValBuf, (const char *) s, 16);
+			}
+		}
 		return;
 	}
 
@@ -1138,37 +1175,76 @@ void CEssenceUI::DrawLivePage (const TUIState &State)
 	unsigned curRep = Sg.GetCurrentRep () + 1u;
 	unsigned maxRep = (curR < cntR) ? song.Rows[curR].ucReps : 1u;
 
-	// Safe Stage Status Banner (NO destructive controls on LIVE page!)
-	m_pG->DrawRect (10, 48, 780, 56, bPlay ? COLOR2D (14, 34, 24) : COL_CARD_BG);
-	m_pG->DrawRectOutline (10, 48, 780, 56, bPlay ? COL_GREEN : COL_AMBER);
-	m_pG->DrawText (24, 58, COL_AMBER, song.Name);
+	// Band 1: Stage Status Banner + 4 Beat LEDs + Nudge/Tap + Transport (y = 46..90)
+	m_pG->DrawRect (10, 46, 780, 44, bPlay ? COLOR2D (14, 34, 24) : COL_CARD_BG);
+	m_pG->DrawRectOutline (10, 46, 780, 44, bPlay ? COL_GREEN : COL_AMBER);
+	m_pG->DrawText (18, 51, COL_AMBER, song.Name);
+
+	// 4 on-screen Beat LEDs (mirroring front-panel PERF/PATCH/VOICE/GLOBAL LED chaser)
+	for (unsigned b = 0; b < 4; b++)
+	{
+		int lx = 186 + (int) b * 28;
+		boolean bOn = (State.bLiveTransportPlaying && State.nLiveBeat == b);
+		T2DColor lc = (b == 0) ? COL_AMBER : COL_GREEN;
+		m_pG->DrawRect (lx, 52, 24, 11, bOn ? lc : COL_BG);
+		m_pG->DrawRectOutline (lx, 52, 24, 11, bOn ? lc : COL_BORDER);
+	}
+
 	CString stat;
 	if (maxRep == 0)
-		stat.Format ("%s %02u/%02u  |  %s INF  |  %u BPM", T (K_SONG_ROW), curR + 1u, cntR, T (K_SONG_LOOP), State.nBPM);
+		stat.Format ("R%02u/%02u  %s INF  %u BPM", curR + 1u, cntR, T (K_SONG_LOOP), State.nBPM);
 	else
-		stat.Format ("%s %02u/%02u  |  %s %u/%u  |  %u BPM", T (K_SONG_ROW), curR + 1u, cntR, T (K_SONG_REPS), curRep, maxRep, State.nBPM);
-	m_pG->DrawText (24, 80, bPlay ? COL_GREEN : COL_TXT_DIM, (const char *) stat);
+		stat.Format ("R%02u/%02u  %s %u/%u  %u BPM", curR + 1u, cntR, T (K_SONG_REPS), curRep, maxRep, State.nBPM);
+	m_pG->DrawText (18, 69, bPlay ? COL_GREEN : COL_TXT_DIM, (const char *) stat);
 
-	DrawPillButton (420, 56, 86, 40, T (K_SONG_PREV), FALSE, COL_CYAN);
-	DrawPillButton (514, 56, 94, 40, T (K_SONG_LOOP), Sg.IsRowLoop (), COL_AMBER);
-	DrawPillButton (616, 56, 86, 40, T (K_SONG_NEXT), FALSE, COL_CYAN);
-	DrawPillButton (710, 56, 72, 40, bPlay ? "STOP" : "PLAY", bPlay, COL_GREEN);
+	// Nudge - / TAP / Nudge +
+	DrawPillButton (310, 51, 38, 34, "-",   State.nLiveNudgeDir < 0, COL_AMBER);
+	DrawPillButton (352, 51, 58, 34, "TAP", FALSE, COL_CYAN);
+	DrawPillButton (414, 51, 38, 34, "+",   State.nLiveNudgeDir > 0, COL_AMBER);
 
-	// Section Pads (Quantized Jump - 8 large pads)
-	m_pG->DrawText (14, 114, COL_TXT_DIM, T (K_LIVE_SECTIONS));
+	// Transport
+	DrawPillButton (460, 51, 74, 34, T (K_SONG_PREV), FALSE, COL_CYAN);
+	DrawPillButton (538, 51, 78, 34, T (K_SONG_LOOP), Sg.IsRowLoop (), COL_AMBER);
+	DrawPillButton (620, 51, 74, 34, T (K_SONG_NEXT), FALSE, COL_CYAN);
+	DrawPillButton (698, 51, 86, 34, bPlay ? "STOP" : "PLAY", bPlay, COL_GREEN);
+
+	// Band 2: Section label + Live Transpose + Encoder [6] Macro switch + Bank < / > (y = 96..122)
+	m_pG->DrawText (14, 102, COL_TXT_DIM, T (K_LIVE_SECTIONS));
+
+	int curTr = Sg.GetLiveTranspose ();
+	int tgtTr = Sg.GetTargetLiveTranspose ();
+	boolean bTrPend = Sg.HasPendingLiveTranspose ();
+	char tb1[12], tb2[12];
+	FormatSigned (curTr, tb1, sizeof (tb1));
+	FormatSigned (tgtTr, tb2, sizeof (tb2));
+	CString trTxt;
+	if (bTrPend) trTxt.Format ("TR %s>%s", tb1, tb2);
+	else         trTxt.Format ("TR %s", tb1);
+	DrawPillButton (146, 96, 56,  26, "-12", FALSE, COL_CYAN);
+	DrawPillButton (206, 96, 48,  26, "-1",  FALSE, COL_CYAN);
+	DrawPillButton (258, 96, 132, 26, (const char *) trTxt, (curTr != 0 || bTrPend), bTrPend ? COL_AMBER : COL_CYAN);
+	DrawPillButton (394, 96, 48,  26, "+1",  FALSE, COL_CYAN);
+	DrawPillButton (446, 96, 56,  26, "+12", FALSE, COL_CYAN);
+
+	static const char *const s_E6Lbl[3] = { "[6] SPACE", "[6] DECAY", "[6] BPM" };
+	boolean bE6Active = (State.ucLiveSpace > 0 || State.cLiveDecay != 0);
+	DrawPillButton (512, 96, 140, 26, s_E6Lbl[State.ucLiveEnc6Mode % 3u], bE6Active, (State.ucLiveEnc6Mode == 2) ? COL_AMBER : COL_CYAN);
+
 	unsigned top = (State.nLiveTopRow < cntR) ? State.nLiveTopRow : 0u;
 	if (cntR > 8u)
 	{
-		DrawPillButton (660, 110, 60, 22, "<", top > 0, COL_CYAN);
-		DrawPillButton (728, 110, 60, 22, ">", top + 8u < cntR, COL_CYAN);
+		DrawPillButton (660, 96, 60, 26, "<", top > 0, COL_CYAN);
+		DrawPillButton (728, 96, 62, 26, ">", top + 8u < cntR, COL_CYAN);
 	}
+
+	// Band 3: 8 Quantized Section Jump Pads (2x4, y = 126..224, full 189x46 size)
 	for (unsigned i = 0; i < 8; i++)
 	{
 		unsigned rIdx = top + i;
 		unsigned col = i % 4;
 		unsigned row = i / 4;
 		int px = 10 + (int) col * 197;
-		int py = 136 + (int) row * 54;
+		int py = 126 + (int) row * 52;
 		if (rIdx >= cntR)
 		{
 			m_pG->DrawRect (px, py, 189, 46, COLOR2D (16, 18, 22));
@@ -1186,44 +1262,80 @@ void CEssenceUI::DrawLivePage (const TUIState &State)
 		m_pG->DrawText (px + 12, py + 8, (bNow || bQ) ? COL_BG : COL_TXT, (const char *) l1);
 		CString l2;
 		char tb[12];
-		FormatSigned ((int) rw.cTranspose, tb, sizeof (tb));
+		FormatSigned ((int) rw.cTranspose + curTr, tb, sizeof (tb));
 		static const char *const s_Blk[5] = { "ALL", "1-16", "17-32", "33-48", "49-64" };
 		l2.Format ("%s  TR%s", s_Blk[rw.ucBlock % 5u], tb);
 		m_pG->DrawText (px + 12, py + 26, (bNow || bQ) ? COL_BG : COL_TXT_DIM, (const char *) l2);
 	}
 
-	// 5 Large LIVE MUTE pads (P1..P4 + DRUM)
-	m_pG->DrawText (14, 248, COL_TXT_DIM, T (K_LIVE_MUTE));
+	// Band 4: 6 Live Mute Pads (P1 | P2 | P3 | P4 | BD | DRUM) + M.QNT (y = 234..288)
 	unsigned mm = Sg.GetLiveMuteMask ();
-	static const char *const s_MLbl[5] = { "P1", "P2", "P3", "P4", "DRUM" };
-	for (unsigned i = 0; i < 5; i++)
+	unsigned pm = Sg.GetPendingMuteToggle ();
+	static const unsigned s_PadBit[6] = { 0, 1, 2, 3, 5, 4 };
+	static const char *const s_PadLbl[6] = { "P1", "P2", "P3", "P4", "BD", "DRUM" };
+	for (unsigned i = 0; i < 6; i++)
 	{
-		boolean bMuted = (mm & (1u << i)) != 0;
-		int mx = 10 + (int) i * 158;
-		m_pG->DrawRect (mx, 268, 148, 42, bMuted ? COL_CARD_BG : (i == 4 ? COL_AMBER : COL_GREEN));
-		m_pG->DrawRectOutline (mx, 268, 148, 42, bMuted ? COL_RED : (i == 4 ? COL_AMBER : COL_GREEN));
-		m_pG->DrawText (mx + 74, 281, bMuted ? COL_RED : COL_BG, s_MLbl[i], C2DGraphics::AlignCenter);
+		unsigned bit = s_PadBit[i];
+		boolean bMuted = (mm & (1u << bit)) != 0;
+		boolean bArmed = (pm & (1u << bit)) != 0;
+		int mx = 10 + (int) i * 114;
+		T2DColor baseCol = (i == 4) ? COL_RED : ((i == 5) ? COL_AMBER : COL_GREEN);
+		T2DColor bgCol   = bMuted ? COL_CARD_BG : baseCol;
+		T2DColor outCol  = bArmed ? COL_AMBER : (bMuted ? COL_RED : baseCol);
+		m_pG->DrawRect (mx, 234, 108, 54, bgCol);
+		m_pG->DrawRectOutline (mx, 234, 108, 54, outCol);
+		if (bArmed) m_pG->DrawRectOutline (mx + 1, 235, 106, 52, COL_AMBER);
+		m_pG->DrawText (mx + 54, 244, bMuted ? (bArmed ? COL_AMBER : COL_RED) : COL_BG, s_PadLbl[i], C2DGraphics::AlignCenter);
+
+		CString sub;
+		if (bArmed)
+		{
+			sub = bMuted ? "->ON" : "->MUTE";
+		}
+		else if (i < 4 && State.cLiveCut[i] != 0)
+		{
+			char cb[12];
+			FormatSigned ((int) State.cLiveCut[i], cb, sizeof (cb));
+			sub.Format ("CUT %s", cb);
+		}
+		else
+		{
+			sub = bMuted ? "MUTE" : "ON";
+		}
+		m_pG->DrawText (mx + 54, 264, bArmed ? COL_AMBER : (bMuted ? COL_RED : COL_BG), (const char *) sub, C2DGraphics::AlignCenter);
 	}
 
-	// Bottom Momentary Build-up / Performance FX Row: ROLL (1/4..1/32) | QNT/FREE | FILL
+	boolean bMQ = Sg.IsMuteQuantized ();
+	m_pG->DrawRect (696, 234, 94, 54, bMQ ? COL_AMBER : COL_CARD_BG);
+	m_pG->DrawRectOutline (696, 234, 94, 54, bMQ ? COL_AMBER : COL_BORDER);
+	m_pG->DrawText (743, 244, bMQ ? COL_BG : COL_TXT, "M.QNT", C2DGraphics::AlignCenter);
+	m_pG->DrawText (743, 264, bMQ ? COL_BG : COL_TXT_DIM, bMQ ? "BAR" : "NOW", C2DGraphics::AlignCenter);
+
+	// Band 5: Momentary Performance FX Row: ROLL | QNT | FILL | RST FX (y = 298..358)
 	boolean bRoll     = Sg.IsRollActive ();
 	boolean bRollWait = Sg.IsRollWaiting ();
 	boolean bRollRel  = Sg.IsRollReleasing ();
 	boolean bQnt      = Sg.IsRollQuantized ();
 	boolean bFill     = Sg.IsFillActive ();
 	boolean bFillWait = Sg.IsFillWaiting ();
+	boolean bRstWait  = Sg.IsResetFXWaiting ();
+	boolean bAnyLiveFX = (State.cLiveCut[0] != 0 || State.cLiveCut[1] != 0 || State.cLiveCut[2] != 0 ||
+			      State.cLiveCut[3] != 0 || State.cLiveDJFilter != 0 || State.ucLiveSpace > 0 ||
+			      State.cLiveDecay != 0 || curTr != 0 || bTrPend || (mm & SONG_MUTE_BD) != 0 || pm != 0);
+
 	static const char *const s_RollLbl[4] = { "1/4", "1/8", "1/16", "1/32" };
 	CString rollTxt;
 	if (bRollWait)     rollTxt.Format ("%s  QNT...", T (K_LIVE_ROLL));
 	else if (bRollRel) rollTxt.Format ("%s  %s...", T (K_LIVE_ROLL), s_RollLbl[Sg.GetRollStage () & 3u]);
 	else if (bRoll)    rollTxt.Format ("%s  %s", T (K_LIVE_ROLL), s_RollLbl[Sg.GetRollStage () & 3u]);
 	else               rollTxt.Format ("%s  (HOLD)", T (K_LIVE_ROLL));
-	DrawPillButton (10,  318, 286, 46, (const char *) rollTxt, bRoll, (bRollWait || bRollRel) ? COL_AMBER : COL_RED);
-	DrawPillButton (304, 318, 90,  46, bQnt ? "QNT" : "FREE", bQnt, COL_AMBER);
+	DrawPillButton (10,  298, 256, 60, (const char *) rollTxt, bRoll, (bRollWait || bRollRel) ? COL_AMBER : COL_RED);
+	DrawPillButton (274, 298, 86,  60, bQnt ? "QNT" : "FREE", bQnt, COL_AMBER);
 	CString fillTxt;
 	if (bFillWait) fillTxt.Format ("%s  QNT...", T (K_LIVE_FILL));
 	else           fillTxt = T (K_LIVE_FILL);
-	DrawPillButton (406, 318, 384, 46, (const char *) fillTxt, bFill, bFillWait ? COL_AMBER : COL_CYAN);
+	DrawPillButton (368, 298, 266, 60, (const char *) fillTxt, bFill, bFillWait ? COL_AMBER : COL_CYAN);
+	DrawPillButton (642, 298, 148, 60, bRstWait ? "RST QNT..." : "RST FX", (bRstWait || bAnyLiveFX), bRstWait ? COL_AMBER : COL_GREEN);
 }
 
 void CEssenceUI::DrawHomePage (const TUIState &State)
@@ -3691,7 +3803,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v11.1");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v11.5");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -4851,26 +4963,57 @@ int CEssenceUI::HandleStripEncoder (TUIState &State, unsigned nEncIdx, int nDelt
 
 	if (State.Page == PageLive && State.pSong)
 	{
-		if (nEncIdx == 0 && State.pSeq)
+		if (nEncIdx < 4)
 		{
-			int bpm = (int) State.nBPM + nDelta;
-			if (bpm < 40) bpm = 40;
-			if (bpm > 240) bpm = 240;
-			State.nBPM = (unsigned) bpm;
-			State.pSeq->SetBPM ((unsigned) bpm);
-			if (State.pDrums) State.pDrums->SetBPM ((unsigned) bpm);
-			return UIActRedraw;
+			int v = (int) State.cLiveCut[nEncIdx] + nDelta * 2;
+			if (v < -64) v = -64;
+			if (v >  63) v =  63;
+			State.cLiveCut[nEncIdx] = (s8) v;
+			outByte = nEncIdx;
+			outVal  = v;
+			return UIActLiveCutChanged;
 		}
-		if (nEncIdx == 1)
+		if (nEncIdx == 4)
 		{
-			if (nDelta > 0) State.pSong->NextRow ();
-			else            State.pSong->PrevRow ();
-			return UIActRedraw;
+			int v = (int) State.cLiveDJFilter + nDelta * 2;
+			if (v < -64) v = -64;
+			if (v >  63) v =  63;
+			State.cLiveDJFilter = (s8) v;
+			outVal = v;
+			return UIActLiveDJFilterChanged;
 		}
-		if (nEncIdx == 2) { State.pSong->ToggleLiveMute (0); return UIActRedraw; }
-		if (nEncIdx == 3) { State.pSong->ToggleLiveMute (1); return UIActRedraw; }
-		if (nEncIdx == 4) { State.pSong->ToggleLiveMute (2); return UIActRedraw; }
-		if (nEncIdx == 5) { State.pSong->ToggleLiveMute (4); return UIActRedraw; }
+		if (nEncIdx == 5)
+		{
+			unsigned m = State.ucLiveEnc6Mode % 3u;
+			if (m == 0)
+			{
+				int v = (int) State.ucLiveSpace + nDelta * 3;
+				if (v < 0) v = 0;
+				if (v > 100) v = 100;
+				State.ucLiveSpace = (u8) v;
+				outVal = v;
+				return UIActLiveSpaceChanged;
+			}
+			if (m == 1)
+			{
+				int v = (int) State.cLiveDecay + nDelta * 2;
+				if (v < -64) v = -64;
+				if (v >  63) v =  63;
+				State.cLiveDecay = (s8) v;
+				outVal = v;
+				return UIActLiveDecayChanged;
+			}
+			if (State.pSeq)
+			{
+				int bpm = (int) State.nBPM + nDelta;
+				if (bpm < 40) bpm = 40;
+				if (bpm > 240) bpm = 240;
+				State.nBPM = (unsigned) bpm;
+				State.pSeq->SetBPM ((unsigned) bpm);
+				if (State.pDrums) State.pDrums->SetBPM ((unsigned) bpm);
+				return UIActRedraw;
+			}
+		}
 		return UIActNone;
 	}
 
@@ -5884,7 +6027,7 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		return UIActNone;
 	}
 
-	// Contextual 6-encoder strip [1]..[6] (touch-to-select + direct horizontal bar drag!)
+	// Contextual 6-encoder strip [1]..[6] (touch-to-zero on LIVE; direct bar drag elsewhere!)
 	if (nY >= 374 && nY <= 432)
 	{
 		for (unsigned i = 0; i < 6; i++)
@@ -5893,6 +6036,26 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			if (nX >= ex && nX <= ex + 128)
 			{
 				State.nSelectedKnob = (int) i;
+				if (State.Page == PageLive && State.pSong)
+				{
+					if (i < 4)
+					{
+						State.cLiveCut[i] = 0;
+						outByte = (int) i;
+						outVal  = 0;
+						return UIActLiveCutChanged;
+					}
+					if (i == 4)
+					{
+						State.cLiveDJFilter = 0;
+						outVal = 0;
+						return UIActLiveDJFilterChanged;
+					}
+					unsigned m = State.ucLiveEnc6Mode % 3u;
+					if (m == 0) { State.ucLiveSpace = 0; outVal = 0; return UIActLiveSpaceChanged; }
+					if (m == 1) { State.cLiveDecay = 0;  outVal = 0; return UIActLiveDecayChanged; }
+					return UIActRedraw;
+				}
 				const TKnobDef *pCtx = GetCtxKnobs (State);
 				const TKnobDef *pK = pCtx ? pCtx : GetPageKnobs (State.Page);
 				if (pK != 0)
@@ -6887,27 +7050,41 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 	{
 		CSongEngine &Sg = *State.pSong;
 		unsigned cntR = Sg.GetSong ().ucRowCount ? Sg.GetSong ().ucRowCount : 1u;
-		if (nY >= 56 && nY <= 96)
+		// Band 1: Nudge - / TAP / Nudge + / Transport
+		if (nY >= 51 && nY <= 85)
 		{
-			if (nX >= 420 && nX <= 506) { Sg.PrevRow (); return UIActRedraw; }
-			if (nX >= 514 && nX <= 608) { Sg.ToggleRowLoop (); return UIActRedraw; }
-			if (nX >= 616 && nX <= 702) { Sg.NextRow (); return UIActRedraw; }
-			if (nX >= 710 && nX <= 782) return UIActSongPlay;
+			if (nX >= 310 && nX <= 348) { outVal = -1; return UIActLiveNudgeStart; }
+			if (nX >= 352 && nX <= 410) return UIActLiveTapTempo;
+			if (nX >= 414 && nX <= 452) { outVal = 1;  return UIActLiveNudgeStart; }
+			if (nX >= 460 && nX <= 534) { Sg.PrevRow (); return UIActRedraw; }
+			if (nX >= 538 && nX <= 616) { Sg.ToggleRowLoop (); return UIActRedraw; }
+			if (nX >= 620 && nX <= 694) { Sg.NextRow (); return UIActRedraw; }
+			if (nX >= 698 && nX <= 784) return UIActSongPlay;
 		}
-		if (cntR > 8u && nY >= 110 && nY <= 132)
+		// Band 2: Live Transpose / [6] Macro switch / Section bank < >
+		if (nY >= 96 && nY <= 122)
 		{
-			if (nX >= 660 && nX <= 720 && State.nLiveTopRow > 0) { State.nLiveTopRow = (State.nLiveTopRow >= 8u) ? State.nLiveTopRow - 8u : 0u; return UIActRedraw; }
-			if (nX >= 728 && nX <= 788 && State.nLiveTopRow + 8u < cntR) { State.nLiveTopRow += 8u; return UIActRedraw; }
+			if (nX >= 146 && nX <= 202) { outVal = -12; return UIActLiveTranspose; }
+			if (nX >= 206 && nX <= 254) { outVal = -1;  return UIActLiveTranspose; }
+			if (nX >= 258 && nX <= 390) { outVal = 999; return UIActLiveTranspose; }
+			if (nX >= 394 && nX <= 442) { outVal = 1;   return UIActLiveTranspose; }
+			if (nX >= 446 && nX <= 502) { outVal = 12;  return UIActLiveTranspose; }
+			if (nX >= 512 && nX <= 652) { State.ucLiveEnc6Mode = (u8) ((State.ucLiveEnc6Mode + 1u) % 3u); return UIActRedraw; }
+			if (cntR > 8u)
+			{
+				if (nX >= 660 && nX <= 720 && State.nLiveTopRow > 0) { State.nLiveTopRow = (State.nLiveTopRow >= 8u) ? State.nLiveTopRow - 8u : 0u; return UIActRedraw; }
+				if (nX >= 728 && nX <= 790 && State.nLiveTopRow + 8u < cntR) { State.nLiveTopRow += 8u; return UIActRedraw; }
+			}
 		}
-		// 8 Section pads (quantized jump)
-		if (nY >= 136 && nY <= 236)
+		// Band 3: 8 Section pads (quantized jump)
+		if (nY >= 126 && nY <= 224)
 		{
 			for (unsigned i = 0; i < 8; i++)
 			{
 				unsigned col = i % 4;
 				unsigned row = i / 4;
 				unsigned px = 10 + col * 197;
-				unsigned py = 136 + row * 54;
+				unsigned py = 126 + row * 52;
 				if (nX >= px && nX <= px + 189 && nY >= py && nY <= py + 46)
 				{
 					unsigned rIdx = State.nLiveTopRow + i;
@@ -6915,21 +7092,24 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 				}
 			}
 		}
-		// 5 Live Mute pads
-		if (nY >= 268 && nY <= 310)
+		// Band 4: 6 Live Mute pads (P1..P4, BD, DRUM) + M.QNT
+		if (nY >= 234 && nY <= 288)
 		{
-			for (unsigned i = 0; i < 5; i++)
+			static const int s_PadBit[6] = { 0, 1, 2, 3, 5, 4 };
+			for (unsigned i = 0; i < 6; i++)
 			{
-				unsigned mx = 10 + i * 158;
-				if (nX >= mx && nX <= mx + 148) { outByte = (int) i; return UIActLiveMute; }
+				unsigned mx = 10 + i * 114;
+				if (nX >= mx && nX <= mx + 108) { outByte = s_PadBit[i]; return UIActLiveMute; }
 			}
+			if (nX >= 696 && nX <= 790) { Sg.ToggleMuteQuant (); return UIActRedraw; }
 		}
-		// Momentary ROLL | QNT/FREE | FILL
-		if (nY >= 318 && nY <= 364)
+		// Band 5: Momentary ROLL | QNT/FREE | FILL | RST FX
+		if (nY >= 298 && nY <= 358)
 		{
-			if (nX >= 10 && nX <= 296)  return UIActLiveRollDown;
-			if (nX >= 304 && nX <= 394) { Sg.ToggleRollQuant (); return UIActRedraw; }
-			if (nX >= 406 && nX <= 790) return UIActLiveFillDown;
+			if (nX >= 10 && nX <= 266)  return UIActLiveRollDown;
+			if (nX >= 274 && nX <= 360) { Sg.ToggleRollQuant (); return UIActRedraw; }
+			if (nX >= 368 && nX <= 634) return UIActLiveFillDown;
+			if (nX >= 642 && nX <= 790) return UIActLiveResetFX;
 		}
 		return UIActNone;
 	}

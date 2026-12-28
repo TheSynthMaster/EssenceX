@@ -25,7 +25,14 @@ CSongEngine::CSongEngine (void)
 	m_nSlipNextRow (0),
 	m_bReleaseDropWait (FALSE),
 	m_bFillApplied (FALSE),
-	m_nFillRow (0)
+	m_nFillRow (0),
+	m_bMuteQuant (FALSE),
+	m_nPendingMuteToggle (0),
+	m_cLiveTranspose (0),
+	m_cPendingLiveTr (0),
+	m_bLiveTrPending (FALSE),
+	m_bResetFXArmed (FALSE),
+	m_bResetFXFired (FALSE)
 {
 	for (unsigned i = 0; i < 4; i++) m_nRollAnchorSeq[i] = 0;
 	InitDemoSong ();
@@ -161,19 +168,28 @@ static void BuildGenreSong (TSong &s, unsigned idx)
 	s.Rows[0].cDrumPat   = dIntro;
 	s.Rows[0].ucReps     = 2;
 	s.Rows[0].ucBPM      = g.bpm;
+	s.Rows[0].cFillMel[0] = mB;
+	s.Rows[0].cFillMel[3] = mP;
+	s.Rows[0].cFillDrum   = dBreak;
 
 	// Row 2: BASS IN — Bass + Stab + Intro Drum
 	s.Rows[1].cMelPat[0] = mB;
 	s.Rows[1].cMelPat[1] = mS;
 	s.Rows[1].cDrumPat   = dIntro;
 	s.Rows[1].ucReps     = 2;
+	s.Rows[1].cFillMel[3] = mP;
+	s.Rows[1].cFillDrum   = dBreak;
 
 	// Row 3: GROOVE — Bass + Stab + Pad + Main Drum
+	s8 dFillGroove = (idx == 4u) ? dPeak : dBreak; // Electro 808 peak has 3-tom walkdown
 	s.Rows[2].cMelPat[0] = mB;
 	s.Rows[2].cMelPat[1] = mS;
 	s.Rows[2].cMelPat[3] = mP;
 	s.Rows[2].cDrumPat   = dMain;
 	s.Rows[2].ucReps     = 4;
+	s.Rows[2].cFillMel[2] = mL;
+	s.Rows[2].cFillMel[3] = mP;
+	s.Rows[2].cFillDrum   = dFillGroove;
 
 	// Row 4: HOOK / LIFT — Bass + Stab + Lead + Main Drum
 	s.Rows[3].cMelPat[0] = mB;
@@ -182,6 +198,8 @@ static void BuildGenreSong (TSong &s, unsigned idx)
 	s.Rows[3].cDrumPat   = dMain;
 	s.Rows[3].ucReps     = 2;
 	s.Rows[3].cTranspose = g.liftTr;
+	s.Rows[3].cFillMel[3] = mP;
+	s.Rows[3].cFillDrum   = dBreak;
 
 	// Row 5: BREAKDOWN — Stab + Lead + Pad + Break Drum (Bass muted)
 	s.Rows[4].cMelPat[0] = mB;
@@ -192,6 +210,8 @@ static void BuildGenreSong (TSong &s, unsigned idx)
 	s.Rows[4].ucReps     = 2;
 	s.Rows[4].cTranspose = g.brkTr;
 	s.Rows[4].ucMuteMask = SONG_MUTE_P1;
+	s.Rows[4].cFillMel[3] = mP;
+	s.Rows[4].cFillDrum   = -1; // AUTO FILL adds tom walkdown + snare ratchet crescendo
 
 	// Row 6: BUILD — Bass + Stab + Pad + Break Drum (w/ end build)
 	s.Rows[5].cMelPat[0] = mB;
@@ -199,6 +219,9 @@ static void BuildGenreSong (TSong &s, unsigned idx)
 	s.Rows[5].cMelPat[3] = mP;
 	s.Rows[5].cDrumPat   = dBreak;
 	s.Rows[5].ucReps     = 2;
+	s.Rows[5].cFillMel[2] = mL;
+	s.Rows[5].cFillMel[3] = mP;
+	s.Rows[5].cFillDrum   = -1; // AUTO FILL ascending snare/tom build into Drop
 
 	// Row 7: DROP PEAK — All 4 melodic parts + Peak Drum
 	s.Rows[6].cMelPat[0] = mB;
@@ -207,11 +230,15 @@ static void BuildGenreSong (TSong &s, unsigned idx)
 	s.Rows[6].cMelPat[3] = mP;
 	s.Rows[6].cDrumPat   = dPeak;
 	s.Rows[6].ucReps     = 4;
+	s.Rows[6].cFillMel[3] = mP;
+	s.Rows[6].cFillDrum   = (idx == 4u) ? (s8) -1 : dBreak;
 
 	// Row 8: DJ OUTRO — Bass + Intro Drum before looping back to Row 1
 	s.Rows[7].cMelPat[0] = mB;
 	s.Rows[7].cDrumPat   = dIntro;
 	s.Rows[7].ucReps     = 2;
+	s.Rows[7].cFillMel[1] = mS;
+	s.Rows[7].cFillDrum   = dBreak;
 }
 
 void CSongEngine::InitGenreSongs (TSong *pLib)
@@ -342,6 +369,98 @@ void CSongEngine::PrevRow (void)
 	m_nJumpRow = (int) ((base + m_Song.ucRowCount - 1u) % m_Song.ucRowCount);
 }
 
+void CSongEngine::TriggerLiveMutePad (unsigned nBit, boolean bAnyTransportPlaying)
+{
+	unsigned mask = (1u << (nBit & 7u)) & 0x3Fu;
+	if (m_bMuteQuant && (m_bPlaying || bAnyTransportPlaying))
+	{
+		m_nPendingMuteToggle ^= mask;
+		m_nPendingMuteToggle &= 0x3Fu;
+	}
+	else
+	{
+		m_nLiveMuteMask ^= mask;
+		m_nLiveMuteMask &= 0x3Fu;
+		m_nPendingMuteToggle &= ~mask;
+	}
+}
+
+void CSongEngine::SetLiveTransposeTarget (int nSemis, CArpSequencer pSeq[4], const TSeqLibEntry *pSeqLib)
+{
+	if (nSemis < -24) nSemis = -24;
+	if (nSemis > 24)  nSemis = 24;
+	if (IsRollQuantized () && m_bPlaying)
+	{
+		m_cPendingLiveTr = (s8) nSemis;
+		m_bLiveTrPending = (m_cPendingLiveTr != m_cLiveTranspose);
+	}
+	else
+	{
+		m_cLiveTranspose = (s8) nSemis;
+		m_cPendingLiveTr = (s8) nSemis;
+		m_bLiveTrPending = FALSE;
+		RefreshLiveTranspose (pSeq, pSeqLib);
+	}
+}
+
+void CSongEngine::RefreshLiveTranspose (CArpSequencer pSeq[4], const TSeqLibEntry *pSeqLib)
+{
+	if (!pSeq) return;
+	if (m_bPlaying && m_nCurRow < m_Song.ucRowCount && pSeqLib)
+	{
+		const TSongRow &r = m_Song.Rows[m_nCurRow];
+		for (unsigned p = 0; p < 4; p++)
+		{
+			s8 pat = (m_bFillApplied && r.cFillMel[p] >= 0) ? r.cFillMel[p] : r.cMelPat[p];
+			if (pat >= 0 && (unsigned) pat < SEQ_LIB_TOTAL_COUNT && pSeqLib[(unsigned) pat].ucUsed)
+			{
+				int bn = (int) pSeqLib[(unsigned) pat].ucBaseNote + (int) r.cTranspose + (int) m_cLiveTranspose;
+				if (bn < 0) bn = 0;
+				if (bn > 127) bn = 127;
+				pSeq[p].SetBaseNote ((u8) bn);
+			}
+		}
+	}
+	else
+	{
+		int bn = 48 + (int) m_cLiveTranspose;
+		if (bn < 0) bn = 0;
+		if (bn > 127) bn = 127;
+		for (unsigned p = 0; p < 4; p++) pSeq[p].SetBaseNote ((u8) bn);
+	}
+}
+
+void CSongEngine::ResetLivePerfState (CArpSequencer pSeq[4], CDrumEngine &Drums, const TSeqLibEntry *pSeqLib)
+{
+	m_bResetFXArmed = FALSE;
+	m_bResetFXFired = FALSE;
+	m_nPendingMuteToggle = 0u;
+	m_cLiveTranspose = 0;
+	m_cPendingLiveTr = 0;
+	m_bLiveTrPending = FALSE;
+	m_nLiveMuteMask = (m_bPlaying && m_nCurRow < m_Song.ucRowCount)
+		? (m_Song.Rows[m_nCurRow].ucMuteMask & 0x1Fu)
+		: 0u;
+	Drums.SetMuteBD (FALSE);
+	RefreshLiveTranspose (pSeq, pSeqLib);
+}
+
+unsigned CSongEngine::GetCurrentBeat (unsigned nBPM, const CArpSequencer pSeq[4], const CDrumEngine &Drums) const
+{
+	if (m_bPlaying)
+	{
+		unsigned nBeatUs = EssenceStepUs (nBPM ? nBPM : 120u, 2u) * 4u;
+		return nBeatUs ? ((m_nRowAccumUs / nBeatUs) & 3u) : 0u;
+	}
+	if (Drums.IsPlaying ()) return (Drums.GetCurrentStep () / 4u) & 3u;
+	if (pSeq)
+	{
+		for (unsigned p = 0; p < 4; p++)
+			if (pSeq[p].IsPlaying ()) return (pSeq[p].GetCurrentStep () / 4u) & 3u;
+	}
+	return 0u;
+}
+
 void CSongEngine::UpdateAllEngines (unsigned nUs, CArpSequencer pSeq[4], CDrumEngine &Drums, sy_synth *pSynths[4])
 {
 	for (unsigned p = 0; p < 4; p++)
@@ -353,11 +472,34 @@ void CSongEngine::UpdateAllEngines (unsigned nUs, CArpSequencer pSeq[4], CDrumEn
 
 void CSongEngine::AdvanceSlipClock (unsigned nUs, unsigned nBarUs)
 {
+	unsigned nBeatUs = nBarUs >> 2;
+	unsigned prevBeat = nBeatUs ? (m_nRowAccumUs / nBeatUs) : 0u;
 	m_nRowAccumUs += nUs;
+	unsigned curBeat = nBeatUs ? (m_nRowAccumUs / nBeatUs) : 0u;
+	if (m_bResetFXArmed && curBeat != prevBeat)
+	{
+		m_bResetFXArmed = FALSE;
+		m_bResetFXFired = TRUE;
+	}
 	while (m_nRowAccumUs >= nBarUs)
 	{
 		m_nRowAccumUs -= nBarUs;
 		m_nBarInRow++;
+		if (m_bResetFXArmed)
+		{
+			m_bResetFXArmed = FALSE;
+			m_bResetFXFired = TRUE;
+		}
+		if (m_nPendingMuteToggle != 0u)
+		{
+			m_nLiveMuteMask = (m_nLiveMuteMask ^ m_nPendingMuteToggle) & 0x3Fu;
+			m_nPendingMuteToggle = 0u;
+		}
+		if (m_bLiveTrPending)
+		{
+			m_cLiveTranspose = m_cPendingLiveTr;
+			m_bLiveTrPending = FALSE;
+		}
 		if (m_bPlaying && (m_bRoll || m_bRollApplied || m_bReleaseDropWait) && m_Song.ucRowCount > 0)
 		{
 			const TSongRow &curR = m_Song.Rows[m_nCurRow];
@@ -389,31 +531,90 @@ void CSongEngine::ApplyFillLoad (unsigned nRow, CArpSequencer pSeq[4], CDrumEngi
 	{
 		boolean bRowOK = pSeqLib && r.cMelPat[p] >= 0 && (unsigned) r.cMelPat[p] < SEQ_LIB_TOTAL_COUNT &&
 				 pSeqLib[(unsigned) r.cMelPat[p]].ucUsed;
-		if (!bRowOK) { pSeq[p].SetFillAuto (FALSE); continue; }
-		boolean bFillOK = r.cFillMel[p] >= 0 && (unsigned) r.cFillMel[p] < SEQ_LIB_TOTAL_COUNT &&
+		boolean bFillOK = pSeqLib && r.cFillMel[p] >= 0 && (unsigned) r.cFillMel[p] < SEQ_LIB_TOTAL_COUNT &&
 				  pSeqLib[(unsigned) r.cFillMel[p]].ucUsed;
-		pSeq[p].SetFillAuto (bFill && !bFillOK);
-		if (!bFillOK) continue;
 		boolean bAudible = (m_nLiveMuteMask & (1u << p)) == 0;
-		const TSeqLibEntry &e = pSeqLib[bFill ? (unsigned) r.cFillMel[p] : (unsigned) r.cMelPat[p]];
-		int bn = (int) e.ucBaseNote + (int) r.cTranspose;
-		if (bn < 0) bn = 0;
-		if (bn > 127) bn = 127;
-		pSeq[p].LoadSliceAndSync (e, sliceOff, sliceLen, nBPM, (u8) bn, bSync ? FALSE : bAudible);
-		if (bSync && bAudible) pSeq[p].SyncPlayInPhase (pSynths ? pSynths[p] : 0, TRUE, nRowTotalUs);
+		if (bFill)
+		{
+			if (bFillOK)
+			{
+				pSeq[p].SetFillAuto (FALSE);
+				const TSeqLibEntry &e = pSeqLib[(unsigned) r.cFillMel[p]];
+				int bn = (int) e.ucBaseNote + (int) r.cTranspose + (int) m_cLiveTranspose;
+				if (bn < 0) bn = 0;
+				if (bn > 127) bn = 127;
+				pSeq[p].LoadSliceAndSync (e, sliceOff, sliceLen, nBPM, (u8) bn, bSync ? FALSE : bAudible);
+				if (bSync && bAudible) pSeq[p].SyncPlayInPhase (pSynths ? pSynths[p] : 0, TRUE, nRowTotalUs);
+			}
+			else if (bRowOK)
+			{
+				pSeq[p].SetFillAuto (TRUE);
+			}
+			else
+			{
+				pSeq[p].SetFillAuto (FALSE);
+			}
+		}
+		else
+		{
+			pSeq[p].SetFillAuto (FALSE);
+			if (bFillOK)
+			{
+				if (bRowOK)
+				{
+					const TSeqLibEntry &e = pSeqLib[(unsigned) r.cMelPat[p]];
+					int bn = (int) e.ucBaseNote + (int) r.cTranspose + (int) m_cLiveTranspose;
+					if (bn < 0) bn = 0;
+					if (bn > 127) bn = 127;
+					pSeq[p].LoadSliceAndSync (e, sliceOff, sliceLen, nBPM, (u8) bn, bSync ? FALSE : bAudible);
+					if (bSync && bAudible) pSeq[p].SyncPlayInPhase (pSynths ? pSynths[p] : 0, TRUE, nRowTotalUs);
+				}
+				else
+				{
+					pSeq[p].SetPlaying (FALSE, pSynths ? pSynths[p] : 0);
+				}
+			}
+		}
 	}
 
 	boolean bDrumRowOK = pDrumLib && r.cDrumPat >= 0 && (unsigned) r.cDrumPat < DR_LIB_TOTAL_COUNT &&
 			     pDrumLib[(unsigned) r.cDrumPat].ucUsed;
-	if (!bDrumRowOK) { Drums.SetFillAuto (FALSE); return; }
-	boolean bDFillOK = r.cFillDrum >= 0 && (unsigned) r.cFillDrum < DR_LIB_TOTAL_COUNT &&
+	boolean bDFillOK = pDrumLib && r.cFillDrum >= 0 && (unsigned) r.cFillDrum < DR_LIB_TOTAL_COUNT &&
 			   pDrumLib[(unsigned) r.cFillDrum].ucUsed;
-	Drums.SetFillAuto (bFill && !bDFillOK);
-	if (!bDFillOK) return;
 	boolean bDAudible = (m_nLiveMuteMask & SONG_MUTE_DRUM) == 0;
-	Drums.LoadSliceAndSync (pDrumLib[bFill ? (unsigned) r.cFillDrum : (unsigned) r.cDrumPat],
-				sliceOff, sliceLen, nBPM, bSync ? FALSE : bDAudible);
-	if (bSync && bDAudible) Drums.SyncPlayInPhase (TRUE, nRowTotalUs);
+	if (bFill)
+	{
+		if (bDFillOK)
+		{
+			Drums.SetFillAuto (FALSE);
+			Drums.LoadSliceAndSync (pDrumLib[(unsigned) r.cFillDrum], sliceOff, sliceLen, nBPM, bSync ? FALSE : bDAudible);
+			if (bSync && bDAudible) Drums.SyncPlayInPhase (TRUE, nRowTotalUs);
+		}
+		else if (bDrumRowOK)
+		{
+			Drums.SetFillAuto (TRUE);
+		}
+		else
+		{
+			Drums.SetFillAuto (FALSE);
+		}
+	}
+	else
+	{
+		Drums.SetFillAuto (FALSE);
+		if (bDFillOK)
+		{
+			if (bDrumRowOK)
+			{
+				Drums.LoadSliceAndSync (pDrumLib[(unsigned) r.cDrumPat], sliceOff, sliceLen, nBPM, bSync ? FALSE : bDAudible);
+				if (bSync && bDAudible) Drums.SyncPlayInPhase (TRUE, nRowTotalUs);
+			}
+			else
+			{
+				Drums.SetPlaying (FALSE);
+			}
+		}
+	}
 }
 
 void CSongEngine::ApplyRow (unsigned nRow, CArpSequencer pSeq[4], CDrumEngine &Drums,
@@ -422,7 +623,19 @@ void CSongEngine::ApplyRow (unsigned nRow, CArpSequencer pSeq[4], CDrumEngine &D
 {
 	if (nRow >= m_Song.ucRowCount) return;
 	const TSongRow &r = m_Song.Rows[nRow];
-	m_nLiveMuteMask = r.ucMuteMask & 0x1Fu;
+	unsigned keepBD = m_nLiveMuteMask & SONG_MUTE_BD;
+	m_nLiveMuteMask = (r.ucMuteMask & 0x1Fu) | keepBD;
+	if (m_nPendingMuteToggle != 0u)
+	{
+		m_nLiveMuteMask = (m_nLiveMuteMask ^ m_nPendingMuteToggle) & 0x3Fu;
+		m_nPendingMuteToggle = 0u;
+	}
+	if (m_bLiveTrPending)
+	{
+		m_cLiveTranspose = m_cPendingLiveTr;
+		m_bLiveTrPending = FALSE;
+	}
+	Drums.SetMuteBD ((m_nLiveMuteMask & SONG_MUTE_BD) != 0);
 	m_bSlipRowPending = FALSE;
 	m_nBarInRow = 0;
 	m_nRowAccumUs = nInitialElapsedUs;
@@ -445,7 +658,7 @@ void CSongEngine::ApplyRow (unsigned nRow, CArpSequencer pSeq[4], CDrumEngine &D
 		    pSeqLib[(unsigned) r.cMelPat[p]].ucUsed)
 		{
 			const TSeqLibEntry &e = pSeqLib[(unsigned) r.cMelPat[p]];
-			int bn = (int) e.ucBaseNote + (int) r.cTranspose;
+			int bn = (int) e.ucBaseNote + (int) r.cTranspose + (int) m_cLiveTranspose;
 			if (bn < 0) bn = 0;
 			if (bn > 127) bn = 127;
 			pSeq[p].LoadSliceAndSync (e, sliceOff, sliceLen, inoutBPM, (u8) bn, !bMuted);
@@ -489,6 +702,11 @@ void CSongEngine::Start (CArpSequencer pSeq[4], CDrumEngine &Drums,
 	m_bSlipRowPending = FALSE;
 	m_bReleaseDropWait = FALSE;
 	m_bFillApplied = FALSE;
+	m_nLiveMuteMask &= ~SONG_MUTE_BD;
+	m_nPendingMuteToggle = 0u;
+	m_bResetFXArmed = FALSE;
+	m_bResetFXFired = FALSE;
+	Drums.SetMuteBD (FALSE);
 	m_nRollStage = 0;
 	m_nRollAccumUs = 0;
 	m_nCurRow = (nStartRow < m_Song.ucRowCount) ? nStartRow : 0u;
@@ -510,6 +728,9 @@ void CSongEngine::Stop (CArpSequencer pSeq[4], CDrumEngine &Drums, sy_synth *pSy
 	m_bSlipRowPending = FALSE;
 	m_bReleaseDropWait = FALSE;
 	m_bFillApplied = FALSE;
+	m_nPendingMuteToggle = 0u;
+	m_bResetFXArmed = FALSE;
+	m_bResetFXFired = FALSE;
 	m_nRollStage = 0;
 	m_nRollAccumUs = 0;
 	m_nRowAccumUs = 0;
@@ -520,6 +741,7 @@ void CSongEngine::Stop (CArpSequencer pSeq[4], CDrumEngine &Drums, sy_synth *pSy
 		pSeq[p].SetFillAuto (FALSE);
 		pSeq[p].SetPlaying (FALSE, pSynths ? pSynths[p] : 0);
 	}
+	Drums.SetMuteBD (FALSE);
 	Drums.SetFillAuto (FALSE);
 	Drums.SetPlaying (FALSE);
 }
@@ -575,6 +797,9 @@ void CSongEngine::Update (unsigned nDeltaUs, CArpSequencer pSeq[4], CDrumEngine 
 	unsigned nBeatUs = n16Us * 4u;
 	unsigned nBarUs  = n16Us * 16u;
 
+	// Sync live Kick Kill flag every tick (works in both Song & standalone Drum mode)
+	Drums.SetMuteBD ((m_nLiveMuteMask & SONG_MUTE_BD) != 0);
+
 	// Live Mute sync in phase (also locks into active Roll Window if unmuted mid-roll)
 	if (m_bPlaying && m_Song.ucRowCount > 0)
 	{
@@ -582,7 +807,8 @@ void CSongEngine::Update (unsigned nDeltaUs, CArpSequencer pSeq[4], CDrumEngine 
 		unsigned nRowTotalUs = m_nBarInRow * nBarUs + (m_nRowAccumUs % nBarUs);
 		for (unsigned p = 0; p < 4; p++)
 		{
-			boolean bMuted = (m_nLiveMuteMask & (1u << p)) != 0 || (curR.cMelPat[p] < 0);
+			s8 activePat = (m_bFillApplied && curR.cFillMel[p] >= 0) ? curR.cFillMel[p] : curR.cMelPat[p];
+			boolean bMuted = (m_nLiveMuteMask & (1u << p)) != 0 || (activePat < 0);
 			if (pSeq[p].IsPlaying () == bMuted)
 			{
 				pSeq[p].SyncPlayInPhase (pSynths ? pSynths[p] : 0, !bMuted, nRowTotalUs);
@@ -595,7 +821,8 @@ void CSongEngine::Update (unsigned nDeltaUs, CArpSequencer pSeq[4], CDrumEngine 
 				}
 			}
 		}
-		boolean bDrumMuted = (m_nLiveMuteMask & SONG_MUTE_DRUM) != 0 || (curR.cDrumPat < 0);
+		s8 activeDrumPat = (m_bFillApplied && curR.cFillDrum >= 0) ? curR.cFillDrum : curR.cDrumPat;
+		boolean bDrumMuted = (m_nLiveMuteMask & SONG_MUTE_DRUM) != 0 || (activeDrumPat < 0);
 		if (Drums.IsPlaying () == bDrumMuted)
 		{
 			Drums.SyncPlayInPhase (!bDrumMuted, nRowTotalUs);
@@ -768,7 +995,19 @@ void CSongEngine::Update (unsigned nDeltaUs, CArpSequencer pSeq[4], CDrumEngine 
 			{
 				// Mid-bar slip landing into next row: load slices & sync phase
 				const TSongRow &nr = m_Song.Rows[m_nCurRow];
-				m_nLiveMuteMask = nr.ucMuteMask & 0x1Fu;
+				unsigned keepBD = m_nLiveMuteMask & SONG_MUTE_BD;
+				m_nLiveMuteMask = (nr.ucMuteMask & 0x1Fu) | keepBD;
+				if (m_nPendingMuteToggle != 0u)
+				{
+					m_nLiveMuteMask = (m_nLiveMuteMask ^ m_nPendingMuteToggle) & 0x3Fu;
+					m_nPendingMuteToggle = 0u;
+				}
+				if (m_bLiveTrPending)
+				{
+					m_cLiveTranspose = m_cPendingLiveTr;
+					m_bLiveTrPending = FALSE;
+				}
+				Drums.SetMuteBD ((m_nLiveMuteMask & SONG_MUTE_BD) != 0);
 				m_nBarInRow = 0;
 				if (nr.ucBPM >= 40 && nr.ucBPM <= 240)
 				{
@@ -786,7 +1025,7 @@ void CSongEngine::Update (unsigned nDeltaUs, CArpSequencer pSeq[4], CDrumEngine 
 					    pSeqLib[(unsigned) nr.cMelPat[p]].ucUsed)
 					{
 						const TSeqLibEntry &e = pSeqLib[(unsigned) nr.cMelPat[p]];
-						int bn = (int) e.ucBaseNote + (int) nr.cTranspose;
+						int bn = (int) e.ucBaseNote + (int) nr.cTranspose + (int) m_cLiveTranspose;
 						if (bn < 0) bn = 0;
 						if (bn > 127) bn = 127;
 						pSeq[p].LoadSliceAndSync (e, sliceOff, sliceLen, inoutBPM, (u8) bn, FALSE);
@@ -881,7 +1120,14 @@ void CSongEngine::Update (unsigned nDeltaUs, CArpSequencer pSeq[4], CDrumEngine 
 	// Normal Song Mode bar progression with exact sub-interval splitting
 	if (m_nRowAccumUs + nDeltaUs < nBarUs)
 	{
+		unsigned prevBeat = nBeatUs ? (m_nRowAccumUs / nBeatUs) : 0u;
 		m_nRowAccumUs += nDeltaUs;
+		unsigned curBeat = nBeatUs ? (m_nRowAccumUs / nBeatUs) : 0u;
+		if (m_bResetFXArmed && curBeat != prevBeat)
+		{
+			m_bResetFXArmed = FALSE;
+			m_bResetFXFired = TRUE;
+		}
 		UpdateAllEngines (nDeltaUs, pSeq, Drums, pSynths);
 		return;
 	}
@@ -889,6 +1135,12 @@ void CSongEngine::Update (unsigned nDeltaUs, CArpSequencer pSeq[4], CDrumEngine 
 	unsigned usBefore = (m_nRowAccumUs < nBarUs) ? (nBarUs - m_nRowAccumUs) : 0u;
 	unsigned usAfter = nDeltaUs - usBefore;
 	m_nRowAccumUs = usAfter;
+
+	if (m_bResetFXArmed)
+	{
+		m_bResetFXArmed = FALSE;
+		m_bResetFXFired = TRUE;
+	}
 
 	// Quantized jump takes priority at bar boundary
 	if (m_nJumpRow >= 0)
@@ -906,6 +1158,18 @@ void CSongEngine::Update (unsigned nDeltaUs, CArpSequencer pSeq[4], CDrumEngine 
 	{
 		if (usBefore > 0u) UpdateAllEngines (usBefore, pSeq, Drums, pSynths);
 		m_nBarInRow++;
+		if (m_nPendingMuteToggle != 0u)
+		{
+			m_nLiveMuteMask = (m_nLiveMuteMask ^ m_nPendingMuteToggle) & 0x3Fu;
+			m_nPendingMuteToggle = 0u;
+			Drums.SetMuteBD ((m_nLiveMuteMask & SONG_MUTE_BD) != 0);
+		}
+		if (m_bLiveTrPending)
+		{
+			m_cLiveTranspose = m_cPendingLiveTr;
+			m_bLiveTrPending = FALSE;
+			RefreshLiveTranspose (pSeq, pSeqLib);
+		}
 		if (usAfter > 0u) UpdateAllEngines (usAfter, pSeq, Drums, pSynths);
 		return;
 	}
@@ -922,6 +1186,18 @@ void CSongEngine::Update (unsigned nDeltaUs, CArpSequencer pSeq[4], CDrumEngine 
 	{
 		if (usBefore > 0u) UpdateAllEngines (usBefore, pSeq, Drums, pSynths);
 		m_nBarInRow++;
+		if (m_nPendingMuteToggle != 0u)
+		{
+			m_nLiveMuteMask = (m_nLiveMuteMask ^ m_nPendingMuteToggle) & 0x3Fu;
+			m_nPendingMuteToggle = 0u;
+			Drums.SetMuteBD ((m_nLiveMuteMask & SONG_MUTE_BD) != 0);
+		}
+		if (m_bLiveTrPending)
+		{
+			m_cLiveTranspose = m_cPendingLiveTr;
+			m_bLiveTrPending = FALSE;
+			RefreshLiveTranspose (pSeq, pSeqLib);
+		}
 		if (usAfter > 0u) UpdateAllEngines (usAfter, pSeq, Drums, pSynths);
 	}
 }

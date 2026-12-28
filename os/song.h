@@ -27,6 +27,7 @@
 #define SONG_MUTE_P3		(1u << 2)
 #define SONG_MUTE_P4		(1u << 3)
 #define SONG_MUTE_DRUM		(1u << 4)
+#define SONG_MUTE_BD		(1u << 5)	// Live-only Kick Kill (not stored in TSongRow)
 
 // ROLL acceleration speed (bits 0..1: beats per ratchet stage) + quantize flag (bit 2)
 #define SONG_ROLL_VSLOW		0u	// 2 bars (8 beats) per stage
@@ -114,8 +115,30 @@ public:
 	void SetRowLoop (boolean bOn) { m_bLoopRow = bOn; }
 
 	unsigned GetLiveMuteMask (void) const { return m_nLiveMuteMask; }
-	void ToggleLiveMute (unsigned nBit) { m_nLiveMuteMask ^= (1u << (nBit & 7u)); }
-	void SetLiveMuteMask (unsigned nMask) { m_nLiveMuteMask = nMask & 0x1Fu; }
+	void ToggleLiveMute (unsigned nBit) { m_nLiveMuteMask ^= (1u << (nBit & 7u)); m_nLiveMuteMask &= 0x3Fu; }
+	void SetLiveMuteMask (unsigned nMask) { m_nLiveMuteMask = nMask & 0x3Fu; }
+
+	// Bar-quantized Live Mutes (M.QNT)
+	boolean IsMuteQuantized (void) const { return m_bMuteQuant; }
+	void ToggleMuteQuant (void) { m_bMuteQuant = !m_bMuteQuant; if (!m_bMuteQuant) m_nPendingMuteToggle = 0u; }
+	unsigned GetPendingMuteToggle (void) const { return m_nPendingMuteToggle; }
+	void TriggerLiveMutePad (unsigned nBit, boolean bAnyTransportPlaying);
+
+	// Live Performance Transpose (-24..+24 semitones, non-destructive)
+	int GetLiveTranspose (void) const { return (int) m_cLiveTranspose; }
+	int GetTargetLiveTranspose (void) const { return m_bLiveTrPending ? (int) m_cPendingLiveTr : (int) m_cLiveTranspose; }
+	boolean HasPendingLiveTranspose (void) const { return m_bLiveTrPending; }
+	void SetLiveTransposeTarget (int nSemis, CArpSequencer pSeq[4], const TSeqLibEntry *pSeqLib);
+	void RefreshLiveTranspose (CArpSequencer pSeq[4], const TSeqLibEntry *pSeqLib);
+
+	// Quantized RST FX arming & live state reset
+	void ArmResetFX (boolean bArm) { m_bResetFXArmed = bArm; if (!bArm) m_bResetFXFired = FALSE; }
+	boolean IsResetFXWaiting (void) const { return m_bResetFXArmed; }
+	boolean ConsumeResetFXFired (void) { boolean f = m_bResetFXFired; m_bResetFXFired = FALSE; return f; }
+	void ResetLivePerfState (CArpSequencer pSeq[4], CDrumEngine &Drums, const TSeqLibEntry *pSeqLib);
+
+	// Beat readout (0..3) for on-screen & front-panel LED chaser
+	unsigned GetCurrentBeat (unsigned nBPM, const CArpSequencer pSeq[4], const CDrumEngine &Drums) const;
 
 	// Momentary DJ Loop Roll (1/4 -> 1/8 -> 1/16 -> 1/32 acceleration)
 	boolean IsRollActive (void) const { return m_bRoll || m_bReleaseDropWait; }
@@ -190,6 +213,13 @@ private:
 	boolean  m_bReleaseDropWait;
 	boolean  m_bFillApplied;
 	unsigned m_nFillRow;
+	boolean  m_bMuteQuant;
+	unsigned m_nPendingMuteToggle;
+	s8       m_cLiveTranspose;
+	s8       m_cPendingLiveTr;
+	boolean  m_bLiveTrPending;
+	boolean  m_bResetFXArmed;
+	boolean  m_bResetFXFired;
 };
 
 #endif

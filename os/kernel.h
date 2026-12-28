@@ -141,6 +141,8 @@ public:
 	void SetOutGainPct (unsigned nPct) { m_fOutGain = (float) (nPct > 100u ? 100u : nPct) * 0.01f; }
 	void SetOutCopy4x (boolean bCopy) { m_bOutCopy4x = bCopy; }
 	void SetDrums (CDrumEngine *pDrums) { m_pDrums = pDrums; }
+	void SetLiveFX (int nDJFilter, unsigned nSpacePct, boolean bClearTail = FALSE);
+	void SetLiveBPM (unsigned nBPM) { if (nBPM >= 40u && nBPM <= 240u) m_nLiveBPM = nBPM; }
 	void ResetBlockPos (void) { m_nBlockPos = SY_BLOCK; }
 	unsigned GetCPUPercent (void) const { return m_nCPUPercent; }
 
@@ -171,6 +173,30 @@ private:
 	volatile unsigned m_nPeakL;
 	volatile unsigned m_nPeakR;
 	volatile unsigned m_nCPUPercent;
+
+	// Post-mix DJ Filter (ZDF SVF) & tempo-synced SPACE dub wash
+	volatile int      m_nDJFilter;
+	volatile unsigned m_nSpacePct;
+	volatile unsigned m_nLiveBPM;
+	volatile boolean  m_bSpaceClearReq;
+	boolean		  m_bDJFltWasOn;
+	float		  m_FltIc1L[4];
+	float		  m_FltIc2L[4];
+	float		  m_FltIc1R[4];
+	float		  m_FltIc2R[4];
+	float		  m_Flt2Ic1L[4];
+	float		  m_Flt2Ic2L[4];
+	float		  m_Flt2Ic1R[4];
+	float		  m_Flt2Ic2R[4];
+	float		  m_fSmoothedG;
+	float		 *m_pSpaceBufL;
+	float		 *m_pSpaceBufR;
+	unsigned	  m_nSpacePos;
+	float		  m_fSpaceHpL;
+	float		  m_fSpaceHpR;
+	float		  m_fSpaceLpL;
+	float		  m_fSpaceLpR;
+	float		  m_fSpaceTailGain;
 };
 
 struct TPerformance
@@ -270,6 +296,8 @@ private:
 	void GetEditContext (EEditElemType &outType, int &outIdx) const;
 	void ShowToast (const char *pMsg, boolean bWarn = FALSE);
 	void ApplyPatchSnapshot (unsigned nPart, const u8 pPatch[256]);
+	void ApplyLivePartOffsets (unsigned nPart);
+	void ExecuteLiveResetFX (void);
 	void ExecuteCopyScope (EClipScope eScope);
 	void ExecutePaste (void);
 	void ExecuteRecallPatch (void);
@@ -397,6 +425,9 @@ private:
 	boolean			m_bHasSongClip;
 	int			m_nRollFingerID;
 	int			m_nFillFingerID;
+	int			m_nNudgeFingerID;
+	u32			m_TapHistoryUs[4];
+	unsigned		m_nTapCount;
 	unsigned		m_nLastTransportUs;
 	boolean			m_bInTransportPump;
 

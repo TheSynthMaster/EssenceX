@@ -115,7 +115,9 @@ CDrumEngine::CDrumEngine (void)
 	m_bFillAuto (FALSE),
 	m_nRollWinLen (4),
 	m_nRollDiv (2),
-	m_nRollPos (0)
+	m_nRollPos (0),
+	m_bMuteBD (FALSE),
+	m_cLiveDecay (0)
 {
 	memset (m_Voices, 0, sizeof (m_Voices));
 	memset (m_PendingAcc, 2, sizeof (m_PendingAcc));
@@ -497,6 +499,7 @@ void CDrumEngine::FireDrumStep (unsigned stIdx, unsigned nStepUs)
 				bOn = TRUE; bForced = TRUE; fr = 1u; facc = 2;
 			}
 		}
+		if (i == DR_BD && m_bMuteBD) bOn = FALSE;
 		if (bOn)
 		{
 			if (!m_bRollMode && !bForced)
@@ -617,6 +620,13 @@ void CDrumEngine::HitVoice (unsigned nIns, u8 ucAccent)
 	float fTune  = s_Semi[kp.ucTune <= 24 ? kp.ucTune : 12];
 	float fDecMul = s_Semi[kp.ucDecay <= 24 ? kp.ucDecay : 12];
 	fDecMul *= fDecMul; // 0.25x .. 4.0x
+	if (m_cLiveDecay != 0)
+	{
+		float lm = (m_cLiveDecay < 0)
+			? (1.0f + ((float) m_cLiveDecay / 64.0f) * 0.68f)
+			: (1.0f + ((float) m_cLiveDecay / 63.0f) * 1.25f);
+		fDecMul *= lm;
+	}
 	float fTone  = s_Semi[kp.ucTone <= 24 ? kp.ucTone : 12];
 	float fLev   = ((float) kp.ucLev / 100.0f);
 	fLev *= fLev;

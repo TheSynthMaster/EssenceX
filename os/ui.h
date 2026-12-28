@@ -318,6 +318,16 @@ struct TUIState
 	unsigned	nSongModalBank;		// 0 = PRESET, 1 = U1 (1-8), 2 = U2 (9-16)
 	boolean		bSongModalFill;		// TRUE = ModalSongRow/PatPicker edit the row's FILL patterns
 	unsigned	nLiveTopRow;		// scroll offset for LIVE section pads
+
+	// Live Performance Toolset (non-destructive offsets & FX)
+	s8		cLiveCut[4];		// -64..+63 per-part composite cutoff offset
+	s8		cLiveDJFilter;		// -64..+63 master post-mix DJ filter (LP<-0->HP)
+	u8		ucLiveSpace;		// 0..100% dotted-8th dub wash space send
+	s8		cLiveDecay;		// -64..+63 global synth+drum decay offset
+	u8		ucLiveEnc6Mode;		// 0 = SPACE, 1 = DECAY, 2 = BPM
+	s8		nLiveNudgeDir;		// -1, 0, +1 momentary beat phase nudge
+	u8		nLiveBeat;		// 0..3 current beat for LED chaser
+	boolean		bLiveTransportPlaying;
 	unsigned	nSeqBlock;		// 0..3 (16-step page for 1..64 length)
 	unsigned	nSeqSelStep;		// 0..63 encoder-selected melodic step
 	unsigned	nDrumBlock;		// 0..3 (16-step page for 1..64 length)
@@ -457,7 +467,15 @@ enum TUIAction
 	UIActSongDefault = 112,
 	UIActSongClear = 113,
 	UIActSongCopy = 114,
-	UIActSongPaste = 115
+	UIActSongPaste = 115,
+	UIActLiveCutChanged = 116,
+	UIActLiveDJFilterChanged = 117,
+	UIActLiveSpaceChanged = 118,
+	UIActLiveDecayChanged = 119,
+	UIActLiveResetFX = 120,
+	UIActLiveTapTempo = 121,
+	UIActLiveNudgeStart = 122,
+	UIActLiveTranspose = 123
 };
 
 class CEssenceUI

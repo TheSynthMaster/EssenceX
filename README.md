@@ -4,7 +4,7 @@
 
 It transforms the EssenceFM into a **4-part multitimbral virtual analog powerhouse** while keeping your original Kodamo firmware completely safe via dual-boot.
 
-> **Status:** Active development (**v11.1**). Tested live on Kodamo EssenceFM MK1 hardware.
+> **Status:** Active development (**v11.5**). Tested live on Kodamo EssenceFM MK1 hardware.
 
 ---
 
@@ -15,9 +15,14 @@ It transforms the EssenceFM into a **4-part multitimbral virtual analog powerhou
   - Live vertical console mixer with dual LED peak meters, draggable volume faders, pan, mute/solo, MIDI channel, transpose (`TR`), and per-part CPU/voice telemetry.
   - **4 independent stereo outputs (`OUT 1-2 / 3-4 / 5-6 / 7-8`)** over the EssenceFM's 192 kHz I2S bus.
 - **LIVE Performance Mode (`LIVE` — first tab)**
-  - Stage-safe live screen (no destructive editing controls) with beat/bar-quantized song section launching, per-part mutes, and live transpose (`TR`).
+  - Stage-safe live screen (no destructive editing controls) with beat/bar-quantized song section launching (`2×4` pads), 4 on-screen Beat LEDs mirrored onto the **4 physical front-panel LEDs (`PERF / PATCH / VOICE / GLOBAL`)**, **`TAP` Tempo**, and momentary `±5%` **`NUDGE - / +`** phase alignment.
+  - **Per-part Composite Cutoff Offsets (`[1..4] P1..P4 CUT`)**: non-destructive full-range `-128..+126` sweep respecting `CUT LINK` & dual `F1+F2` filters, with **Touch-to-Zero** on every encoder strip cell.
+  - **Master 24 dB/oct Stereo `DJ FLT` (`[5]` & central jog wheel)**: post-mix bipolar ZDF SVF (`LP ← OFF → HP`) across synth + drums with bit-exact bypass at center.
+  - **Switchable Macro `[6]` (`SPACE` / `DECAY` / `BPM`)**: tempo-synced dotted-8th stereo dub wash (`HP ~180 Hz / LP ~4.5 kHz`), global synth + 808/909 drum decay offset, or `BPM`.
+  - **Dedicated `BD` Kick Kill & `M.QNT` Bar-Quantized Mutes**: `P1 | P2 | P3 | P4 | BD | DRUM` pads; when `M.QNT` is active (`BAR`), mute toggles arm in amber and switch together on the next bar downbeat.
+  - **Bar-Quantized Live Transpose (`-12 / -1 / TR / +1 / +12`)** & beat-quantized **`RST FX`** safety net (resets all live offsets, FX tails, `BD` kill, and transpose in one tap).
   - **Pro-DJ Slip Roll / Loop Roll**: non-destructive beat-anchored stutter stepping `1/4 → 1/8 → 1/16 → 1/32` with configurable Roll speed per song, retroactive flam-free quantized capture, offbeat/breakdown fallback, true Slip Timeline tracking, and finish-current-stage release landing cleanly on the Slip Timeline or queued section.
-  - **Momentary `FILL`**: active while held, beat-quantized under `QNT` (with `ROLL` priority), triggering per-row assigned melodic and drum fill patterns with automatic last-beat buildup fallback (`AUTO FILL`).
+  - **Momentary `FILL`**: active while held, beat-quantized under `QNT` (with `ROLL` priority), triggering genre-tailored per-row melodic/drum fill patterns (including fill-only hook teasers) pre-programmed across all 8 factory genre songs, with automatic last-beat buildup fallback (`AUTO FILL`).
 - **SONG Arranger (`SEQ -> SONG`)**
   - Multi-row song arrangement storing per-row melodic/drum patterns, per-part repeats, patches, Roll speed, and per-row `FILL` assignments.
   - Touch row editor modal with tap-to-select / second-tap-to-edit workflow, dedicated pattern list picker (`PRESET` / `USER 1` / `USER 2`), and automatic marker scrolling during playback.
@@ -82,7 +87,7 @@ Our **EssenceX** code is kept cleanly separated from the upstream **InfeKt-FM1**
 ## Getting Started (Installation & Boot Guide)
 
 ### 1. Download the Latest Release
-Go to the **Releases** page on GitHub and download both files from the latest release (currently **`v11.1`**):
+Go to the **Releases** page on GitHub and download both files from the latest release (currently **`v11.5`**):
 - **`BOOT.IMG`** — the EssenceX dual-boot bootloader
 - **`ESSENCE.IMG`** — the EssenceX firmware image
 

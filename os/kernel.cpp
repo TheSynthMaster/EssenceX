@@ -335,6 +335,27 @@ static void StopPCMClockGraceful (void)
 	PeripheralExit ();
 }
 
+static inline float LiveFastExp (float x)
+{
+	if (x < -12.0f) x = -12.0f;
+	if (x >  12.0f) x =  12.0f;
+	union { u32 i; float f; } u;
+	u.i = (u32) (int) (12102203.0f * x + 1065353216.0f);
+	return u.f;
+}
+
+static inline float LiveFastTanPi (float fcOverFs)
+{
+	if (fcOverFs < 0.0005f) fcOverFs = 0.0005f;
+	if (fcOverFs > 0.44f)   fcOverFs = 0.44f;
+	float x = 3.14159265f * fcOverFs;
+	float x2 = x * x;
+	// Pade(3,2) approximation accurate across 20 Hz .. 18 kHz @ 48 kHz
+	float num = x * (15.0f - x2);
+	float den = 15.0f - 6.0f * x2;
+	return (den > 0.05f) ? (num / den) : 3.5f;
+}
+
 CInfeKtI2S::CInfeKtI2S (CInterruptSystem *pInterrupt, CPerfWorkers *pWorkers,
 			unsigned nOutSampleRate, unsigned nChunkSize)
 :	m_nSampleRate (nOutSampleRate),
@@ -355,16 +376,42 @@ CInfeKtI2S::CInfeKtI2S (CInterruptSystem *pInterrupt, CPerfWorkers *pWorkers,
 	m_fPrevR (0.0f),
 	m_nPeakL (0),
 	m_nPeakR (0),
-	m_nCPUPercent (0)
+	m_nCPUPercent (0),
+	m_nDJFilter (0),
+	m_nSpacePct (0),
+	m_nLiveBPM (124),
+	m_bSpaceClearReq (FALSE),
+	m_bDJFltWasOn (FALSE),
+	m_fSmoothedG (0.5f),
+	m_pSpaceBufL (0),
+	m_pSpaceBufR (0),
+	m_nSpacePos (0),
+	m_fSpaceHpL (0.0f),
+	m_fSpaceHpR (0.0f),
+	m_fSpaceLpL (0.0f),
+	m_fSpaceLpR (0.0f),
+	m_fSpaceTailGain (0.0f)
 {
 	for (unsigned o = 0; o < 4; o++)
 	{
+		m_FltIc1L[o] = 0.0f;
+		m_FltIc2L[o] = 0.0f;
+		m_FltIc1R[o] = 0.0f;
+		m_FltIc2R[o] = 0.0f;
+		m_Flt2Ic1L[o] = 0.0f;
+		m_Flt2Ic2L[o] = 0.0f;
+		m_Flt2Ic1R[o] = 0.0f;
+		m_Flt2Ic2R[o] = 0.0f;
 		for (unsigned i = 0; i < SY_BLOCK; i++)
 		{
 			m_OutL[o][i] = 0.0f;
 			m_OutR[o][i] = 0.0f;
 		}
 	}
+	m_pSpaceBufL = new float[65536];
+	m_pSpaceBufR = new float[65536];
+	if (m_pSpaceBufL) memset (m_pSpaceBufL, 0, sizeof (float) * 65536);
+	if (m_pSpaceBufR) memset (m_pSpaceBufR, 0, sizeof (float) * 65536);
 
 	// Keep PCM clock at 0 Hz while configuring GPIO mux and BCM2837 PCM registers
 	StopPCMClockGraceful ();
@@ -397,6 +444,18 @@ CInfeKtI2S::CInfeKtI2S (CInterruptSystem *pInterrupt, CPerfWorkers *pWorkers,
 CInfeKtI2S::~CInfeKtI2S (void)
 {
 	StopCleanAligned ();
+	delete[] m_pSpaceBufL; m_pSpaceBufL = 0;
+	delete[] m_pSpaceBufR; m_pSpaceBufR = 0;
+}
+
+void CInfeKtI2S::SetLiveFX (int nDJFilter, unsigned nSpacePct, boolean bClearTail)
+{
+	if (nDJFilter < -64) nDJFilter = -64;
+	if (nDJFilter >  63) nDJFilter =  63;
+	if (nSpacePct > 100u) nSpacePct = 100u;
+	m_nDJFilter = nDJFilter;
+	m_nSpacePct = nSpacePct;
+	if (bClearTail) m_bSpaceClearReq = TRUE;
 }
 
 boolean CInfeKtI2S::Start (void)
@@ -555,6 +614,153 @@ unsigned CInfeKtI2S::GetChunk (u32 *pBuffer, unsigned nChunkSize)
 			{
 				unsigned dBus = m_pDrums->GetKit ().ucBusOut & 3u;
 				m_pDrums->RenderBlock (m_OutL[dBus], m_OutR[dBus], SY_BLOCK);
+			}
+
+			// Stage 1: Master Post-Mix DJ Filter (24 dB/oct bipolar ZDF SVF: LP <- 0 -> HP)
+			int djF = m_nDJFilter;
+			if (djF != 0)
+			{
+				float fc;
+				boolean bHP = (djF > 0);
+				if (!bHP)
+				{
+					float t = (float) (-djF) / 64.0f;
+					// 18 kHz -> ~75 Hz exponentially
+					fc = 18000.0f * LiveFastExp (-5.4806f * t);
+				}
+				else
+				{
+					float t = (float) djF / 63.0f;
+					// 25 Hz -> ~3800 Hz exponentially
+					fc = 25.0f * LiveFastExp (5.02388f * t);
+				}
+				float gTarget = LiveFastTanPi (fc / 48000.0f);
+				if (!m_bDJFltWasOn)
+				{
+					m_fSmoothedG = gTarget;
+					m_bDJFltWasOn = TRUE;
+				}
+				else
+				{
+					m_fSmoothedG += 0.25f * (gTarget - m_fSmoothedG);
+				}
+				float g = m_fSmoothedG;
+				const float k1 = 0.90f;
+				const float k2 = 0.72f;
+				float a1_1 = 1.0f / (1.0f + g * (g + k1));
+				float a2_1 = g * a1_1;
+				float a3_1 = g * a2_1;
+				float a1_2 = 1.0f / (1.0f + g * (g + k2));
+				float a2_2 = g * a1_2;
+				float a3_2 = g * a2_2;
+				for (unsigned o = 0; o < 4; o++)
+				{
+					float ic1L = m_FltIc1L[o], ic2L = m_FltIc2L[o];
+					float ic1R = m_FltIc1R[o], ic2R = m_FltIc2R[o];
+					float j1L = m_Flt2Ic1L[o], j2L = m_Flt2Ic2L[o];
+					float j1R = m_Flt2Ic1R[o], j2R = m_Flt2Ic2R[o];
+					for (unsigned s = 0; s < SY_BLOCK; s++)
+					{
+						// Stage 1 (L/R)
+						float v0L = m_OutL[o][s];
+						float v3L = v0L - ic2L;
+						float v1L = a1_1 * ic1L + a2_1 * v3L;
+						float v2L = ic2L + a2_1 * ic1L + a3_1 * v3L;
+						ic1L = 2.0f * v1L - ic1L;
+						ic2L = 2.0f * v2L - ic2L;
+						float midL = bHP ? (v0L - k1 * v1L - v2L) : v2L;
+
+						float v0R = m_OutR[o][s];
+						float v3R = v0R - ic2R;
+						float v1R = a1_1 * ic1R + a2_1 * v3R;
+						float v2R = ic2R + a2_1 * ic1R + a3_1 * v3R;
+						ic1R = 2.0f * v1R - ic1R;
+						ic2R = 2.0f * v2R - ic2R;
+						float midR = bHP ? (v0R - k1 * v1R - v2R) : v2R;
+
+						// Stage 2 (L/R) -> 24 dB/oct DJ slope
+						float w3L = midL - j2L;
+						float w1L = a1_2 * j1L + a2_2 * w3L;
+						float w2L = j2L + a2_2 * j1L + a3_2 * w3L;
+						j1L = 2.0f * w1L - j1L;
+						j2L = 2.0f * w2L - j2L;
+						m_OutL[o][s] = bHP ? (midL - k2 * w1L - w2L) : w2L;
+
+						float w3R = midR - j2R;
+						float w1R = a1_2 * j1R + a2_2 * w3R;
+						float w2R = j2R + a2_2 * j1R + a3_2 * w3R;
+						j1R = 2.0f * w1R - j1R;
+						j2R = 2.0f * w2R - j2R;
+						m_OutR[o][s] = bHP ? (midR - k2 * w1R - w2R) : w2R;
+					}
+					m_FltIc1L[o] = ic1L; m_FltIc2L[o] = ic2L;
+					m_FltIc1R[o] = ic1R; m_FltIc2R[o] = ic2R;
+					m_Flt2Ic1L[o] = j1L; m_Flt2Ic2L[o] = j2L;
+					m_Flt2Ic1R[o] = j1R; m_Flt2Ic2R[o] = j2R;
+				}
+			}
+			else
+			{
+				m_bDJFltWasOn = FALSE;
+				for (unsigned o = 0; o < 4; o++)
+				{
+					m_FltIc1L[o] = 0.0f; m_FltIc2L[o] = 0.0f;
+					m_FltIc1R[o] = 0.0f; m_FltIc2R[o] = 0.0f;
+					m_Flt2Ic1L[o] = 0.0f; m_Flt2Ic2L[o] = 0.0f;
+					m_Flt2Ic1R[o] = 0.0f; m_Flt2Ic2R[o] = 0.0f;
+				}
+			}
+
+			// Stage 2: Tempo-Synced Dotted-8th Stereo Dub Wash (SPACE macro)
+			unsigned sp = m_nSpacePct;
+			if (m_bSpaceClearReq)
+			{
+				m_bSpaceClearReq = FALSE;
+				if (m_pSpaceBufL) memset (m_pSpaceBufL, 0, sizeof (float) * 65536);
+				if (m_pSpaceBufR) memset (m_pSpaceBufR, 0, sizeof (float) * 65536);
+				m_fSpaceHpL = 0.0f; m_fSpaceHpR = 0.0f;
+				m_fSpaceLpL = 0.0f; m_fSpaceLpR = 0.0f;
+				m_fSpaceTailGain = 0.0f;
+			}
+			if (m_pSpaceBufL && m_pSpaceBufR && (sp > 0u || m_fSpaceTailGain > 0.002f))
+			{
+				unsigned bpm = m_nLiveBPM ? m_nLiveBPM : 124u;
+				unsigned dSamp = (48000u * 60u * 3u) / (bpm * 4u); // dotted 8th
+				if (dSamp < 2400u) dSamp = 2400u;
+				if (dSamp > 65000u) dSamp = 65000u;
+				float spNorm = (float) sp * 0.01f;
+				float send = spNorm * 0.55f;
+				float fb = 0.28f + spNorm * 0.52f;
+				float wetTarget = (sp > 0u) ? (0.35f + spNorm * 0.50f) : 0.0f;
+				unsigned pos = m_nSpacePos;
+				float hpL = m_fSpaceHpL, hpR = m_fSpaceHpR;
+				float lpL = m_fSpaceLpL, lpR = m_fSpaceLpR;
+				float tg = m_fSpaceTailGain;
+				for (unsigned s = 0; s < SY_BLOCK; s++)
+				{
+					tg += 0.004f * (wetTarget - tg);
+					unsigned rIdx = (pos - dSamp) & 65535u;
+					float dL = m_pSpaceBufL[rIdx];
+					float dR = m_pSpaceBufR[rIdx];
+					// Clean dub feedback filter: HP ~180 Hz + LP ~4.5 kHz
+					hpL += 0.023f * (dL - hpL);
+					hpR += 0.023f * (dR - hpR);
+					float fL = dL - hpL;
+					float fR = dR - hpR;
+					lpL += 0.45f * (fL - lpL);
+					lpR += 0.45f * (fR - lpR);
+					float inL = m_OutL[0][s] * send;
+					float inR = m_OutR[0][s] * send;
+					m_pSpaceBufL[pos] = inL + lpR * fb;
+					m_pSpaceBufR[pos] = inR + lpL * fb;
+					m_OutL[0][s] += lpL * tg;
+					m_OutR[0][s] += lpR * tg;
+					pos = (pos + 1u) & 65535u;
+				}
+				m_nSpacePos = pos;
+				m_fSpaceHpL = hpL; m_fSpaceHpR = hpR;
+				m_fSpaceLpL = lpL; m_fSpaceLpR = lpR;
+				m_fSpaceTailGain = tg;
 			}
 
 			m_nCPUPercent = m_pWorkers->m_nCoreCPU[0];
@@ -732,6 +938,8 @@ CKernel::CKernel (void)
 	m_bHasSongClip (FALSE),
 	m_nRollFingerID (-1),
 	m_nFillFingerID (-1),
+	m_nNudgeFingerID (-1),
+	m_nTapCount (0),
 	m_nLastTransportUs (0),
 	m_bInTransportPump (FALSE),
 	m_nScreenSaverMin (5),
@@ -867,6 +1075,14 @@ CKernel::CKernel (void)
 	m_UIState.nSongSelRow = 0;
 	m_UIState.nSongTopRow = 0;
 	m_UIState.nLiveTopRow = 0;
+	for (unsigned p = 0; p < 4; p++) m_UIState.cLiveCut[p] = 0;
+	m_UIState.cLiveDJFilter = 0;
+	m_UIState.ucLiveSpace = 0;
+	m_UIState.cLiveDecay = 0;
+	m_UIState.ucLiveEnc6Mode = 0;
+	m_UIState.nLiveNudgeDir = 0;
+	m_UIState.nLiveBeat = 0;
+	m_UIState.bLiveTransportPlaying = FALSE;
 	m_UIState.nSeqBlock = 0;
 	m_UIState.nDrumBlock = 0;
 	m_UIState.nDrumSelStep = 0;
@@ -1083,6 +1299,56 @@ void CKernel::BroadcastParam (int nByte, int nVal)
 		}
 	}
 	m_Workers.PushEvent (p, PartEvtParam, (u8) nByte, (u8) nVal, 0);
+	if (m_UIState.cLiveCut[p] != 0 || m_UIState.cLiveDecay != 0)
+	{
+		if (nByte == 40 || nByte == 41 || nByte == 51 || nByte == 55 ||
+		    nByte == 58 || nByte == 60 || nByte == 63 || nByte == 160)
+		{
+			ApplyLivePartOffsets (p);
+		}
+	}
+}
+
+void CKernel::ApplyLivePartOffsets (unsigned nPart)
+{
+	nPart &= 3u;
+	const u8 *pBase = m_PartPatch[nPart];
+	int cutDelta = (int) m_UIState.cLiveCut[nPart] * 2; // full -128..+126 sweep across 0..127
+	boolean bLink = (pBase[160] != 0);
+	u8 f1Mode = pBase[51] & 7u;
+
+	int c1 = (int) pBase[40] + ((bLink || f1Mode != 6u) ? cutDelta : 0);
+	if (c1 < 0) c1 = 0;
+	if (c1 > 127) c1 = 127;
+	m_Workers.PushEvent (nPart, PartEvtParam, 40u, (u8) c1, 0);
+
+	int c2 = (int) pBase[41] + (bLink ? 0 : cutDelta);
+	if (c2 < 0) c2 = 0;
+	if (c2 > 127) c2 = 127;
+	m_Workers.PushEvent (nPart, PartEvtParam, 41u, (u8) c2, 0);
+
+	int decDelta = (int) m_UIState.cLiveDecay * 2; // full -128..+126 decay sweep (-64..+63 rel)
+	static const u8 s_DecBytes[4] = { 60, 55, 63, 58 };
+	for (unsigned k = 0; k < 4; k++)
+	{
+		int d = (k < 2) ? decDelta : (decDelta / 2);
+		int nv = (int) pBase[s_DecBytes[k]] + d;
+		if (nv < 0) nv = 0;
+		if (nv > 127) nv = 127;
+		m_Workers.PushEvent (nPart, PartEvtParam, s_DecBytes[k], (u8) nv, 0);
+	}
+}
+
+void CKernel::ExecuteLiveResetFX (void)
+{
+	for (unsigned p = 0; p < PERF_PARTS; p++) m_UIState.cLiveCut[p] = 0;
+	m_UIState.cLiveDecay = 0;
+	m_UIState.cLiveDJFilter = 0;
+	m_UIState.ucLiveSpace = 0;
+	m_Drums.SetLiveDecay (0);
+	for (unsigned p = 0; p < PERF_PARTS; p++) ApplyLivePartOffsets (p);
+	if (m_pSound) m_pSound->SetLiveFX (0, 0, TRUE);
+	m_Song.ResetLivePerfState (m_Seq, m_Drums, m_pSeqLib);
 }
 
 void CKernel::GetEditContext (EEditElemType &outType, int &outIdx) const
@@ -3189,6 +3455,8 @@ void CKernel::LoadPartPatch (unsigned nPart, unsigned nBank, unsigned nIdx)
 	const u8 *pSrc = GetBankPtr (nBank, nIdx);
 	memcpy (m_PartPatch[nPart], pSrc, 256);
 	m_Workers.PushPatch (nPart, pSrc);
+	if (m_UIState.cLiveCut[nPart] != 0 || m_UIState.cLiveDecay != 0)
+		ApplyLivePartOffsets (nPart);
 
 	if (nPart == m_UIState.nActivePart)
 	{
@@ -3289,6 +3557,7 @@ void CKernel::HandleEncoderDelta (int nIndex, int nDelta)
 		{
 			for (unsigned p = 0; p < PERF_PARTS; p++) m_Seq[p].SetBPM (m_UIState.nBPM);
 			m_Drums.SetBPM (m_UIState.nBPM);
+			if (m_pSound) m_pSound->SetLiveBPM (m_UIState.nBPM);
 		}
 		if (nRes == UIActRedraw)
 		{
@@ -3430,6 +3699,22 @@ void CKernel::HandleEncoderDelta (int nIndex, int nDelta)
 			m_nIdleMs = 0;
 			m_bUIChanged = TRUE;
 		}
+		else if (nRes == UIActLiveCutChanged)
+		{
+			ApplyLivePartOffsets ((unsigned) outByte & 3u);
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActLiveDJFilterChanged || nRes == UIActLiveSpaceChanged)
+		{
+			if (m_pSound) m_pSound->SetLiveFX (m_UIState.cLiveDJFilter, m_UIState.ucLiveSpace, FALSE);
+			m_bUIChanged = TRUE;
+		}
+		else if (nRes == UIActLiveDecayChanged)
+		{
+			m_Drums.SetLiveDecay ((int) m_UIState.cLiveDecay);
+			for (unsigned p = 0; p < PERF_PARTS; p++) ApplyLivePartOffsets (p);
+			m_bUIChanged = TRUE;
+		}
 
 		// Quick-select modal sync with physical encoders:
 		// - Touch-opened modal stays open when turning its OWN encoder.
@@ -3526,6 +3811,10 @@ void CKernel::HandleEncoderDelta (int nIndex, int nDelta)
 				m_bUIChanged = TRUE;
 			}
 		}
+	}
+	else if (m_UIState.Page == PageLive)
+	{
+		HandleEncoderDelta (4, nDelta); // Big central jog wheel sweeps DJ FLT!
 	}
 	else if (m_UIState.Page == PageSeq || m_UIState.Page == PageGlo)
 	{
@@ -3781,6 +4070,9 @@ void CKernel::ScanPanelMatrix (void)
 					{
 						m_nRollFingerID = -1;
 						m_nFillFingerID = -1;
+						m_nNudgeFingerID = -1;
+						m_UIState.nLiveNudgeDir = 0;
+						if (m_pSound) m_pSound->SetLiveFX (m_UIState.cLiveDJFilter, m_UIState.ucLiveSpace, TRUE);
 						m_Song.Stop (m_Seq, m_Drums);
 						m_Drums.SetPlaying (FALSE);
 						m_UIState.bSeqLibPreview = FALSE;
@@ -3894,24 +4186,49 @@ void CKernel::ScanPanelMatrix (void)
 		m_Timer.usDelay (10);
 	}
 
-	// Drive ONLY the active left-side mode LED (all Col pins are Hi-Z Input -> electrically safe!)
-	unsigned nModeLed = 0;
-	switch (m_UIState.Page)
+	// Drive front-panel mode LEDs: Beat Chaser on PageLive, active mode LED everywhere else
+	if (m_UIState.Page == PageLive)
 	{
-	case PagePerf:
-	case PagePerfMgr: nModeLed = 0; break; // PERF / MULTI
-	case PageHome:
-	case PagePatch:   nModeLed = 1; break; // PATCH / BRWS
-	case PageGlo:
-	case PageCredits: nModeLed = 3; break; // GLOBAL
-	default:          nModeLed = 2; break; // VOICE (OSC/FILT/ENV/LFO/MOD/FX/ARP/SEQ)
+		if (m_UIState.bLiveTransportPlaying)
+		{
+			unsigned beatLed = m_UIState.nLiveBeat & 3u;
+			for (unsigned r = 0; r < 4; r++)
+			{
+				m_RowPins[r].SetMode (GPIOModeOutput, TRUE);
+				m_RowPins[r].Write (r == beatLed ? HIGH : LOW);
+			}
+			m_Pin22.Write (LOW);
+		}
+		else
+		{
+			for (unsigned r = 0; r < 4; r++)
+			{
+				m_RowPins[r].SetMode (GPIOModeOutput, TRUE);
+				m_RowPins[r].Write (LOW);
+			}
+			m_Pin22.Write (HIGH);
+		}
 	}
-	for (unsigned r = 0; r < 4; r++)
+	else
 	{
-		m_RowPins[r].SetMode (GPIOModeOutput, TRUE);
-		m_RowPins[r].Write (r == nModeLed ? HIGH : LOW);
+		unsigned nModeLed = 0;
+		switch (m_UIState.Page)
+		{
+		case PagePerf:
+		case PagePerfMgr: nModeLed = 0; break; // PERF / MULTI
+		case PageHome:
+		case PagePatch:   nModeLed = 1; break; // PATCH / BRWS
+		case PageGlo:
+		case PageCredits: nModeLed = 3; break; // GLOBAL
+		default:          nModeLed = 2; break; // VOICE (OSC/FILT/ENV/LFO/MOD/FX/ARP/SEQ)
+		}
+		for (unsigned r = 0; r < 4; r++)
+		{
+			m_RowPins[r].SetMode (GPIOModeOutput, TRUE);
+			m_RowPins[r].Write (r == nModeLed ? HIGH : LOW);
+		}
+		m_Pin22.Write (LOW);
 	}
-	m_Pin22.Write (LOW);
 }
 
 void CKernel::SendDINMIDIMsg (u8 ucStatus, u8 ucD1, u8 ucD2)
@@ -4703,6 +5020,12 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 			m_Song.SetFill (FALSE);
 			m_bUIChanged = TRUE;
 		}
+		if (m_nNudgeFingerID >= 0 && (int) nID == m_nNudgeFingerID)
+		{
+			m_nNudgeFingerID = -1;
+			m_UIState.nLiveNudgeDir = 0;
+			m_bUIChanged = TRUE;
+		}
 	}
 
 	if (m_bScreenBlanked)
@@ -4840,6 +5163,12 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 		{
 			m_nFillFingerID = -1;
 			m_Song.SetFill (FALSE);
+			m_bUIChanged = TRUE;
+		}
+		if (m_nNudgeFingerID >= 0 && (int) nID == m_nNudgeFingerID)
+		{
+			m_nNudgeFingerID = -1;
+			m_UIState.nLiveNudgeDir = 0;
 			m_bUIChanged = TRUE;
 		}
 		m_UI.HandleTouchUp (m_UIState);
@@ -5903,7 +6232,82 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 	}
 	else if (nRes == UIActLiveMute)
 	{
-		m_Song.ToggleLiveMute ((unsigned) outByte);
+		boolean bAnyPlay = m_Song.IsPlaying () || m_Drums.IsPlaying ();
+		for (unsigned p = 0; p < PERF_PARTS; p++) if (m_Seq[p].IsPlaying ()) bAnyPlay = TRUE;
+		m_Song.TriggerLiveMutePad ((unsigned) outByte, bAnyPlay);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActLiveCutChanged)
+	{
+		ApplyLivePartOffsets ((unsigned) outByte & 3u);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActLiveDJFilterChanged)
+	{
+		if (m_pSound) m_pSound->SetLiveFX (m_UIState.cLiveDJFilter, m_UIState.ucLiveSpace, FALSE);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActLiveSpaceChanged)
+	{
+		if (m_pSound) m_pSound->SetLiveFX (m_UIState.cLiveDJFilter, m_UIState.ucLiveSpace, FALSE);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActLiveDecayChanged)
+	{
+		m_Drums.SetLiveDecay ((int) m_UIState.cLiveDecay);
+		for (unsigned p = 0; p < PERF_PARTS; p++) ApplyLivePartOffsets (p);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActLiveResetFX)
+	{
+		if (m_Song.IsRollQuantized () && m_Song.IsPlaying ())
+		{
+			m_Song.ArmResetFX (!m_Song.IsResetFXWaiting ());
+		}
+		else
+		{
+			ExecuteLiveResetFX ();
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActLiveTapTempo)
+	{
+		u32 nowUs = m_Timer.GetClockTicks ();
+		if (m_nTapCount > 0 && (nowUs - m_TapHistoryUs[m_nTapCount - 1]) > 2000000u)
+			m_nTapCount = 0;
+		if (m_nTapCount < 4) m_TapHistoryUs[m_nTapCount++] = nowUs;
+		else
+		{
+			for (unsigned k = 0; k < 3; k++) m_TapHistoryUs[k] = m_TapHistoryUs[k + 1];
+			m_TapHistoryUs[3] = nowUs;
+		}
+		if (m_nTapCount >= 2)
+		{
+			u32 span = m_TapHistoryUs[m_nTapCount - 1] - m_TapHistoryUs[0];
+			u32 avg = span / (m_nTapCount - 1);
+			if (avg >= 250000u && avg <= 1500000u)
+			{
+				unsigned bpm = (60000000u + avg / 2u) / avg;
+				if (bpm < 40u) bpm = 40u;
+				if (bpm > 240u) bpm = 240u;
+				m_UIState.nBPM = bpm;
+				for (unsigned p = 0; p < PERF_PARTS; p++) m_Seq[p].SetBPM (bpm);
+				m_Drums.SetBPM (bpm);
+				if (m_pSound) m_pSound->SetLiveBPM (bpm);
+			}
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActLiveNudgeStart)
+	{
+		m_nNudgeFingerID = (int) nID;
+		m_UIState.nLiveNudgeDir = (s8) (outVal < 0 ? -1 : 1);
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActLiveTranspose)
+	{
+		int tgt = (outVal == 999) ? 0 : (m_Song.GetTargetLiveTranspose () + outVal);
+		m_Song.SetLiveTransposeTarget (tgt, m_Seq, m_pSeqLib);
 		m_bUIChanged = TRUE;
 	}
 	else if (nRes == UIActLiveRollDown) { m_nRollFingerID = (int) nID; m_Song.SetRoll (TRUE); m_bUIChanged = TRUE; }
@@ -6254,6 +6658,11 @@ void CKernel::PumpTransportClock (void)
 
 	if (nDeltaUs > 0u)
 	{
+		// Momentary CDJ-style phase nudge (-5% / +5% while held)
+		unsigned nEffUs = nDeltaUs;
+		if (m_UIState.nLiveNudgeDir < 0)      nEffUs = (nDeltaUs * 95u) / 100u;
+		else if (m_UIState.nLiveNudgeDir > 0) nEffUs = (nDeltaUs * 105u) / 100u;
+
 		sy_synth *pSynths[4];
 		for (unsigned p = 0; p < PERF_PARTS; p++) pSynths[p] = m_Workers.GetSynth (p);
 
@@ -6261,7 +6670,22 @@ void CKernel::PumpTransportClock (void)
 		boolean bPrevRollApp = m_Song.IsRollApplied ();
 		boolean bPrevRollRel = m_Song.IsRollReleasing ();
 		unsigned nPrevRollSt = m_Song.GetRollStage ();
-		m_Song.Update (nDeltaUs, m_Seq, m_Drums, m_pSeqLib, m_pDrumLib, m_UIState.nBPM, pSynths);
+		m_Song.Update (nEffUs, m_Seq, m_Drums, m_pSeqLib, m_pDrumLib, m_UIState.nBPM, pSynths);
+		if (m_pSound) m_pSound->SetLiveBPM (m_UIState.nBPM);
+		if (m_Song.ConsumeResetFXFired ())
+		{
+			ExecuteLiveResetFX ();
+			m_bUIChanged = TRUE;
+		}
+		boolean bAnyPlay = m_Song.IsPlaying () || m_Drums.IsPlaying ();
+		for (unsigned p = 0; p < PERF_PARTS; p++) if (m_Seq[p].IsPlaying ()) bAnyPlay = TRUE;
+		unsigned curBeat = m_Song.GetCurrentBeat (m_UIState.nBPM, m_Seq, m_Drums);
+		if (bAnyPlay != m_UIState.bLiveTransportPlaying || curBeat != m_UIState.nLiveBeat)
+		{
+			m_UIState.bLiveTransportPlaying = bAnyPlay;
+			m_UIState.nLiveBeat = (u8) curBeat;
+			if (m_UIState.Page == PageLive) m_bUIChanged = TRUE;
+		}
 		if (m_Song.IsRollApplied () != bPrevRollApp || m_Song.IsRollReleasing () != bPrevRollRel || m_Song.GetRollStage () != nPrevRollSt)
 		{
 			if (m_UIState.Page == PageLive) m_bUIChanged = TRUE;
@@ -6372,10 +6796,13 @@ TShutdownMode CKernel::Run (void)
 		ScanPanelMatrix ();
 
 		if ((m_UIState.Page != PageLive || m_UIState.Modal != ModalNone) &&
-		    (m_nRollFingerID >= 0 || m_nFillFingerID >= 0 || m_Song.IsRollActive () || m_Song.IsFillActive ()))
+		    (m_nRollFingerID >= 0 || m_nFillFingerID >= 0 || m_nNudgeFingerID >= 0 ||
+		     m_Song.IsRollActive () || m_Song.IsFillActive () || m_UIState.nLiveNudgeDir != 0))
 		{
 			m_nRollFingerID = -1;
 			m_nFillFingerID = -1;
+			m_nNudgeFingerID = -1;
+			m_UIState.nLiveNudgeDir = 0;
 			m_Song.SetRoll (FALSE);
 			m_Song.SetFill (FALSE);
 		}

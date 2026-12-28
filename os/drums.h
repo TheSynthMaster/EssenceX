@@ -169,6 +169,17 @@ public:
 	void SetBPM (unsigned nBPM);
 	unsigned GetBPM (void) const { return m_Pat.ucBPM; }
 
+	// Non-destructive live performance controls
+	void SetMuteBD (boolean bMute) { m_bMuteBD = bMute; }
+	boolean IsMuteBD (void) const { return m_bMuteBD; }
+	void SetLiveDecay (int nDecay)
+	{
+		if (nDecay < -64) nDecay = -64;
+		if (nDecay > 63)  nDecay = 63;
+		m_cLiveDecay = (s8) nDecay;
+	}
+	int GetLiveDecay (void) const { return (int) m_cLiveDecay; }
+
 	unsigned GetCurrentStep (void) const { return m_nStep; }
 
 	boolean GetStep (unsigned nIns, unsigned nStep) const;
@@ -229,6 +240,9 @@ private:
 	unsigned        m_nRollWinLen;
 	unsigned        m_nRollDiv;
 	unsigned        m_nRollPos;
+
+	boolean         m_bMuteBD;
+	s8              m_cLiveDecay;
 };
 
 #endif

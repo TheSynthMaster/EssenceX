@@ -4,7 +4,7 @@
 
 It transforms the EssenceFM into a **4-part multitimbral virtual analog powerhouse** while keeping your original Kodamo firmware completely safe via dual-boot.
 
-> **Status:** Active development (**v11.5**). Tested live on Kodamo EssenceFM MK1 hardware.
+> **Status:** Active development (**v11.6**). Tested live on Kodamo EssenceFM MK1 hardware.
 
 ---
 
@@ -20,7 +20,7 @@ It transforms the EssenceFM into a **4-part multitimbral virtual analog powerhou
   - **Master 24 dB/oct Stereo `DJ FLT` (`[5]` & central jog wheel)**: post-mix bipolar ZDF SVF (`LP ← OFF → HP`) across synth + drums with bit-exact bypass at center.
   - **Switchable Macro `[6]` (`SPACE` / `DECAY` / `BPM`)**: tempo-synced dotted-8th stereo dub wash (`HP ~180 Hz / LP ~4.5 kHz`), global synth + 808/909 drum decay offset, or `BPM`.
   - **Dedicated `BD` Kick Kill & `M.QNT` Bar-Quantized Mutes**: `P1 | P2 | P3 | P4 | BD | DRUM` pads; when `M.QNT` is active (`BAR`), mute toggles arm in amber and switch together on the next bar downbeat.
-  - **Bar-Quantized Live Transpose (`-12 / -1 / TR / +1 / +12`)** & beat-quantized **`RST FX`** safety net (resets all live offsets, FX tails, `BD` kill, and transpose in one tap).
+  - **Bar-Quantized Live Transpose (`-12 / -1 / TR / +1 / +12`)** & bar-quantized **`RST FX`** safety net (resets all live offsets, FX tails, `BD` kill, and transpose in one tap).
   - **Pro-DJ Slip Roll / Loop Roll**: non-destructive beat-anchored stutter stepping `1/4 → 1/8 → 1/16 → 1/32` with configurable Roll speed per song, retroactive flam-free quantized capture, offbeat/breakdown fallback, true Slip Timeline tracking, and finish-current-stage release landing cleanly on the Slip Timeline or queued section.
   - **Momentary `FILL`**: active while held, beat-quantized under `QNT` (with `ROLL` priority), triggering genre-tailored per-row melodic/drum fill patterns (including fill-only hook teasers) pre-programmed across all 8 factory genre songs, with automatic last-beat buildup fallback (`AUTO FILL`).
 - **SONG Arranger (`SEQ -> SONG`)**
@@ -87,7 +87,7 @@ Our **EssenceX** code is kept cleanly separated from the upstream **InfeKt-FM1**
 ## Getting Started (Installation & Boot Guide)
 
 ### 1. Download the Latest Release
-Go to the **Releases** page on GitHub and download both files from the latest release (currently **`v11.5`**):
+Go to the **Releases** page on GitHub and download both files from the latest release (currently **`v11.6`**):
 - **`BOOT.IMG`** — the EssenceX dual-boot bootloader
 - **`ESSENCE.IMG`** — the EssenceX firmware image
 

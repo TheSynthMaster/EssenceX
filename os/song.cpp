@@ -472,15 +472,7 @@ void CSongEngine::UpdateAllEngines (unsigned nUs, CArpSequencer pSeq[4], CDrumEn
 
 void CSongEngine::AdvanceSlipClock (unsigned nUs, unsigned nBarUs)
 {
-	unsigned nBeatUs = nBarUs >> 2;
-	unsigned prevBeat = nBeatUs ? (m_nRowAccumUs / nBeatUs) : 0u;
 	m_nRowAccumUs += nUs;
-	unsigned curBeat = nBeatUs ? (m_nRowAccumUs / nBeatUs) : 0u;
-	if (m_bResetFXArmed && curBeat != prevBeat)
-	{
-		m_bResetFXArmed = FALSE;
-		m_bResetFXFired = TRUE;
-	}
 	while (m_nRowAccumUs >= nBarUs)
 	{
 		m_nRowAccumUs -= nBarUs;
@@ -1120,14 +1112,7 @@ void CSongEngine::Update (unsigned nDeltaUs, CArpSequencer pSeq[4], CDrumEngine 
 	// Normal Song Mode bar progression with exact sub-interval splitting
 	if (m_nRowAccumUs + nDeltaUs < nBarUs)
 	{
-		unsigned prevBeat = nBeatUs ? (m_nRowAccumUs / nBeatUs) : 0u;
 		m_nRowAccumUs += nDeltaUs;
-		unsigned curBeat = nBeatUs ? (m_nRowAccumUs / nBeatUs) : 0u;
-		if (m_bResetFXArmed && curBeat != prevBeat)
-		{
-			m_bResetFXArmed = FALSE;
-			m_bResetFXFired = TRUE;
-		}
 		UpdateAllEngines (nDeltaUs, pSeq, Drums, pSynths);
 		return;
 	}

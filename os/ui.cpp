@@ -737,13 +737,11 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 		}
 		if (State.nSeqSub == 4)
 		{
-			// LIBRARIAN: [1] BPM, [2] DIV, [3] PRESET, [4] PAGE (3 pages for SONG, 6 half-pages for MELODIC/DRUM)
+			// LIBRARIAN: [1] BPM, [2] DIV, [3] PRESET, [4] PAGE (3 pages for SONG, 6 pages for MELODIC/DRUM)
 			boolean bSong = (State.nSeqLibMode == 2);
 			unsigned maxPg = bSong ? 3u : 6u;
 			unsigned pg = State.nSeqLibPage % maxPg;
 			unsigned row = State.nSeqLibSel % 8u;
-			unsigned grp = bSong ? pg : (pg / 2u);
-			const char *pPgLbl[3] = { T (K_SEQ_LIB_PRESET), T (K_STRIP_USR1), T (K_STRIP_USR2) };
 			unsigned presetPg = bSong ? 1u : 2u;
 			boolean bDrum = (State.nSeqLibMode == 1 && State.pDrums != 0);
 			unsigned curBPM = bDrum ? State.pDrums->GetBPM () : State.pSeq->GetBPM ();
@@ -762,8 +760,21 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 			{
 				pLabel = T (K_STRIP_PAGE); val = (int) pg; maxV = (int) (maxPg - 1u);
 				CString s;
-				if (bSong) s = pPgLbl[grp];
-				else       s.Format ("%s %s", pPgLbl[grp], (pg & 1u) ? "9-16" : "1-8");
+				if (bSong)
+				{
+					if (pg == 0u)      s.Format ("%s 1-8", T (K_SEQ_LIB_PRESET));
+					else if (pg == 1u) s = T (K_SEQ_LIB_USER1);
+					else               s = T (K_SEQ_LIB_USER2);
+				}
+				else
+				{
+					if (pg == 0u)      s.Format ("%s 1-8",  T (K_SEQ_LIB_PRESET));
+					else if (pg == 1u) s.Format ("%s 9-16", T (K_SEQ_LIB_PRESET));
+					else if (pg == 2u) s = T (K_SEQ_LIB_USER1);
+					else if (pg == 3u) s = T (K_SEQ_LIB_USER2);
+					else if (pg == 4u) s = T (K_SEQ_LIB_USER3);
+					else               s = T (K_SEQ_LIB_USER4);
+				}
 				CopyStr (pValBuf, (const char *) s, 16);
 			}
 			else               { pLabel = ""; }
@@ -3039,12 +3050,17 @@ void CEssenceUI::DrawSeqPage (const TUIState &State)
 	const unsigned sel       = (State.nSeqLibSel < totalCnt) ? State.nSeqLibSel : 0u;
 	const unsigned curStep   = bDrum && State.pDrums ? State.pDrums->GetCurrentStep () : Seq.GetCurrentStep ();
 
-	m_pG->DrawRect (10, 82, 466, 242, COL_CARD_BG);
-	m_pG->DrawRectOutline (10, 82, 466, 242, COL_BORDER);
+	const int listH    = bSong ? 242 : 212;
+	const int rowPitch = bSong ? 30  : 26;
+	const int rowH     = bSong ? 28  : 24;
+	const int textYOff = bSong ? 7   : 5;
+
+	m_pG->DrawRect (10, 82, 466, listH, COL_CARD_BG);
+	m_pG->DrawRectOutline (10, 82, 466, listH, COL_BORDER);
 	for (unsigned row = 0; row < 8; row++)
 	{
 		unsigned idx = base + row;
-		int ry = 84 + (int) row * 30;
+		int ry = 84 + (int) row * rowPitch;
 		boolean bSel = (idx == sel);
 		boolean bPreset = (idx < presetCnt);
 		boolean bUsed = bSong ? (State.pSongLib && State.pSongLib[idx].ucUsed)
@@ -3053,17 +3069,17 @@ void CEssenceUI::DrawSeqPage (const TUIState &State)
 		boolean bPrev = (State.bSeqLibPreview && State.nSeqLibPreviewMode == State.nSeqLibMode &&
 				 State.nSeqLibPreviewIdx == (int) idx);
 
-		if (bSel) m_pG->DrawRect (12, ry, 462, 28, COL_CARD_SEL);
-		else if (bPrev) m_pG->DrawRect (12, ry, 462, 28, COL_BLUE_DARK);
-		if (bSel) m_pG->DrawRectOutline (12, ry, 462, 28, bPreset ? COL_AMBER : (bSong ? COL_GREEN : COL_CYAN));
+		if (bSel) m_pG->DrawRect (12, ry, 462, rowH, COL_CARD_SEL);
+		else if (bPrev) m_pG->DrawRect (12, ry, 462, rowH, COL_BLUE_DARK);
+		if (bSel) m_pG->DrawRectOutline (12, ry, 462, rowH, bPreset ? COL_AMBER : (bSong ? COL_GREEN : COL_CYAN));
 
 		CString tag;
 		if (bPreset) tag.Format ("P%02u", idx + 1u);
 		else         tag.Format ("U%02u", (idx - presetCnt) + 1u);
-		m_pG->DrawText (20, ry + 7, bPreset ? COL_AMBER : (bSong ? COL_GREEN : COL_CYAN), (const char *) tag);
+		m_pG->DrawText (20, ry + textYOff, bPreset ? COL_AMBER : (bSong ? COL_GREEN : COL_CYAN), (const char *) tag);
 
 		const char *pName = bUsed ? (bSong ? State.pSongLib[idx].Name : (bDrum ? State.pDrumLib[idx].Name : State.pSeqLib[idx].Name)) : T (K_SEQ_LIB_EMPTY);
-		m_pG->DrawText (68, ry + 7, bUsed ? COL_TXT : COL_TXT_DIM, pName);
+		m_pG->DrawText (68, ry + textYOff, bUsed ? COL_TXT : COL_TXT_DIM, pName);
 
 		if (bUsed)
 		{
@@ -3078,21 +3094,39 @@ void CEssenceUI::DrawSeqPage (const TUIState &State)
 				unsigned lenV = bDrum ? (unsigned) State.pDrumLib[idx].ucLength : (unsigned) State.pSeqLib[idx].ucLength;
 				meta.Format ("%u BPM / %u", bpmV, lenV ? lenV : 16u);
 			}
-			m_pG->DrawText (442, ry + 7, bPrev ? COL_GREEN : COL_TXT_DIM, (const char *) meta, C2DGraphics::AlignRight);
+			m_pG->DrawText (442, ry + textYOff, bPrev ? COL_GREEN : COL_TXT_DIM, (const char *) meta, C2DGraphics::AlignRight);
 		}
-		if (bPrev) m_pG->DrawText (464, ry + 7, COL_GREEN, ">", C2DGraphics::AlignRight);
+		if (bPrev) m_pG->DrawText (464, ry + textYOff, COL_GREEN, ">", C2DGraphics::AlignRight);
 	}
 
-	// 3 bank buttons: PRESET | USR 1 | USR 2 (re-tapping toggles 1-8 / 9-16 for MELODIC & DRUM)
-	unsigned bankGrp = bSong ? pg : (pg / 2u);
-	const char *pHalf = (!bSong && (pg & 1u)) ? " 9-16" : (!bSong ? " 1-8" : "");
-	CString bLbl0, bLbl1, bLbl2;
-	bLbl0.Format ("%s%s", T (K_SEQ_LIB_PRESET), bankGrp == 0 ? pHalf : "");
-	bLbl1.Format ("%s%s", T (K_SEQ_LIB_USER1),  bankGrp == 1 ? pHalf : "");
-	bLbl2.Format ("%s%s", T (K_SEQ_LIB_USER2),  bankGrp == 2 ? pHalf : "");
-	DrawPillButton (10,  330, 150, 32, (const char *) bLbl0, bankGrp == 0, COL_AMBER);
-	DrawPillButton (168, 330, 150, 32, (const char *) bLbl1, bankGrp == 1, COL_CYAN);
-	DrawPillButton (326, 330, 150, 32, (const char *) bLbl2, bankGrp == 2, COL_CYAN);
+	// Fixed page buttons (labels never change when switching pages)
+	if (bSong)
+	{
+		for (unsigned p = 0; p < 3u; p++)
+		{
+			CString lbl;
+			if (p == 0u)      lbl.Format ("%s 1-8", T (K_SEQ_LIB_PRESET));
+			else if (p == 1u) lbl = T (K_SEQ_LIB_USER1);
+			else              lbl = T (K_SEQ_LIB_USER2);
+			DrawPillButton (10 + (int) p * 158, 330, 150, 32, (const char *) lbl, pg == p, p == 0u ? COL_AMBER : COL_GREEN);
+		}
+	}
+	else
+	{
+		for (unsigned p = 0; p < 6u; p++)
+		{
+			CString lbl;
+			if (p == 0u)      lbl.Format ("%s 1-8",  T (K_SEQ_LIB_PRESET));
+			else if (p == 1u) lbl.Format ("%s 9-16", T (K_SEQ_LIB_PRESET));
+			else if (p == 2u) lbl = T (K_SEQ_LIB_USER1);
+			else if (p == 3u) lbl = T (K_SEQ_LIB_USER2);
+			else if (p == 4u) lbl = T (K_SEQ_LIB_USER3);
+			else              lbl = T (K_SEQ_LIB_USER4);
+			unsigned r = p / 3u;
+			unsigned c = p % 3u;
+			DrawPillButton (10 + (int) c * 158, 300 + (int) r * 34, 150, 30, (const char *) lbl, pg == p, p < 2u ? COL_AMBER : COL_CYAN);
+		}
+	}
 
 	// Right detail & action card
 	m_pG->DrawRect (488, 82, 302, 280, COL_CARD_BG);
@@ -3657,7 +3691,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v11.0");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v11.1");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -6920,7 +6954,7 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 			{
 				if (nX >= 516 && nX <= 610) { State.nSeqLibMode = 0; return UIActRedraw; }
 				if (nX >= 614 && nX <= 696) { State.nSeqLibMode = 1; return UIActRedraw; }
-				if (nX >= 700 && nX <= 790) { State.nSeqLibMode = 2; State.nSeqLibPage = 0; State.nSeqLibSel %= SONG_LIB_COUNT; return UIActRedraw; }
+				if (nX >= 700 && nX <= 790) { State.nSeqLibMode = 2; State.nSeqLibPage = 0; State.nSeqLibSel = 0; return UIActRedraw; }
 			}
 			else if (State.nSeqSub == 1 && nX >= 734 && nX <= 790)
 			{
@@ -7146,38 +7180,58 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		if (State.nSeqSub == 4)
 		{
 			boolean bSong = (State.nSeqLibMode == 2);
-			if (nY >= 330 && nY <= 362)
+			if (bSong)
 			{
-				unsigned clickedGrp = 3u;
-				if (nX >= 10 && nX <= 160)       clickedGrp = 0u;
-				else if (nX >= 168 && nX <= 318) clickedGrp = 1u;
-				else if (nX >= 326 && nX <= 476) clickedGrp = 2u;
-				if (clickedGrp < 3u)
+				if (nY >= 330 && nY <= 362)
 				{
-					if (bSong)
+					unsigned col = 3u;
+					if (nX >= 10 && nX <= 160)       col = 0u;
+					else if (nX >= 168 && nX <= 318) col = 1u;
+					else if (nX >= 326 && nX <= 476) col = 2u;
+					if (col < 3u)
 					{
-						State.nSeqLibPage = clickedGrp;
-						State.nSeqLibSel  = clickedGrp * 8u;
+						State.nSeqLibPage = col;
+						State.nSeqLibSel  = col * 8u;
+						return UIActRedraw;
 					}
-					else
+				}
+				if (nX >= 12 && nX <= 474 && nY >= 84 && nY < 84 + 8 * 30)
+				{
+					unsigned row = (nY - 84u) / 30u;
+					if (row < 8u)
 					{
-						// Re-tapping active bank toggles 1-8 / 9-16 half-page
-						unsigned curGrp = (State.nSeqLibPage % 6u) / 2u;
-						unsigned newPg  = (curGrp == clickedGrp) ? (State.nSeqLibPage ^ 1u) : (clickedGrp * 2u);
-						State.nSeqLibPage = newPg % 6u;
-						State.nSeqLibSel  = State.nSeqLibPage * 8u;
+						State.nSeqLibSel = (State.nSeqLibPage % 3u) * 8u + row;
+						return UIActRedraw;
 					}
-					return UIActRedraw;
 				}
 			}
-			if (nX >= 12 && nX <= 474 && nY >= 84 && nY <= 324)
+			else
 			{
-				unsigned row = (nY - 84u) / 30u;
-				if (row < 8)
+				int btnRow = -1;
+				if (nY >= 300 && nY <= 330)      btnRow = 0;
+				else if (nY >= 334 && nY <= 364) btnRow = 1;
+				if (btnRow >= 0)
 				{
-					unsigned maxPg = bSong ? 3u : 6u;
-					State.nSeqLibSel = (State.nSeqLibPage % maxPg) * 8u + row;
-					return UIActRedraw;
+					unsigned col = 3u;
+					if (nX >= 10 && nX <= 160)       col = 0u;
+					else if (nX >= 168 && nX <= 318) col = 1u;
+					else if (nX >= 326 && nX <= 476) col = 2u;
+					if (col < 3u)
+					{
+						unsigned newPg = (unsigned) btnRow * 3u + col;
+						State.nSeqLibPage = newPg;
+						State.nSeqLibSel  = newPg * 8u;
+						return UIActRedraw;
+					}
+				}
+				if (nX >= 12 && nX <= 474 && nY >= 84 && nY < 84 + 8 * 26)
+				{
+					unsigned row = (nY - 84u) / 26u;
+					if (row < 8u)
+					{
+						State.nSeqLibSel = (State.nSeqLibPage % 6u) * 8u + row;
+						return UIActRedraw;
+					}
 				}
 			}
 			if (nX >= 500 && nX <= 778 && nY >= 214 && nY <= 252)

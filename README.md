@@ -4,7 +4,7 @@
 
 It transforms the EssenceFM into a **4-part multitimbral virtual analog powerhouse** while keeping your original Kodamo firmware completely safe via dual-boot.
 
-> **Status:** Active development (**v11.6**). Tested live on Kodamo EssenceFM MK1 hardware.
+> **Status:** Active development (**v12.0**). Tested live on Kodamo EssenceFM MK1 hardware.
 
 ---
 
@@ -13,7 +13,7 @@ It transforms the EssenceFM into a **4-part multitimbral virtual analog powerhou
 - **4-Part Real Multitimbral Performance (`MULTI`)**
   - One dedicated Cortex-A53 core per part (4 independent synth instances running in parallel, up to 40 voices).
   - Live vertical console mixer with dual LED peak meters, draggable volume faders, pan, mute/solo, MIDI channel, transpose (`TR`), and per-part CPU/voice telemetry.
-  - **4 independent stereo outputs (`OUT 1-2 / 3-4 / 5-6 / 7-8`)** over the EssenceFM's 192 kHz I2S bus.
+  - **4 independent stereo outputs (`OUT 1-2 / 3-4 / 5-6 / 7-8`)** over the EssenceFM's 192 kHz I2S bus (10.67 ms DMA headroom), full-headroom float32 pipeline (`-DSY_I24_ONLY`), bit-exact InfeKt-FM1 engine optimizations for improved high-register polyphony, patch-complexity polyphony budget (`-DPOLY_LOAD=1`), proactive per-core CPU Overload Governor (with a flashing red part border on `MULTI` when polyphony limiting engages), automatic/manual Clock-Last `HardwareResync`, and a transparent C1 master soft-clipper.
 - **LIVE Performance Mode (`LIVE` — first tab)**
   - Stage-safe live screen (no destructive editing controls) with beat/bar-quantized song section launching (`2×4` pads), 4 on-screen Beat LEDs mirrored onto the **4 physical front-panel LEDs (`PERF / PATCH / VOICE / GLOBAL`)**, **`TAP` Tempo**, and momentary `±5%` **`NUDGE - / +`** phase alignment.
   - **Per-part Composite Cutoff Offsets (`[1..4] P1..P4 CUT`)**: non-destructive full-range `-128..+126` sweep respecting `CUT LINK` & dual `F1+F2` filters, with **Touch-to-Zero** on every encoder strip cell.
@@ -35,7 +35,7 @@ It transforms the EssenceFM into a **4-part multitimbral virtual analog powerhou
 - **Full InfeKt Engine Parity & Editing Workflow**
   - Full 74-parameter InfeKt engine parity across column-first sub-tabs (`OSC`, `FILT` with `F1 0..7` & `LINK`, `ENV`, `LFO`, `MOD`, `FX`, `ARP`) and dynamic per-sub-tab encoder mapping.
   - Persistent `PART 1..4` selector in the top bar (high-contrast amber highlight; hidden automatically on `DRUM SEQ` and `DRUM KIT`).
-  - Front-panel mode button cycling (`PERF`, `PATCH`, `VOICE`, `GLOBAL`), **`DEC` / `INC` panel navigation**, and cyclic sub-tab switching when tapping an already-selected bottom tab.
+  - Front-panel mode button cycling (`PERF`, `PATCH`, `VOICE`, `GLOBAL`), **`DEC` / `INC` panel navigation** (cycles sub-tabs when present, else Parts 1–4), and cyclic sub-tab switching when tapping an already-selected bottom tab.
   - Integrated **Contextual Help (`?`)** system across all 5 languages (`EN / FR / ITA / DE / ES`).
   - Full synthesis pages: `LIVE`, `MULTI`, `PERF`, `PATCH`, `BRWS`, `OSC`, `FILT`, `ENV`, `LFO`, `MOD`, `FX`, `ARP`, `SEQ`, `GLO`, `CRED`.
   - **Per-part 88-key piano swipe range selector (`KEY`)** on `MULTI` to define `LOW..HIGH` keyboard splits visually.
@@ -48,10 +48,14 @@ It transforms the EssenceFM into a **4-part multitimbral virtual analog powerhou
   - Typed **Copy / Paste** clipboard with an explicit **Copy Scope** modal (`SINGLE` / `ALL` / `CANCEL`) and confirmation prompts before destructive pastes.
   - Full **Part Copy / Paste** in `MULTI` (copies patch data plus part mixer settings).
   - **`NOTE`** button auditions a C major chord on the active part without altering patch data or history.
+- **MIDI Learn & 16-Slot Controller Set Librarian (`(L)` & `GLO -> LEARN`)**
+  - Top-bar circular **`(L)`** button (next to `?`) activates Learn mode across every page and the 6-encoder strip; already-mapped controls flash and stay outlined in magenta/purple matching the `(L)` button and screen frame.
+  - Interactive Learn modal shows live incoming MIDI CC feedback, lets you narrow valid **`MIN / MAX`** parameter ranges, choose **`CH`** (`ANY` or `1–16`) and **`PART`** (`ACTIVE` or `P1–P4`), temporarily bypass with **`ON/OFF`**, **`UNMAP`**, or **`RE-LEARN`** a control on the fly — and automatically exits Learn mode after saving each mapping.
+  - Dedicated **`GLO -> LEARN`** manager: **`MAPPINGS`** list with real-time value mini-sliders, quick `ON/OFF` bypass, `EDIT`, `RE-LEARN`, `DEL`, and `CLEAR ALL`; plus a 16-slot **`SETS` Librarian** (`SD:/ESSOSMLN.BIN`) with `LOAD`, `SAVE`, `RENAME`, `COPY`, `PASTE`, and `DELETE`.
 - **Zero-Loss DIN & USB MIDI Pipeline, MIDI Monitor & Velocity Curves**
   - Lock-free USB FIQ + USB-MIDI ring buffer, USB boost polling, full DIN drain, and NoteOff priority queues.
-  - MIDI IN, DIN **MIDI OUT** (notes, `NOTE` audition, `ARP`/`SEQ`), configurable **SOFT THRU** (`ON/OFF` in `GLO`), and full **PANIC** stopping all notes, sequencers, and song playback.
-  - Live **MIDI Monitor (`GLO -> MIDI`)** with USB drive diagnostics logging.
+  - MIDI IN, DIN & **USB MIDI OUT** (notes, `NOTE` audition, `ARP`/`SEQ`), configurable **SEQ MIDI** (`ON/OFF` in `GLO`: melodic out, 808/909 GM Ch 10 drum out, 24 PPQN MIDI Clock OUT, batched stall-protected USB TX with critical `NoteOff` reserve), configurable **SOFT THRU** (`ON/OFF` in `GLO`, no `USB->USB` loopback), and full **PANIC** stopping all notes, sequencers, and song playback.
+  - Live **MIDI Monitor (`GLO -> MIDI`)** with 5-state `SRC` filter (`ALL / DIN / USB / SEQ / ALL+SEQ`; `ALL` hides `SEQ` by default), throttled redraws, and USB drive diagnostics logging.
   - Interactive **Velocity Curves (`GLO -> VEL`)** with 6 preset curves, `SMOOTH`, freehand touch drawing, rename, and persistence to `SD:/ESSOSVEL.BIN`.
 - **26 Patch Banks (`A–Z`, 3,328 slots) & MicroSD Persistence**
   - Preloaded factory Banks `A` and `B` (restorable at any time).
@@ -74,7 +78,7 @@ Our **EssenceX** code is kept cleanly separated from the upstream **InfeKt-FM1**
 
 | Folder | Description |
 | :--- | :--- |
-| `os/` | **EssenceX firmware** — HAL, 4-core performance engine, 800×480 UI, editing workflow (`edit_ctx`), contextual Help (`help.cpp`), I18n (`EN/FR/ITA/DE/ES`), melodic sequencer (`seq`), 808/909 drum engine/sequencer (`drums`), SONG arranger & LIVE mode (`song`), banks & SD persistence |
+| `os/` | **EssenceX firmware** — HAL, 4-core performance engine, 800×480 UI, MIDI Learn (`midi_learn`), editing workflow (`edit_ctx`), contextual Help (`help.cpp`), I18n (`EN/FR/ITA/DE/ES`), melodic sequencer (`seq`), 808/909 drum engine/sequencer (`drums`), SONG arranger & LIVE mode (`song`), banks & SD persistence |
 | `bootloader/` | Dual-boot loader (`USB:/BOOT.IMG`, `USB:/ESSENCE.IMG`, `SD:/ESSENCE.IMG` on touch within 3s, default `SD:/KODAMO.IMG`) |
 | `patches/` | Our 4-core thread-safety patch against upstream `InfeKt-FM1` (`infekt-fm1-multicore.patch`) |
 | `tests/` | Host unit tests (e.g. `test_edit_ctx.cpp` for selection, clipboard, and Undo/Redo) |
@@ -87,7 +91,7 @@ Our **EssenceX** code is kept cleanly separated from the upstream **InfeKt-FM1**
 ## Getting Started (Installation & Boot Guide)
 
 ### 1. Download the Latest Release
-Go to the **Releases** page on GitHub and download both files from the latest release (currently **`v11.6`**):
+Go to the **Releases** page on GitHub and download both files from the latest release (currently **`v12.0`**):
 - **`BOOT.IMG`** — the EssenceX dual-boot bootloader
 - **`ESSENCE.IMG`** — the EssenceX firmware image
 
@@ -119,7 +123,7 @@ Whenever you power on the EssenceFM, the bootloader checks in this exact order:
 ### 4. Quick Controls & Saving
 - **Navigating:** Tap any bottom tab (`LIVE`, `MULTI`, `PERF`, `PATCH`, `BRWS`, `OSC`, `FILT`, `ENV`, `LFO`, `MOD`, `FX`, `ARP`, `SEQ`, `GLO`, `CRED`) or use the front-panel mode buttons (`PERF`, `PATCH`, `VOICE`, `GLOBAL`). Tapping an already-selected bottom tab cycles through its sub-tabs.
 - **Editing:** Turn the **6 physical encoders** beneath the screen to adjust `[1]..[6]`. Tap any element card (`OSC`, `FILT`, `ENV`, `LFO`, `MOD`, `FX`) to select it for `DEC`/`INC`, `COPY`/`PASTE`, and `UNDO`/`REDO`. Tap **`?`** for contextual help on any screen.
-- **Saving:** All user data is stored safely on microSD without touching Kodamo's files: patch banks (`SD:/ESSOSBNK.BIN`), performances (`SD:/ESSOSPRF.BIN`), global settings (`SD:/ESSOSCFG.BIN`), velocity curves (`SD:/ESSOSVEL.BIN`), melodic patterns (`SD:/ESSOSSEQ.BIN`), drum patterns (`SD:/ESSOSDRM.BIN`), and songs (`SD:/ESSOSSNG.BIN`).
+- **Saving:** All user data is stored safely on microSD without touching Kodamo's files: patch banks (`SD:/ESSOSBNK.BIN`), performances (`SD:/ESSOSPRF.BIN`), global settings (`SD:/ESSOSCFG.BIN`), velocity curves (`SD:/ESSOSVEL.BIN`), MIDI Learn sets (`SD:/ESSOSMLN.BIN`), melodic patterns (`SD:/ESSOSSEQ.BIN`), drum patterns (`SD:/ESSOSDRM.BIN`), and songs (`SD:/ESSOSSNG.BIN`).
 
 ### 5. Building from Source (Developers)
 If you want to compile EssenceX yourself instead of using a prebuilt release:

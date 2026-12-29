@@ -1,3 +1,197 @@
+diff --git a/firmware/cleaner/engine/sy_cln_osc.inc b/firmware/cleaner/engine/sy_cln_osc.inc
+index 0d4ce84..012530f 100644
+--- a/firmware/cleaner/engine/sy_cln_osc.inc
++++ b/firmware/cleaner/engine/sy_cln_osc.inc
+@@ -42,9 +42,22 @@
+                                          * corner's residual pushed at its tick); 0: per sample (co_rung) */
+ #endif
+ #ifndef CO_PCL
+-#define CO_PCL 1                        /* (CLEANER, cpu-p1b) CLEAN (osc_clean 1, no ring) by events too: co_runp with the
++#define CO_PCL SY_OSC_CLEAN             /* (CLEANER, cpu-p1b) CLEAN (osc_clean 1, no ring) by events too: co_runp with the
+                                          * smooth step's residuals pushed (co_pushq); 0: per sample (co_rung) */
+ #endif
++#ifdef SY_HOT_RAM
++#define CO_MCU_NOINLINE __attribute__((noinline))
++#else
++#define CO_MCU_NOINLINE
++#endif
++static inline __attribute__((always_inline)) uint32_t co_div32(uint32_t x, uint32_t d, uint32_t rcp)
++{
++    uint32_t q;
++    if (__builtin_expect(d == 0u, 0)) return 0u;
++    q = (uint32_t)(((uint64_t)x * (uint64_t)rcp) >> 32);
++    if (x - q * d >= d) q++;
++    return q;
++}
+ #ifndef CO_PTAB
+ #define CO_PTAB 1                       /* (CLEANER, cpu-p1b) the table waves (no ring) by events too: co_runp with the
+                                          * tables' filter a sample (co_tabp); 0: per sample (co_rung) */
+@@ -322,7 +335,7 @@ static inline __attribute__((always_inline)) float co_sinn(const co_o *o, co_ev
+ static __attribute__((noinline)) float co_gkx(float tau, const co_k *K) { return co_gk(tau, K); }   /* (in the flash) */
+ 
+ /* (a step of size dl, tau ticks after its tick: recorded) */
+-static SY_HOT __attribute__((noinline)) void co_put(co_ev *R, const co_k *K, float tq, float dl, float c, float sg, int pf)
++static SY_HOT CO_MCU_NOINLINE void co_put(co_ev *R, const co_k *K, float tq, float dl, float c, float sg, int pf)
+ {
+     if (tq < sg - 0.5f && tq < K->lim) {
+         if (tq < 0.f && R->nf < CO_NF) {   /* (still to come: its size off the pieces, co_lin's end) */
+@@ -469,7 +482,11 @@ static inline __attribute__((always_inline)) int co_prop(co_ev *R, const co_k *K
+     }
+     R->b = R->bc + R->bk * td;
+     for (j = 0; j < R->n; ) {
++#if SY_OSC_CLEAN
+         float of = R->of[j] + (R->pf[j] ? nt * R->pr : nt);
++#else
++        float of = R->of[j] + nt;
++#endif
+         if (of + c >= K->lim) { R->n--; R->of[j] = R->of[R->n]; R->dl[j] = R->dl[R->n]; R->pf[j] = R->pf[R->n]; continue; }
+         if (CO_KQ(K) != 0.f && of + c >= 0.f && R->of[j] + c + nt - K->rr < 0.f) return 1;
+         R->of[j++] = of;
+@@ -514,7 +531,7 @@ static inline __attribute__((always_inline)) int co_sig(const co_o *o, float t)
+ /* an oscillator's value at the sample (with its sine; val 0: its record alone, for the ring): the record taken at a
+  * step's birth (w: the clock's restart or wrap; co_sig's change; after a quiet stretch), else a sample older (nt the
+  * sample's ticks) */
+-static SY_HOT __attribute__((noinline)) float co_step(const co_o *o, co_ev *R, const co_k *K, float t, float c, float D,
++static SY_HOT CO_MCU_NOINLINE float co_step(const co_o *o, co_ev *R, const co_k *K, float t, float c, float D,
+                                                     float sg, float nt, int w, int val)
+ {
+     const int z = o->sgn ? co_sig(o, t) : 0;
+@@ -571,7 +588,7 @@ SY_BLKR static void co_quiet(co_o *o, const co_k *K)
+     if (o->npl) o->te[o->ne++] = 0.98f - o->a;
+ }
+ /* a quiet sample's value (co_lin's there: the naive pieces, a pulse's fall still to come counted off; no sine) */
+-static SY_HOT __attribute__((noinline)) float co_qv(const co_o *o, float t, float c, const co_k *K)
++static SY_HOT CO_MCU_NOINLINE float co_qv(const co_o *o, float t, float c, const co_k *K)
+ {
+     float y = o->wr * (1.f - 2.f * (t + (c - K->lat) * o->a));
+     if (o->pul) y += o->wp * (t > o->tf ? o->pd - 2.f : o->pd);
+@@ -1317,10 +1334,14 @@ typedef struct co_pst_ {
+     int mk;                             /* (the push buffer's samples - 1) */
+     void (*psh)(co_scr *, struct co_pst_ *, int, float, float, int);   /* (co_push, CLEAN co_pushq) */
+ #endif
+-    uint32_t p[2];
++    uint32_t p[2], rcp[2];
+     int nk, nt, i, ev, xl, lv[2], ns[2], kw[2], kr[2], kc[2], kf[2];   /* (kc: the tick of the next corner or narrow fall,
+                                          * co_sig's change) */
+-    void (*pev)(co_scr *, struct co_pst_ *);   /* (co_pev; co_pevt with a triangle or a narrow pulse; co_pevq CLEAN) */   /* (ticks so far and in this sample, the sample, the next
++#if CO_PCL
++    void (*pev)(co_scr *, struct co_pst_ *);   /* (co_pev; co_pevt with a triangle or a narrow pulse; co_pevq CLEAN) */
++#else
++    uint8_t use_pevt;
++#endif   /* (ticks so far and in this sample, the sample, the next
+                                          * event, the last sample with the ring's cross terms or a start's step;
+                                          * per oscillator the last sample a pushed step lives, the tick its phase is
+                                          * at, its next wrap's, its record's) */
+@@ -1345,7 +1366,7 @@ static SY_HOT __attribute__((noinline)) void co_pushq(co_scr *Z, co_pst *P, int
+ #define CO_PUSH co_push
+ #endif
+ #define CO_NTA (1 << 20)                /* (P->nt in CLEAN's events: every step of a record to co_pushq) */
+-static SY_HOT __attribute__((noinline)) void co_push(co_scr *Z, co_pst *P, int k, float ta, float dl, int pf)
++static SY_HOT CO_MCU_NOINLINE void co_push(co_scr *Z, co_pst *P, int k, float ta, float dl, int pf)
+ {
+     const co_k *const KX = k ? &Z->S.K2 : &Z->S.K1;
+     const co_resp *const C = KX->C, *const CR = Z->S.K.C;
+@@ -1504,11 +1525,11 @@ static SY_HOT __attribute__((noinline)) void co_pev(co_scr *Z, co_pst *P)
+         const uint32_t qn = P->p[0] + (uint32_t)(P->kw[0] - P->ns[0]) * Z->S.i1;
+         P->D = 1.f + ((float)qn - (float)T0) * U2F;
+         P->p[0] = T0 + (uint32_t)(nk - P->kw[0]) * Z->S.i1;
+-        P->kw[0] = nk + (int)((0xFFFFFFFFu - P->p[0]) / Z->S.i1) + 1;
++        P->kw[0] = nk + (int)co_div32(0xFFFFFFFFu - P->p[0], Z->S.i1, P->rcp[0]) + 1;
+         nw[0] = 1;
+     } else P->p[0] += (uint32_t)(nk - P->ns[0]) * Z->S.i1;
+     P->p[1] += (uint32_t)(nk - P->ns[1]) * Z->S.i2;
+-    if (nk >= P->kw[1]) { P->kw[1] = nk + (int)((0xFFFFFFFFu - P->p[1]) / Z->S.i2) + 1; nw[1] = 1; }
++    if (nk >= P->kw[1]) { P->kw[1] = nk + (int)co_div32(0xFFFFFFFFu - P->p[1], Z->S.i2, P->rcp[1]) + 1; nw[1] = 1; }
+     P->ns[0] = P->ns[1] = nk;
+     for (k = 0; k < 2; k++) {           /* (the records: both taken before any step is pushed, the ring's slopes) */
+         const co_o *const o = k ? &Z->S.o2 : &Z->S.o1;
+@@ -1660,7 +1681,7 @@ static __attribute__((noinline)) void co_pevq(co_scr *Z, co_pst *P)
+ #endif
+ /* (a sample with an event, the ring's cross terms or a start's step: the event (co_pev), the value as co_runp's with
+  * those terms; P->xl the next such sample) */
+-static SY_HOT __attribute__((noinline)) float co_pslow(co_scr *Z, co_pst *P)
++static SY_HOT CO_MCU_NOINLINE float co_pslow(co_scr *Z, co_pst *P)
+ {
+ #if CO_PCL
+     const int i = P->i, m = i & P->mk, ring = Z->S.ring;
+@@ -1670,7 +1691,14 @@ static SY_HOT __attribute__((noinline)) float co_pslow(co_scr *Z, co_pst *P)
+     const float c = P->c, ex = Z->S.K.ex, rgr = Z->S.rgr;
+     float *const T = Z->S.vt, *const G1 = Z->S.va, *const G2 = Z->S.ve;
+     float y;
++#if CO_PCL
+     if (P->nk >= P->ev) P->pev(Z, P);
++#else
++    if (P->nk >= P->ev) {
++        if (__builtin_expect(P->use_pevt, 0)) co_pevt(Z, P);
++        else co_pev(Z, P);
++    }
++#endif
+     y = Z->S.g1 * P->z[0] + Z->S.g2 * P->z[1] - T[m];
+     T[m] = 0.f;
+     if (ring) {
+@@ -1707,21 +1735,26 @@ static SY_HOT __attribute__((noinline)) void co_runp(co_scr *Z, float *CO_RESTRI
+     for (i = 0; i < CO_PH; i++) T[i] = G1[i] = G2[i] = 0.f;
+ #endif
+     P.rr = rr; P.D = L->D; P.p[0] = L->p1; P.p[1] = L->p2; P.ns[0] = P.ns[1] = 0;
+-    P.kw[0] = (int)((0xFFFFFFFFu - L->p1) / Z->S.i1) + 1;
+-    P.kw[1] = (int)((0xFFFFFFFFu - L->p2) / Z->S.i2) + 1;
++    P.rcp[0] = Z->S.i1 ? 0xFFFFFFFFu / Z->S.i1 : 0u;
++    P.rcp[1] = Z->S.i2 ? 0xFFFFFFFFu / Z->S.i2 : 0u;
++    P.kw[0] = (int)co_div32(0xFFFFFFFFu - L->p1, Z->S.i1, P.rcp[0]) + 1;
++    P.kw[1] = (int)co_div32(0xFFFFFFFFu - L->p2, Z->S.i2, P.rcp[1]) + 1;
+     P.kr[0] = P.kr[1] = -1;             /* (the records: taken at the first sample) */
+     P.lv[0] = P.lv[1] = -1;
+     P.kf[0] = P.kf[1] = -1;             /* (co_pev: the steps still to come looked at) */
+ #if CO_PSIN
+     P.hb[0] = P.hb[1] = 0;
+ #endif
++#if CO_PCL
+     P.pev = co_pev;
+ #if CO_PTRI
+     P.kc[0] = P.kc[1] = 0x7FFFFFFF;
+     if (Z->S.o1.trl || Z->S.o1.npl || Z->S.o2.trl || Z->S.o2.npl) P.pev = co_pevt;
+ #endif
+-#if CO_PCL
+     if (CO_KQ(&Z->S.K) != 0.f) { P.pev = co_pevq; P.psh = co_pushq; }
++#else
++    P.kc[0] = P.kc[1] = 0x7FFFFFFF;
++    P.use_pevt = (uint8_t)(Z->S.o1.trl || Z->S.o1.npl || Z->S.o2.trl || Z->S.o2.npl);
+ #endif
+     P.z[0] = P.z[1] = P.d[0] = P.d[1] = P.s[0] = P.s[1] = P.tb[0] = P.tb[1] = 0.f;
+     P.ev = 0;
+@@ -1851,8 +1884,10 @@ static void co_pini(co_scr *Z, co_pst *P, const co_lst *L, int rs)
+     P->hs[0] = P->hs[1] = P->hp[0] = P->hp[1] = -1e30f;
+ #endif
+     P->rr = 2.f * Z->S.r; P->D = L->D; P->p[0] = L->p1; P->p[1] = L->p2; P->ns[0] = P->ns[1] = 0;
+-    P->kw[0] = (int)((0xFFFFFFFFu - L->p1) / Z->S.i1) + 1;
+-    P->kw[1] = (int)((0xFFFFFFFFu - L->p2) / Z->S.i2) + 1;
++    P->rcp[0] = Z->S.i1 ? 0xFFFFFFFFu / Z->S.i1 : 0u;
++    P->rcp[1] = Z->S.i2 ? 0xFFFFFFFFu / Z->S.i2 : 0u;
++    P->kw[0] = (int)co_div32(0xFFFFFFFFu - L->p1, Z->S.i1, P->rcp[0]) + 1;
++    P->kw[1] = (int)co_div32(0xFFFFFFFFu - L->p2, Z->S.i2, P->rcp[1]) + 1;
+     P->kr[0] = P->kr[1] = -1;
+     P->lv[0] = P->lv[1] = -1;
+     P->kf[0] = P->kf[1] = -1;
+@@ -1862,14 +1897,17 @@ static void co_pini(co_scr *Z, co_pst *P, const co_lst *L, int rs)
+     X->krs = -1000;                     /* (co_runs: the last tick within co_sinr's reach of osc 1's last restart; none:
+                                          * before the block) */
+     if (L->D > 0.f && L->p1 >= (uint32_t)(CO_T0 * 4294967296.f))
+-        X->krs = -(int)((L->p1 - (uint32_t)(CO_T0 * 4294967296.f)) / Z->S.i1) + (int)(Z->S.K1.latn + 4.f);
++        X->krs = -(int)co_div32(L->p1 - (uint32_t)(CO_T0 * 4294967296.f), Z->S.i1, P->rcp[0]) + (int)(Z->S.K1.latn + 4.f);
++#if CO_PCL
+     P->pev = co_pev;
+ #if CO_PTRI
+     P->kc[0] = P->kc[1] = 0x7FFFFFFF;
+     if (o1->trl || o1->npl || o2->trl || o2->npl) P->pev = co_pevt;
+ #endif
+-#if CO_PCL
+     if (CO_KQ(&Z->S.K) != 0.f) { P->pev = co_pevq; P->psh = co_pushq; }
++#else
++    P->kc[0] = P->kc[1] = 0x7FFFFFFF;
++    P->use_pevt = (uint8_t)(o1->trl || o1->npl || o2->trl || o2->npl);
+ #endif
+     P->z[0] = P->z[1] = P->d[0] = P->d[1] = P->s[0] = P->s[1] = P->tb[0] = P->tb[1] = 0.f;
+     P->ev = 0;
 diff --git a/firmware/cleaner/engine/sy_cln_rv.c b/firmware/cleaner/engine/sy_cln_rv.c
 index 22f0eea..57ea857 100644
 --- a/firmware/cleaner/engine/sy_cln_rv.c
@@ -166,7 +360,7 @@ index 22f0eea..57ea857 100644
  #define RVS_BUF (rv_ring + 16384)        /* (the float ring's second 64 KB: HALF uses the first) */
  #define RVS_OK 1
 diff --git a/firmware/cleaner/engine/sy_cln_rv.h b/firmware/cleaner/engine/sy_cln_rv.h
-index e3d0486..d706610 100644
+index e3d0486..8a08052 100644
 --- a/firmware/cleaner/engine/sy_cln_rv.h
 +++ b/firmware/cleaner/engine/sy_cln_rv.h
 @@ -6,6 +6,23 @@
@@ -178,11 +372,11 @@ index e3d0486..d706610 100644
 +#endif
 +#ifndef SY_CORE_ID_DEFINED
 +#define SY_CORE_ID_DEFINED
-+static inline unsigned sy_core_id(void)
++static inline __attribute__((always_inline, const)) unsigned sy_core_id(void)
 +{
 +#if defined(__aarch64__) && !defined(__APPLE__) && !defined(__linux__)
 +    unsigned long mpidr;
-+    __asm__ volatile("mrs %0, mpidr_el1" : "=r"(mpidr));
++    __asm__("mrs %0, mpidr_el1" : "=r"(mpidr));
 +    return (unsigned)(mpidr & 3ul);
 +#else
 +    return 0u;
@@ -329,7 +523,7 @@ index 82944f3..0b107b1 100644
          if (!in_l && !in_r && rmw == 0.f && insel_z) ;   /* (nothing to do: every x would be 0) */
          else
 diff --git a/firmware/cleaner/engine/sy_voice.c b/firmware/cleaner/engine/sy_voice.c
-index e78c220..aa0b4c4 100644
+index e78c220..57c6769 100644
 --- a/firmware/cleaner/engine/sy_voice.c
 +++ b/firmware/cleaner/engine/sy_voice.c
 @@ -11,7 +11,9 @@
@@ -353,8 +547,117 @@ index e78c220..aa0b4c4 100644
  /* O3_POST (1.19.22, MEASURED with the above): osc 3 joins the mix after its top roll-off (the 18 kHz bilinear low pass
   * of osc 1, 2 and the sub, synth.c blk_cache olp_a): the reference's osc 3 shows the polyBLEP's droop alone (through the
   * low pass it read -0.25 / -0.7 / -2.0 / -5.0 dB at 8 / 12 / 16 / 20 kHz under it) */
+@@ -161,11 +164,31 @@ static inline __attribute__((always_inline)) float blep_in(float t, float dt, fl
+     else if (t > 1.f - dt) { float u = (t - 1.f) / dt; r = u * u + u + u + 1.f; }
+ #endif
+     if (t < 8.f * dt || t > 1.f - 1.5f * dt) {    /* the reference's step shape (sy_hyb_blepx.h) */
++        const float bk = blepx_k;
+         float c = 0.f, tau;
+         int k;
+         if (t > 1.f - 1.5f * dt) c += blepx_at((t - 1.f) * idt);
+         for (k = 0, tau = t * idt; tau < 8.f && k < 16; k++, tau += idt) c += blepx_at(tau);
+-        r += blepx_k * c;
++        r += bk * c;
++    }
++    return r;
++}
++static inline __attribute__((always_inline)) float blep_hi_in(float t, float dt, float idt, float d8, float e15, float e1, float bk)
++{
++    float r = 0.f;
++#ifdef HYB_FAST_VOICE
++    if (t < dt) { float u = t * idt; r = u + u - u * u - 1.f; }
++    else if (t > e1) { float u = (t - 1.f) * idt; r = u * u + u + u + 1.f; }
++#else
++    if (t < dt) { float u = t / dt; r = u + u - u * u - 1.f; }
++    else if (t > e1) { float u = (t - 1.f) / dt; r = u * u + u + u + 1.f; }
++#endif
++    if (t < d8 || t > e15) {
++        float c = 0.f, tau;
++        int k;
++        if (t > e15) c += blepx_at((t - 1.f) * idt);
++        for (k = 0, tau = t * idt; tau < 8.f && k < 16; k++, tau += idt) c += blepx_at(tau);
++        r += bk * c;
+     }
+     return r;
+ }
+@@ -328,10 +351,10 @@ static const float sy_zero_blk[SY_BLOCK];   /* a block of +0: what a source that
+ #define P3_SUBQ 1                       /* (the sub's square over its quiet runs without the line: an equal expression) */
+ #endif
+ #if P3_SPAN
+-typedef struct { float dt, idt, d8, e15, e1; } blk_t;   /* blep's constants: dt, 1 / dt, 8 dt, 1 - 1.5 dt, 1 - dt */
++typedef struct { float dt, idt, d8, e15, e1, bk; } blk_t;   /* blep's constants: dt, 1 / dt, 8 dt, 1 - 1.5 dt, 1 - dt, bk */
+ static inline __attribute__((always_inline)) void blk_set(blk_t *k, float dt, float idt)
+ {
+-    k->dt = dt; k->idt = idt; k->d8 = 8.f * dt; k->e15 = 1.f - 1.5f * dt; k->e1 = 1.f - dt;
++    k->dt = dt; k->idt = idt; k->d8 = 8.f * dt; k->e15 = 1.f - 1.5f * dt; k->e1 = 1.f - dt; k->bk = blepx_k;
+ }
+ #ifndef P3_BLEPW
+ #define P3_BLEPW 1                      /* (0: the window samples through blep, no code added; 1 through blepw, one copy;
+@@ -362,7 +385,7 @@ static inline __attribute__((always_inline)) float blep_wi(float t, const blk_t
+         tau = t * idt;
+         if (tau < 8.f) c += blepx_at(tau);
+     } else return 0.f;
+-    return r + blepx_k * c;
++    return r + k->bk * c;
+ }
+ #if P3_BLEPW == 1
+ static SY_HOT __attribute__((noinline)) float blepw(float t, const blk_t *k) { return blep_wi(t, k); }
+@@ -376,7 +399,11 @@ static SY_HOT __attribute__((noinline)) float blepw(float t, const blk_t *k) { r
+  * below the result; rcp = (2^32 - 1) / inc, so the product rounds down (one sample short at worst) */
+ /* the high word of a 32 x 32-bit product: out of line, the product used at once (the device: a 64-bit multiply
+  * inlined beside loads now and then leaves a register a bit off, fm1-base bsp/docs/CPU.md; the build's check) */
++#ifdef SY_HOT_RAM
+ static SY_HOT __attribute__((noinline)) uint32_t mulhi32(uint32_t a, uint32_t b)
++#else
++static inline __attribute__((always_inline)) uint32_t mulhi32(uint32_t a, uint32_t b)
++#endif
+ {
+     return (uint32_t)(((uint64_t)a * b) >> 32);
+ }
+@@ -597,11 +624,40 @@ static SY_HOT float qroot(float r, int n)
+ #if P3_SPAN
+ /* (P3_SPAN) osc_run's saws at a high pitch (the window everywhere): the pulse's loop (with c = 0 the saw's values but
+  * the sign of a zero) */
+-static SY_HOT __attribute__((noinline)) void osc_hi(const sy_osc_t *o, uint32_t ph, float *out)   /* (RAM: not rare,
++static SY_HOT __attribute__((noinline)) void osc_hi(const sy_osc_t *o, uint32_t ph, float *restrict out)   /* (RAM: not rare,
+                                          * the factory patch A010 runs it ~43 k a block in the emulator) */
+ {
+     const sy_osc_t q = *o;
+     int i;
++    if (q.bspan == 0u) {
++        const float dt = q.dtw, idt = q.idtw, d8 = 8.f * dt, e15 = 1.f - 1.5f * dt, e1 = 1.f - dt, bk = blepx_k;
++        const uint32_t inc = q.inc, d = q.d;
++        const float w = q.wsaw, c = q.c;
++        if (c == 0.f) {
++            for (i = 0; i < SY_BLOCK; i++) {
++                float t, s1;
++                ph += inc;
++                t = (float)ph * U2F;
++                s1 = 1.f - 2.f * t + blep_hi_in(t, dt, idt, d8, e15, e1, bk);
++                if (__builtin_expect(s1 == 0.f, 0)) {
++                    const float t2 = (float)(ph + d) * U2F;
++                    s1 -= 0.f * (1.f - 2.f * t2 + blep_hi_in(t2, dt, idt, d8, e15, e1, bk));
++                }
++                out[i] = w * s1;
++            }
++        } else {
++            for (i = 0; i < SY_BLOCK; i++) {
++                float t, t2, s1;
++                ph += inc;
++                t = (float)ph * U2F;
++                s1 = 1.f - 2.f * t + blep_hi_in(t, dt, idt, d8, e15, e1, bk);
++                t2 = (float)(ph + d) * U2F;
++                s1 -= c * (1.f - 2.f * t2 + blep_hi_in(t2, dt, idt, d8, e15, e1, bk));
++                out[i] = w * s1;
++            }
++        }
++        return;
++    }
+     for (i = 0; i < SY_BLOCK; i++) {
+         float t, t2, s1;
+         ph += q.inc;
 diff --git a/firmware/cleaner/engine/synth.c b/firmware/cleaner/engine/synth.c
-index 5ec985b..388b514 100644
+index 5ec985b..b440d50 100644
 --- a/firmware/cleaner/engine/synth.c
 +++ b/firmware/cleaner/engine/synth.c
 @@ -328,12 +328,12 @@ SY_CTLI static float memo_db2lin(float *c, float x) { if (c[0] != x) { c[0] = x;
@@ -414,7 +717,41 @@ index 5ec985b..388b514 100644
  /* the voices of key (gate 1; key -1: the voices the sustain pedal holds, gate 2, every key) released: HYBRID, oldest
   * first, a note's unison voices in their order (read on the order their phases are handed over); older: only those
   * up to mark. Under the sustain pedal (ped_now) a key's voices are held instead: gate 2 (sustain) */
-@@ -3256,7 +3255,8 @@ static struct sy_bc {
+@@ -2935,9 +2934,32 @@ SY_CTL static float pitch_st(const sy_synth *s, const sy_voice_t *v, float key)
+     else st *= v->du;
+     return st;
+ }
++static float s_sy_a4_hz = 440.f;
++static float s_sy_micro_cents[128];
++
++void sy_set_master_tune(float hz)
++{
++    if (hz < 400.f) hz = 400.f;
++    if (hz > 480.f) hz = 480.f;
++    s_sy_a4_hz = hz;
++}
++
++void sy_set_micro_cents(const float cents[128])
++{
++    int i;
++    if (!cents) {
++        for (i = 0; i < 128; i++) s_sy_micro_cents[i] = 0.f;
++        return;
++    }
++    for (i = 0; i < 128; i++) s_sy_micro_cents[i] = cents[i];
++}
++
+ SY_CTLI static float pitch_hz(float note, float st)
+ {
+-    return 440.f * CEXP2((note - 69.f) * (1.f / 12.f) + st * (1.f / 1200.f));
++    int ni = (int)(note + 0.5f);
++    if (ni < 0) ni = 0;
++    if (ni > 127) ni = 127;
++    return s_sy_a4_hz * CEXP2((note - 69.f) * (1.f / 12.f) + (st + s_sy_micro_cents[ni]) * (1.f / 1200.f));
+ }
+ 
+ SY_CTL static uint32_t hz_inc(const sy_synth *s, float hz)
+@@ -3256,7 +3278,8 @@ static struct sy_bc {
  bcs[2] = {{.punch = -1}, {.punch = -1}};   /* (two parts: one each) */
  #define bc (bcs[s->pidx])
  #else
@@ -424,7 +761,7 @@ index 5ec985b..388b514 100644
  #endif
  enum { MM_AENV, MM_FENV, MM_GAIN, MM_FLO, MM_FHI, MM_BP1, MM_BP2, MM_DET2, MM_LGIN, MM_LKX, MM_LG5, MM_UNI, MM_UNK, MM_O3D, MM_O3M, MM_S0, MM_S1, MM_S2, MM_N };
  SY_WORK_ATTR static struct {   /* (a firmware may give its pool: SY_WORK_POOL) */
-@@ -3268,7 +3268,8 @@ SY_WORK_ATTR static struct {   /* (a firmware may give its pool: SY_WORK_POOL) *
+@@ -3268,7 +3291,8 @@ SY_WORK_ATTR static struct {   /* (a firmware may give its pool: SY_WORK_POOL) *
      float dk, dp[5];                    /* the high keys' dip: its coefficients per key */
      float k6r, k6k, k2r, k2k, k2bp;     /* serial 6's and the analog modes' filter-2 damping per resonance (K6, K2A) */
      float wd, ww;                       /* the serial damping's weight per cutoff distance (W) */
@@ -434,7 +771,7 @@ index 5ec985b..388b514 100644
  /* log2 of constant tables, once (sy_init): the analog modes' corners, the holds' lengths, the one-poles' corners */
  static const float LAD_LC[9][4] = {
      {371.1f, 0.550f, 0.0499f, -2.06f}, {625.4f, 0.550f, 0.0508f, -2.10f}, {1038.1f, 0.585f, 0.0528f, -1.89f},
-@@ -3472,7 +3473,8 @@ static SY_LATE void pw_ph(sy_vblk_t *b, float d1, float d2, float q1, float q2)
+@@ -3472,7 +3496,8 @@ static SY_LATE void pw_ph(sy_vblk_t *b, float d1, float d2, float q1, float q2)
  #define DW_T 2.f
  #define DW_TAU 0.5f
  #define DW_OFF 92.5f                    /* osc 2's detune at and above 93: still */
@@ -444,7 +781,34 @@ index 5ec985b..388b514 100644
  B2_COLD static void dw_tick(sy_synth *s)   /* a block of the two wanders (the flash) */
  {
      int i;
-@@ -4876,7 +4878,9 @@ SY_COLD int sy_note_voices(const sy_synth *s)
+@@ -3906,7 +3931,7 @@ VB_FN void sat_set(const sy_synth *s, sy_vblk_t *b, int vi, int t, float drv, fl
+     (void)drv;
+ }
+ 
+-SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *m, int newest)
++SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *m, int newest, int defer_sat)
+ {
+     uint8_t touched[12];
+     int nt;
+@@ -4520,7 +4545,7 @@ SY_CTL static void voice_block(sy_synth *s, sy_voice_t *v, sy_vblk_t *b, float *
+             b->sat_a7 = G7[k] + f * (G7[k + 1] - G7[k]);
+             b->sat_b7 = M7[k] + f * (M7[k + 1] - M7[k]);
+         }
+-        if (t >= 1 && t <= 4 && !CTL_PAR && (s->sat_type_built != t || s->sat_drive_built != drv)) {   /* (CTL_PAR:
++        if (t >= 1 && t <= 4 && !CTL_PAR && !defer_sat && (s->sat_type_built != t || s->sat_drive_built != drv)) {   /* (CTL_PAR / defer_sat:
+                                          * built after, by sy_render) */
+             SY_FAR(sy_sat_build)(s, t, drv);
+             s->sat_type_built = (uint8_t)t;
+@@ -4791,7 +4816,7 @@ static void static_block(sy_synth *s, sy_vblk_t *b, float *m, float *l, float *r
+ #endif
+     v->aenv.stage = 3; v->aenv.lvl = v->aenv.prev = 1.f;
+     v->fenv.stage = 3; v->fenv.lvl = v->fenv.prev = 0.f;
+-    SY_FAR(voice_block)(s, v, b, m, 0);
++    SY_FAR(voice_block)(s, v, b, m, 0, 0);
+     v->aenv.stage = 3; v->aenv.lvl = 1.f;
+     b->use_input = 1;
+     b->in_g /= 0.607f;                              /* (the mode-1 loss does not apply here) */
+@@ -4876,7 +4901,9 @@ SY_COLD int sy_note_voices(const sy_synth *s)
      return n < 1 ? 1 : n;
  }
  
@@ -455,7 +819,16 @@ index 5ec985b..388b514 100644
  
  #if defined(SY_FX_PIPE) && SY_CORES < 2
  #undef SY_FX_PIPE                       /* (two cores only) */
-@@ -5075,7 +5079,8 @@ const unsigned sy_synth_size = sizeof(sy_synth);
+@@ -5005,7 +5032,7 @@ SY_WORK_ATTR static float ctl_m[256];
+ SY_CTL static void ctl_one(sy_synth *s, int i, float *m, int newest)
+ {
+     sy_voice_t *v = &s->v[i];
+-    SY_FAR(voice_block)(s, v, &job_b[i], m, i == newest);
++    SY_FAR(voice_block)(s, v, &job_b[i], m, i == newest, 0);
+     if (ARP_KEEP_PREV) {
+         uint32_t *h = v->hph[s->block & 3];
+         h[0] = v->ph1; h[1] = v->ph2; h[2] = v->ph3; h[3] = v->phs;
+@@ -5075,7 +5102,8 @@ const unsigned sy_synth_size = sizeof(sy_synth);
  #else
  #define SY_CLIP_ATTR
  #endif
@@ -465,7 +838,7 @@ index 5ec985b..388b514 100644
  #ifdef SY_I24_ONLY                      /* (a firmware that renders through the _i24 entries alone: their clip in
                                           * i24_out, sy_render's own never runs; the flag kept where it was) */
  #define CLIP_IN_RENDER 0
-@@ -5088,7 +5093,8 @@ static int clip_in_render SY_CLIP_ATTR = 1;   /* (0 while sy_render_i24 does the
+@@ -5088,7 +5116,8 @@ static int clip_in_render SY_CLIP_ATTR = 1;   /* (0 while sy_render_i24 does the
  #else
  #define SOFTCLIP_ON(o) (((o) & SY_OPT_SOFTCLIP) != 0)
  #endif
@@ -475,18 +848,103 @@ index 5ec985b..388b514 100644
  /* the effects at rest (sy_fx.c SY_FX_REST): part A's / the single engine's chain on its input (z: all 0), skipped
   * when it rests. HYB_MULTI: part A's space takes B's send, at rest only while that is held at 0 (sy_fx_quiet), B
   * sends nothing or A has no space */
-@@ -5109,7 +5115,8 @@ static uint8_t out_zero;                /* the last block's output: zeros, known
+@@ -5109,7 +5138,9 @@ static uint8_t out_zero;                /* the last block's output: zeros, known
  #endif
  void sy_render(sy_synth *s, float *out_l, float *out_r, const float *in_l, const float *in_r)
  {
 -    SY_WORK_ATTR static float m[256];    /* (all 0 between blocks: voice_block clears the slots it touched) */
-+    SY_WORK_ATTR static float m_tls[SY_MAX_CORES][256];
++    SY_WORK_ATTR static float m_tls[SY_MAX_CORES][256] __attribute__((aligned(16)));
++    SY_WORK_ATTR static sy_vblk_t b_tls[SY_MAX_CORES][SY_MAX_VOICES] __attribute__((aligned(16)));
 +    float *m = m_tls[sy_core_id()];    /* (all 0 between blocks: voice_block clears the slots it touched) */
      float *restrict vl = sy_work.vl, *restrict vr = sy_work.vr, *restrict insel = sy_work.in;
      const float *in = 0;
      sy_vblk_t b;
+@@ -5126,14 +5157,7 @@ void sy_render(sy_synth *s, float *out_l, float *out_r, const float *in_l, const
+     }
+ #endif
+     PROF0();
+-#if SY_CORES > 1
+-    if (!cpu2_run || in_mode == 2)      /* (two cores: the voices' blocks are job_b, this one the static path's only) */
+-#endif
+-    {   /* every field defined, also those a voice's path leaves unset (a byte loop: no memset in the freestanding builds) */
+-        volatile unsigned char *pz = (volatile unsigned char *)&b;
+-        unsigned k;
+-        for (k = 0; k < sizeof b; k++) pz[k] = 0;
+-    }
++    /* (b is zeroed only for in_mode == 2 below; per-voice blocks are held in b_tls) */
+ 
+ #include "sy_part_head.inc"
+     if (s->fx_tail) SY_FAR(fx_tail)(s);   /* (the effects' matrix offsets after the last voice ended) */
+@@ -5229,19 +5253,38 @@ void sy_render(sy_synth *s, float *out_l, float *out_r, const float *in_l, const
+         for (j = 0; j < nv; j++) s->v[job_idx[j]].fresh = 0;
+     } else
+ #endif
+-    for (i = 0; i < SY_NV(s); i++) {
+-        sy_voice_t *v = &s->v[i];
+-        if (!v->on) continue;
+-        SY_FAR(voice_block)(s, v, &b, m, i == newest);
+-        if (ARP_KEEP_PREV) {                /* (a short history of the phases, for the arp's hand-over) */
+-            uint32_t *h = v->hph[s->block & 3];
+-            h[0] = v->ph1; h[1] = v->ph2; h[2] = v->ph3; h[3] = v->phs;
++    {
++        sy_vblk_t *const ba = b_tls[sy_core_id()];
++        int vidx[SY_MAX_VOICES], nv = 0, j;
++        const int sat_t = s->patch[SAT_TYPE];
++        for (i = 0; i < SY_NV(s); i++) {
++            sy_voice_t *v = &s->v[i];
++            if (!v->on) continue;
++            SY_FAR(voice_block)(s, v, &ba[i], m, i == newest, 1);
++            if (ARP_KEEP_PREV) {                /* (a short history of the phases, for the arp's hand-over) */
++                uint32_t *h = v->hph[s->block & 3];
++                h[0] = v->ph1; h[1] = v->ph2; h[2] = v->ph3; h[3] = v->phs;
++            }
++            vidx[nv++] = i;
++            na++;
+         }
+-        if (v->on || v->aenv.prev > 0.f) sy_voice_render(s, v, &b, vl, vr, in);
+-        v->fresh = 0;
+-        na++;
++        for (j = 0; j < nv; j++) {
++            const int idx = vidx[j];
++            sy_voice_t *v = &s->v[idx];
++            const sy_vblk_t *bv = &ba[idx];
++            if (sat_t >= 1 && sat_t <= 4 && (s->sat_type_built != sat_t || s->sat_drive_built != bv->sat_w)) {
++                SY_FAR(sy_sat_build)(s, sat_t, bv->sat_w);
++                s->sat_type_built = (uint8_t)sat_t;
++                s->sat_drive_built = bv->sat_w;
++            }
++            if (v->on || v->aenv.prev > 0.f) sy_voice_render(s, v, bv, vl, vr, in);
++            v->fresh = 0;
++        }
++    }
++    if (in_mode == 2) {
++        __builtin_memset(&b, 0, sizeof b);
++        static_block(s, &b, m, vl, vr, in);
+     }
+-    if (in_mode == 2) static_block(s, &b, m, vl, vr, in);
+     s->pv_jump = 0;
+     s->part_snd = na > 0 || in_mode >= 1;          /* the part sounds (synth.h) */
+ 
+@@ -5570,7 +5613,7 @@ SY_CTL static void ctl2_one(int g, float *m)   /* a pool voice's control block (
+ {
+     sy_synth *s = mx_m->p[MX_PART(g)];
+     sy_voice_t *v = &mx_m->sh->v[g];
+-    SY_FAR(voice_block)(s, v, &job_b[g], m, g - s->v0 == mx_newest[MX_PART(g)]);
++    SY_FAR(voice_block)(s, v, &job_b[g], m, g - s->v0 == mx_newest[MX_PART(g)], 0);
+     if (ARP_KEEP_PREV) {
+         uint32_t *h = v->hph[s->block & 3];
+         h[0] = v->ph1; h[1] = v->ph2; h[2] = v->ph3; h[3] = v->phs;
+@@ -5764,7 +5807,7 @@ static void render2(sy_multi_t *mm, float *out_l, float *out_r, const float *in_
+         for (i = 0; i < s->nv; i++) {
+             sy_voice_t *v = &s->v[i];
+             if (!v->on) continue;
+-            SY_FAR(voice_block)(s, v, &b, m, i == newest[k]);
++            SY_FAR(voice_block)(s, v, &b, m, i == newest[k], 0);
+             if (ARP_KEEP_PREV) {
+                 uint32_t *h = v->hph[s->block & 3];
+                 h[0] = v->ph1; h[1] = v->ph2; h[2] = v->ph3; h[3] = v->phs;
 diff --git a/firmware/cleaner/engine/synth.h b/firmware/cleaner/engine/synth.h
-index d151746..c639a2d 100644
+index d151746..eb30660 100644
 --- a/firmware/cleaner/engine/synth.h
 +++ b/firmware/cleaner/engine/synth.h
 @@ -180,7 +180,8 @@ typedef struct {
@@ -499,7 +957,14 @@ index d151746..c639a2d 100644
  
  typedef struct { float ph, r, t, n; } sy_dw_t;   /* (a detune wander: sy_synth's dw) */
  
-@@ -416,9 +417,10 @@ int sy_note_voices(const sy_synth *s);   /* (after 1.18C34) the voices a note st
+@@ -411,14 +412,17 @@ void sy_clock(sy_synth *s, int st);     /* (1.19.14) a MIDI clock or transport m
+ extern uint8_t sy_xclk_ul;              /* (1.19.14) 1: the arpeggiator not locked to the MIDI clock's ticks (the app's
+                                          * GLO > MIDI > CLK LOCK OFF; 0, locked, as shipped) */
+ int sy_voices_active(const sy_synth *s);
++void sy_set_master_tune(float hz);
++void sy_set_micro_cents(const float cents[128]);
+ int sy_note_voices(const sy_synth *s);   /* (after 1.18C34) the voices a note struck alone takes now (the patch's unison,
+                                          * the caps: UNISON MAX / MONO UNI MAX), for a firmware's governor floor */
  int sy_shed(sy_synth *s, int n, int nb);   /* (the overload guard's: n voices faded out over nb blocks, the released
                                                   * ones first, the quietest first; the count taken) */
  extern volatile uint8_t sy_bud;           /* (synth.c, 1.18C49) a firmware's budget acts: no voice over the cap */

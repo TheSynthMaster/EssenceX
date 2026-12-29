@@ -117,7 +117,9 @@ CDrumEngine::CDrumEngine (void)
 	m_nRollDiv (2),
 	m_nRollPos (0),
 	m_bMuteBD (FALSE),
-	m_cLiveDecay (0)
+	m_cLiveDecay (0),
+	m_pMIDIOutFn (0),
+	m_pMIDIOutArg (0)
 {
 	memset (m_Voices, 0, sizeof (m_Voices));
 	memset (m_PendingAcc, 2, sizeof (m_PendingAcc));
@@ -366,6 +368,7 @@ void CDrumEngine::Trigger (unsigned nIns, u8 ucAccent)
 	if (nIns >= DR_NI) return;
 	m_PendingAcc[nIns] = (u8) (ucAccent % 3u);
 	__atomic_fetch_or (&m_nPendingTrig, (1u << nIns), __ATOMIC_RELEASE);
+	if (m_pMIDIOutFn) m_pMIDIOutFn (m_pMIDIOutArg, nIns, (u8) (ucAccent % 3u));
 }
 
 unsigned CDrumEngine::ResolveRollStep (unsigned nRelPos) const

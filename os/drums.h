@@ -196,6 +196,8 @@ public:
 	void SetStepRatchSpread (unsigned nIns, unsigned nStep, u8 ucSpread);
 
 	// Thread-safe one-shot trigger (for audition / preview / MIDI)
+	typedef void (*TDrumMIDIOutFn) (void *pArg, unsigned nIns, u8 ucAccent);
+	void SetMIDIOutCallback (TDrumMIDIOutFn pFn, void *pArg) { m_pMIDIOutFn = pFn; m_pMIDIOutArg = pArg; }
 	void Trigger (unsigned nIns, u8 ucAccent = 2);
 
 	// Called periodically from main loop (microseconds since last call)
@@ -243,6 +245,8 @@ private:
 
 	boolean         m_bMuteBD;
 	s8              m_cLiveDecay;
+	TDrumMIDIOutFn  m_pMIDIOutFn;
+	void           *m_pMIDIOutArg;
 };
 
 #endif

@@ -361,7 +361,8 @@ static const THelpText5 H_MM_FILT = { "MIDI FILTER PILL",
 	"Schaltet Anzeige und USB-Log fuer diesen MIDI-Typ um.",
 	"Activa/desactiva vista y log USB para este tipo MIDI." };
 static const THelpText5 H_MM_CH   = { "MIDI CH FILTER", "Filters view & USB log to ALL channels or one specific channel (1..16).", "Filtre par canal MIDI (ALL ou 1..16).", "Filtra vista e log USB su TUTTI i canali oppure un solo canale (1..16).", "Filtert nach MIDI-Kanal (ALL oder 1..16).", "Filtra por canal MIDI (ALL o 1..16)." };
-static const THelpText5 H_MM_SRC  = { "MIDI SOURCE FILTER", "Filters view & USB log to ALL, DIN (5-pin) or USB MIDI only.", "Filtre source : ALL, DIN ou USB.", "Filtra vista e log USB su TUTTE le sorgenti, solo DIN o solo USB.", "Quellenfilter: ALL, DIN oder USB.", "Filtro fuente: ALL, DIN o USB." };
+static const THelpText5 H_MM_SRC  = { "MIDI SOURCE FILTER", "Filters view & USB log: ALL (DIN+USB only), DIN, USB, SEQ (internal sequencers/drums/clock), or ALL+SEQ.", "Filtre source : ALL (DIN+USB), DIN, USB, SEQ ou ALL+SEQ.", "Filtra vista e log USB: ALL (solo DIN+USB), DIN, USB, SEQ (sequencer/drum/clock interni) oppure ALL+SEQ.", "Quellenfilter: ALL (DIN+USB), DIN, USB, SEQ oder ALL+SEQ.", "Filtro fuente: ALL (DIN+USB), DIN, USB, SEQ o ALL+SEQ." };
+static const THelpText5 H_GLO_SEQ_OUT = { "SEQ MIDI OUT", "Enables sending internal melodic sequencers, 808/909 drum seq (Ch 10 GM), 24 PPQN MIDI clock and DIN->USB thru to both DIN OUT and USB MIDI OUT.", "Active l'envoi des sequenceurs, drum seq (Ch 10 GM), horloge MIDI et thru DIN->USB vers DIN OUT et USB OUT.", "Attiva l'invio dei sequencer melodici, drum seq (Ch 10 GM), MIDI clock 24 PPQN e thru DIN->USB verso DIN OUT e USB MIDI OUT.", "Sendet Sequenzer, Drum Seq (Ch 10 GM), MIDI-Clock und DIN->USB Thru an DIN OUT & USB OUT.", "Activa el envio de secuenciadores, drum seq (Ch 10 GM), reloj MIDI y thru DIN->USB a DIN OUT y USB OUT." };
 static const THelpText5 H_MM_HEX  = { "HEX BYTES TOGGLE", "Shows or hides raw hexadecimal MIDI bytes next to each parsed event.", "Affiche/masque les octets hexadecimaux bruts.", "Mostra o nasconde i byte esadecimali RAW accanto ad ogni evento.", "Zeigt/versteckt rohe HEX-Bytes.", "Muestra/oculta bytes HEX." };
 static const THelpText5 H_MM_PAUSE = { "PAUSE / LIVE", "Freezes the scrolling window so you can inspect a burst of MIDI events.", "Fige la fenetre pour inspecter les messages.", "Mette in pausa lo scorrimento per ispezionare una raffica di messaggi MIDI.", "Friert die Liste zur Analyse ein.", "Pausa la ventana para inspeccionar." };
 static const THelpText5 H_MM_CLR   = { "CLEAR", "Wipes the event ring buffer and resets relative timestamp to 000.000.", "Efface la liste et remet le timer a 000.000.", "Svuota il buffer messaggi e azzera il timestamp a 000.000.", "Leert den Puffer und setzt den Timer auf 0.", "Limpia la lista y reinicia el timer." };
@@ -405,6 +406,9 @@ static const THelpText5 H_MOD_SONGROW  = { "SONG ROW EDITOR MODAL", "1st tap on 
 static const THelpText5 H_MOD_PATPICK  = { "PATTERN LIST PICKER", "Switch PRESET | U1 | U2 to browse all 48 slots (16 per bank), tap a pattern to assign it, or tap OFF to silence this part in the row.", "PRESET | U1 | U2 pour parcourir les 48 slots (16 par banque), OFF pour couper.", "Usa PRESET | U1 | U2 per sfogliare tutti i 48 slot (16 per banco), tocca un pattern per assegnarlo oppure OFF per disattivare la parte.", "PRESET | U1 | U2 zeigt alle 48 Slots (16 je Bank). Tippen weist zu, OFF aus.", "PRESET | U1 | U2 muestra 48 slots (16 por banco). Toca para asignar u OFF." };
 static const THelpText5 H_MOD_TIMING   = { "TIMING MODAL", "Drag or tap BPM (40-240, synced globally), pick DIV (0.25x..4x) and LEN (1..64, per part/drum).", "Glissez/touchez BPM (global), DIV (0.25x..4x) et LEN (1..64).", "Trascina o tocca i BPM (40-240, globali), scegli DIV (0.25x..4x) e LUNG (1..64, per singola parte/drum).", "BPM ziehen/tippen (global), DIV (0.25x..4x) und LEN (1..64) wahlen.", "Arrastra/toca BPM (global), elige DIV (0.25x..4x) y LEN (1..64)." };
 static const THelpText5 H_MOD_STEP     = { "STEP EDITOR MODAL", "Fine-tune NOTE/VEL/GATE/PROB/ACC/TIE/SLIDE and Ratchet (count, velocity curve, spread). Editing auto-enables the step.", "Reglez NOTE/VEL/GATE/PROB/ACC/TIE/SLIDE et Ratchet. Active le step.", "Regola NOTA/VEL/GATE/PROB/ACC/TIE/SLIDE e Ratchet (conteggio, curva vel, spread). Modificando un parametro lo step si attiva.", "Stellt NOTE/VEL/GATE/PROB/ACC/TIE/SLIDE & Ratchet ein. Aktiviert Step.", "Ajusta NOTE/VEL/GATE/PROB/ACC/TIE/SLIDE y Ratchet. Activa el paso." };
+static const THelpText5 H_LEARN_BTN    = { "MIDI LEARN (L)", "Tap (L) to enter MIDI Learn mode: already-mapped controls flash and stay outlined in magenta. Tap any control to bind or edit a CC. Learn mode turns off automatically after saving.", "Appuyez sur (L) pour activer MIDI Learn. Les controles deja mappes clignotent puis restent entoures en magenta. Mode desactive apres sauvegarde.", "Tocca (L) per attivare MIDI Learn: i controlli gia' mappati lampeggiano e restano evidenziati in viola. Tocca un controllo per associare o modificare un CC. La modalita' Learn si spegne automaticamente dopo ogni salvataggio.", "Tippe (L) fur MIDI Learn: belegte Regler blinken und bleiben in Magenta umrandet. Learn endet nach dem Speichern automatisch.", "Toca (L) para activar MIDI Learn: los controles mapeados parpadean y quedan en magenta. Se desactiva automaticamente al guardar." };
+static const THelpText5 H_GLO_LEARN    = { "MIDI LEARN & SETS", "MAPPINGS: live value slider per row. 1st tap selects, 2nd tap edits. RE-LEARN reassigns the CC on the fly. ON/OFF toggles bypass, DEL/CLEAR ALL removes. SETS: 16-slot Librarian (SD:/ESSOSMLN.BIN).", "MAPPINGS: curseur valeur temps reel. 1er appui selectionne, 2e edite. RE-LEARN reapprend le CC. ON/OFF desactive, DEL efface. SETS: 16 slots.", "MAPPINGS: slider del valore in tempo reale per ogni riga. 1o tocco seleziona, 2o modifica. RE-LEARN riesegue il mapping al volo. ON/OFF disabilita, DEL/SVUOTA elimina. SETS: librarian a 16 slot (SD:/ESSOSMLN.BIN).", "MAPPINGS: Echtzeit-Wertschieber je Zeile. 1. Tippen wahlt, 2. bearbeitet. RE-LEARN lernt CC neu. ON/OFF Bypass, DEL loscht. SETS: 16-Slot-Librarian.", "MAPPINGS: slider de valor en tiempo real. 1er toque elige, 2o edita. RE-LEARN reasigna el CC. ON/OFF bypass, DEL borra. SETS: libreria 16 slots." };
+static const THelpText5 H_MOD_LEARN    = { "MIDI LEARN MODAL", "Move a MIDI CC to capture it (or tap RE-LEARN to replace an existing CC on the fly). Adjust CH/PART, narrow MIN/MAX sliders, toggle ON/OFF, UNMAP, or SAVE (auto-exits Learn mode).", "Bougez un CC MIDI pour capturer (ou RE-LEARN pour remplacer un CC). Reglez CH/PART, MIN/MAX, ON/OFF, UNMAP ou SAVE (quitte Learn).", "Muovi un CC MIDI per catturarlo (o tocca RE-LEARN per sostituire al volo un CC gia' assegnato). Regola CH/PARTE, gli slider MIN/MAX, ON/OFF, UNMAP o SALVA (esce automaticamente da Learn).", "MIDI-CC bewegen (oder RE-LEARN zum Ersetzen). CH/PART, MIN/MAX, ON/OFF, UNMAP oder SAVE (beendet Learn).", "Mueve un CC MIDI (o pulsa RE-LEARN para reemplazarlo). Ajusta CH/PART, MIN/MAX, ON/OFF, UNMAP o SAVE (sale de Learn)." };
 
 void HelpResolve (const TUIState &State, unsigned nX, unsigned nY,
 		  char *pTitleOut, unsigned nTitleMax,
@@ -413,6 +417,7 @@ void HelpResolve (const TUIState &State, unsigned nX, unsigned nY,
 	TUILang L = State.Lang;
 
 	// 0) Active modals get priority targeted help
+	if (State.Modal == ModalMidiLearn)     { SetHelp (H_MOD_LEARN,   L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
 	if (State.Modal == ModalSongRow)       { SetHelp (H_MOD_SONGROW, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
 	if (State.Modal == ModalSongPatPicker) { SetHelp (H_MOD_PATPICK, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
 	if (State.Modal == ModalSeqTiming)     { SetHelp (H_MOD_TIMING,  L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
@@ -425,10 +430,11 @@ void HelpResolve (const TUIState &State, unsigned nX, unsigned nY,
 	// 1) Top header bar (0..43)
 	if (nY < 44)
 	{
-		if (nX >= 756) { SetHelp (H_HELP_BTN, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
+		if (nX >= 760) { SetHelp (H_HELP_BTN,  L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
+		if (nX >= 726) { SetHelp (H_LEARN_BTN, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
 		if (nX < 84)   { SetHelp (H_HEADER_LOGO, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
 		if (nX >= 620) { SetHelp (H_HEADER_BPM, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
-		if (State.Page == PageGlo && nX >= 318 && nX <= 620) { SetHelp (H_SUB_SWITCH, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
+		if (State.Page == PageGlo && nX >= 242 && nX <= 620) { SetHelp (H_SUB_SWITCH, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
 		boolean bHideParts = (State.Page == PageGlo || State.Page == PageCredits ||
 				      (State.Page == PageSeq && (State.nSeqSub == 2 || State.nSeqSub == 3)));
 		if (!bHideParts && nX >= 318 && nX <= 620) { SetHelp (H_HEADER_PART, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
@@ -545,7 +551,8 @@ void HelpResolve (const TUIState &State, unsigned nX, unsigned nY,
 		{
 			int baseY = (nY < 210) ? 72 : 234;
 			int k = ((int) nY - baseY) / 24;
-			if (k < 0) k = 0; if (k > 4) k = 4;
+			if (k < 0) k = 0;
+			if (k > 4) k = 4;
 			const THelpText5 *envH[5] = { &H_ENV_ATK, &H_ENV_DEC, &H_ENV_SUS, &H_ENV_ST, &H_ENV_REL };
 			SetHelp (*envH[k], L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
 		}
@@ -616,6 +623,7 @@ void HelpResolve (const TUIState &State, unsigned nX, unsigned nY,
 		return;
 
 	case PageGlo:
+		if (State.nGloSub == 4) { SetHelp (H_GLO_LEARN, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
 		if (State.nGloSub == 1) { SetHelp (H_GLO_MICRO, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
 		if (State.nGloSub == 3) { SetHelp (H_GLO_VEL,   L, pTitleOut, nTitleMax, pBodyOut, nBodyMax); return; }
 		if (State.nGloSub == 2)
@@ -636,6 +644,11 @@ void HelpResolve (const TUIState &State, unsigned nX, unsigned nY,
 			}
 			else if (nY >= 336) SetHelp (H_MM_PANIC, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
 			else                SetHelp (H_MM_LIST,  L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
+			return;
+		}
+		if (State.nGloSub == 0 && nY >= 134 && nY <= 170 && nX >= 348 && nX <= 560)
+		{
+			SetHelp (H_GLO_SEQ_OUT, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);
 			return;
 		}
 		SetHelp (H_GLO_GLOBAL, L, pTitleOut, nTitleMax, pBodyOut, nBodyMax);

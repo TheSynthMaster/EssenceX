@@ -5,6 +5,7 @@
 #include "ui.h"
 #include "help.h"
 #include <circle/string.h>
+#include <circle/util.h>
 
 // ============================================================================
 // Virus TI / Virus C Color Palette (Matte Graphite + Electric Cyan)
@@ -485,6 +486,55 @@ void CEssenceUI::GetStripItem (const TUIState &State, unsigned idx,
 	pLabel = "---";
 	pValBuf[0] = '\0';
 	val = 0; minV = 0; maxV = 127; bBipolar = FALSE;
+
+	if (State.Modal == ModalMidiLearn)
+	{
+		const TMidiLearnEntry &e = State.LearnEdit;
+		boolean bHasPart = (e.ucTarget == MLT_SYNTH_PARAM || e.ucTarget == MLT_PART_VOL ||
+				    e.ucTarget == MLT_PART_PAN    || e.ucTarget == MLT_PART_MUTE ||
+				    e.ucTarget == MLT_PART_SOLO   || e.ucTarget == MLT_LIVE_CUT);
+		if (idx == 0)
+		{
+			pLabel = "MIN";
+			val = (int) e.sUserMin;
+			minV = (int) e.sSysMin;
+			maxV = (int) e.sSysMax;
+			bBipolar = (e.sSysMin < 0);
+			if (bBipolar) FormatSigned (val, pValBuf, 16);
+			else { CString s; s.Format ("%d", val); CopyStr (pValBuf, (const char *) s, 16); }
+		}
+		else if (idx == 1)
+		{
+			pLabel = "MAX";
+			val = (int) e.sUserMax;
+			minV = (int) e.sSysMin;
+			maxV = (int) e.sSysMax;
+			bBipolar = (e.sSysMin < 0);
+			if (bBipolar) FormatSigned (val, pValBuf, 16);
+			else { CString s; s.Format ("%d", val); CopyStr (pValBuf, (const char *) s, 16); }
+		}
+		else if (idx == 2 && bHasPart)
+		{
+			pLabel = "PART";
+			val = (int) e.ucPart;
+			minV = 0; maxV = 4;
+			if (e.ucPart == 0) CopyStr (pValBuf, T (K_ML_ACTIVE_PART), 16);
+			else { CString s; s.Format ("P%u", (unsigned) e.ucPart); CopyStr (pValBuf, (const char *) s, 16); }
+		}
+		else if (idx == 3)
+		{
+			pLabel = "MIDI CH";
+			val = (int) e.ucMidiCh;
+			minV = 0; maxV = 16;
+			if (e.ucMidiCh == 0) CopyStr (pValBuf, T (K_ML_CH_ANY), 16);
+			else { CString s; s.Format ("CH %u", (unsigned) e.ucMidiCh); CopyStr (pValBuf, (const char *) s, 16); }
+		}
+		else
+		{
+			pLabel = "";
+		}
+		return;
+	}
 
 	const TKnobDef *pCtx = GetCtxKnobs (State);
 	const TKnobDef *pK = pCtx ? pCtx : GetPageKnobs (State.Page);
@@ -1046,6 +1096,22 @@ static void DrawProHelpIcon (C2DGraphics *pG, int cx, int cy, boolean bActive)
 	pG->DrawRect (cx - 1, cy + 5, 2, 2, ink);
 }
 
+static void DrawProLearnIcon (C2DGraphics *pG, int cx, int cy, boolean bActive)
+{
+	// Outer recessed hardware bezel & vivid magenta halo when active
+	pG->DrawCircle (cx, cy, 15, bActive ? COLOR2D (110, 18, 56) : COLOR2D (10, 14, 20));
+	T2DColor fill = bActive ? COLOR2D (240, 48, 120) : COLOR2D (26, 40, 60);
+	T2DColor rim  = bActive ? COLOR2D (255, 196, 224) : COLOR2D (220, 88, 160);
+	T2DColor ink  = bActive ? COL_BLACK : COLOR2D (245, 232, 240);
+	pG->DrawCircle (cx, cy, 13, fill);
+	pG->DrawCircleOutline (cx, cy, 13, rim);
+	pG->DrawCircleOutline (cx, cy, 12, bActive ? COLOR2D (240, 48, 120) : COLOR2D (120, 40, 84));
+	pG->DrawLine (cx - 5, cy - 10, cx + 4, cy - 10, bActive ? COLOR2D (255, 210, 230) : COLOR2D (175, 95, 140));
+	// Crisp centered geometric 'L' (2px thick)
+	pG->DrawRect (cx - 4, cy - 7, 3, 14, ink);
+	pG->DrawRect (cx - 4, cy + 4, 9, 3,  ink);
+}
+
 void CEssenceUI::DrawHeader (const TUIState &State)
 {
 	m_pG->DrawRect (0, 0, 800, 42, COL_HDR_BG);
@@ -1089,26 +1155,28 @@ void CEssenceUI::DrawHeader (const TUIState &State)
 	}
 	else if (State.Page == PageGlo)
 	{
-		DrawPillButton (318, 7, 72, 28, T (K_GLO_SUB_GLOBAL), State.nGloSub == 0, COL_CYAN);
-		DrawPillButton (394, 7, 72, 28, T (K_GLO_SUB_MICRO),  State.nGloSub == 1, COL_AMBER);
-		DrawPillButton (470, 7, 72, 28, T (K_GLO_SUB_VEL),    State.nGloSub == 3, COL_CYAN);
-		DrawPillButton (546, 7, 72, 28, T (K_GLO_SUB_MIDI),   State.nGloSub == 2, COL_GREEN);
+		DrawPillButton (242, 7, 72, 28, T (K_GLO_SUB_GLOBAL), State.nGloSub == 0, COL_CYAN);
+		DrawPillButton (318, 7, 72, 28, T (K_GLO_SUB_MICRO),  State.nGloSub == 1, COL_AMBER);
+		DrawPillButton (394, 7, 72, 28, T (K_GLO_SUB_VEL),    State.nGloSub == 3, COL_CYAN);
+		DrawPillButton (470, 7, 72, 28, T (K_GLO_SUB_MIDI),   State.nGloSub == 2, COL_GREEN);
+		DrawPillButton (546, 7, 72, 28, T (K_GLO_SUB_LEARN),  State.nGloSub == 4, COLOR2D (240, 80, 160));
 	}
 
-	// BPM + compact L/R meters + persistent circular (?) Help button (top-right on EVERY page)
+	// BPM + compact L/R meters + persistent circular (L) Learn & (?) Help buttons (top-right on EVERY page)
 	CString bpm;
 	bpm.Format ("%u BPM", State.pSeq ? State.pSeq->GetBPM () : State.nBPM);
-	m_pG->DrawText (624, 14, COL_TXT_DIM, (const char *) bpm);
+	m_pG->DrawText (621, 14, COL_TXT_DIM, (const char *) bpm);
 
-	unsigned mL = (State.nPeakL * 56u) / 100u;
-	unsigned mR = (State.nPeakR * 56u) / 100u;
-	m_pG->DrawRect (694, 12, 56, 7, COL_BG);
-	m_pG->DrawRect (694, 23, 56, 7, COL_BG);
-	if (mL > 0) m_pG->DrawRect (694, 12, mL, 7, mL > 46 ? COL_RED : COL_GREEN);
-	if (mR > 0) m_pG->DrawRect (694, 23, mR, 7, mR > 46 ? COL_RED : COL_GREEN);
+	unsigned mL = (State.nPeakL * 40u) / 100u;
+	unsigned mR = (State.nPeakR * 40u) / 100u;
+	m_pG->DrawRect (684, 12, 40, 7, COL_BG);
+	m_pG->DrawRect (684, 23, 40, 7, COL_BG);
+	if (mL > 0) m_pG->DrawRect (684, 12, mL, 7, mL > 33 ? COL_RED : COL_GREEN);
+	if (mR > 0) m_pG->DrawRect (684, 23, mR, 7, mR > 33 ? COL_RED : COL_GREEN);
 
-	// Circular (?) Help icon centered at (777, 21)
-	DrawProHelpIcon (m_pG, 777, 21, State.bHelpMode);
+	// Circular (L) MIDI Learn icon at (744, 21) and (?) Help icon at (778, 21)
+	DrawProLearnIcon (m_pG, 744, 21, State.bMidiLearnMode);
+	DrawProHelpIcon  (m_pG, 778, 21, State.bHelpMode);
 }
 
 void CEssenceUI::DrawEncoderStrip (const TUIState &State)
@@ -1406,12 +1474,22 @@ void CEssenceUI::DrawPerfPage (const TUIState &State)
 		unsigned h = 318;
 		boolean bSel = (State.nActivePart == p);
 
+		boolean bPolyAlert = (Pt.bEnabled && State.bPartPolyLimit[p] && State.bPolyBlinkOn);
 		m_pG->DrawRect (x, y, w, h, bSel ? COL_PART_SEL_BG : COL_PART_BG);
-		m_pG->DrawRectOutline (x, y, w, h, bSel ? COL_AMBER : COL_BORDER);
-		if (bSel)
+		if (bPolyAlert)
 		{
-			m_pG->DrawRectOutline (x + 1, y + 1, w - 2, h - 2, COL_AMBER);
-			m_pG->DrawRectOutline (x + 2, y + 2, w - 4, h - 4, COL_AMBER);
+			m_pG->DrawRectOutline (x, y, w, h, COL_RED);
+			m_pG->DrawRectOutline (x + 1, y + 1, w - 2, h - 2, COL_RED);
+			m_pG->DrawRectOutline (x + 2, y + 2, w - 4, h - 4, COL_RED);
+		}
+		else
+		{
+			m_pG->DrawRectOutline (x, y, w, h, bSel ? COL_AMBER : COL_BORDER);
+			if (bSel)
+			{
+				m_pG->DrawRectOutline (x + 1, y + 1, w - 2, h - 2, COL_AMBER);
+				m_pG->DrawRectOutline (x + 2, y + 2, w - 4, h - 4, COL_AMBER);
+			}
 		}
 
 		// Strip header band: solid AMBER with pure black text when selected!
@@ -1682,8 +1760,10 @@ void CEssenceUI::DrawMouseCursor (const TUIState &State)
 	if (!State.bMouseActive) return;
 	int x = State.nMouseX;
 	int y = State.nMouseY;
-	if (x < 0) x = 0; if (x > 798) x = 798;
-	if (y < 0) y = 0; if (y > 478) y = 478;
+	if (x < 0) x = 0;
+	if (x > 798) x = 798;
+	if (y < 0) y = 0;
+	if (y > 478) y = 478;
 	// Crisp 12px arrow cursor (dark outline + white core + cyan tip)
 	for (int dy = 0; dy < 14; dy++)
 	{
@@ -2169,7 +2249,8 @@ void CEssenceUI::DrawFiltPage (const TUIState &State)
 	DrawFilterCurve (24, 84, 366, 130, State.Patch[40], State.Patch[42], State.Patch[51] & 7, COL_CYAN);
 	if (State.nSelFilt == 0) m_pG->DrawRectOutline (23, 83, 368, 132, COL_AMBER);
 	int f2CurveCut = bLink ? ((int) State.Patch[40] + (int) State.Patch[41] - 64) : (int) State.Patch[41];
-	if (f2CurveCut < 0) f2CurveCut = 0; if (f2CurveCut > 127) f2CurveCut = 127;
+	if (f2CurveCut < 0) f2CurveCut = 0;
+	if (f2CurveCut > 127) f2CurveCut = 127;
 	DrawFilterCurve (408, 84, 366, 130, (u8) f2CurveCut, State.Patch[43], State.Patch[52] & 3, COL_GREEN);
 	if (State.nSelFilt == 1) m_pG->DrawRectOutline (407, 83, 368, 132, COL_AMBER);
 
@@ -3374,8 +3455,11 @@ static void FormatMMNote (u8 n, char *out)
 static boolean MMUIPasses (const TUIState &st, const TMidiMonEntry &e)
 {
 	if (!(st.nMidiMonFilterMask & e.ucFilter)) return FALSE;
-	if (st.nMidiMonSrcFilter == 1u && e.ucSource != 0u) return FALSE;
-	if (st.nMidiMonSrcFilter == 2u && e.ucSource != 1u) return FALSE;
+	if (st.nMidiMonSrcFilter == 0u && e.ucSource == 2u) return FALSE; // ALL hides SEQ by default
+	if (st.nMidiMonSrcFilter == 1u && e.ucSource != 0u) return FALSE; // DIN only
+	if (st.nMidiMonSrcFilter == 2u && e.ucSource != 1u) return FALSE; // USB only
+	if (st.nMidiMonSrcFilter == 3u && e.ucSource != 2u) return FALSE; // SEQ only
+	// 4u = ALL+SEQ passes DIN (0), USB (1), and SEQ (2)
 	if (st.nMidiMonChFilter > 0u && e.ucStatus < 0xF0u)
 	{
 		if (((unsigned) (e.ucStatus & 0x0Fu) + 1u) != st.nMidiMonChFilter) return FALSE;
@@ -3414,8 +3498,213 @@ static void VelDrawPoint (TUIState &State, int mx, int my)
 	State.nVelLastX = vx;
 }
 
+void CEssenceUI::DrawGloLearnPage (const TUIState &State)
+{
+	const T2DColor colMag = COLOR2D (240, 80, 160);
+	const TMidiLearnSet *pAct = State.pLearnActive;
+	const TMidiLearnSet *pLib = State.pLearnLib;
+	unsigned actCnt = pAct ? (unsigned) pAct->ucCount : 0u;
+	const char *actName = (pAct && pAct->szName[0]) ? pAct->szName : "DEFAULT";
+
+	// Toolbar (y = 48..76)
+	DrawPillButton (10,  48, 126, 28, T (K_ML_MAPPINGS), State.nLearnSub == 0, COL_CYAN);
+	DrawPillButton (144, 48, 130, 28, T (K_ML_SETS),     State.nLearnSub == 1, COL_AMBER);
+	m_pG->DrawRect (286, 48, 348, 28, COL_CARD_BG);
+	m_pG->DrawRectOutline (286, 48, 348, 28, COL_BORDER);
+	boolean bDirty = FALSE;
+	if (pAct && pLib && State.nLearnActiveSlot < MIDI_LEARN_LIB_SLOTS && pLib[State.nLearnActiveSlot].ucUsed)
+		bDirty = (memcmp (pAct, &pLib[State.nLearnActiveSlot], sizeof (TMidiLearnSet)) != 0);
+	else if (pAct && pAct->ucCount > 0)
+		bDirty = TRUE;
+	CString setLbl;
+	setLbl.Format ("SET: %s%s (%u/%u)", actName, bDirty ? "*" : "", actCnt, (unsigned) MIDI_LEARN_MAX_ENTRIES);
+	m_pG->DrawText (460, 55, COL_TXT, (const char *) setLbl, C2DGraphics::AlignCenter);
+	CString lrnLbl; lrnLbl.Format ("LEARN: %s", State.bMidiLearnMode ? T (K_ON) : T (K_OFF));
+	DrawPillButton (644, 48, 146, 28, (const char *) lrnLbl, State.bMidiLearnMode, colMag);
+
+	if (State.nLearnSub == 0)
+	{
+		// MAPPINGS summary table (7 visible rows)
+		m_pG->DrawRect (10, 82, 780, 230, COL_CARD_BG);
+		m_pG->DrawRectOutline (10, 82, 780, 230, COL_BORDER);
+		m_pG->DrawText (20,  87, COL_TXT_DIM, "#");
+		m_pG->DrawText (48,  87, COL_TXT_DIM, "CH / CC");
+		m_pG->DrawText (144, 87, COL_TXT_DIM, "CONTROL");
+		m_pG->DrawText (306, 87, COL_TXT_DIM, "PART");
+		m_pG->DrawText (368, 87, COL_TXT_DIM, "VALUE");
+		m_pG->DrawText (584, 87, COL_TXT_DIM, "RANGE");
+		m_pG->DrawText (720, 87, COL_TXT_DIM, "STATE");
+		m_pG->DrawLine (10, 105, 790, 105, COL_BORDER);
+
+		unsigned top = State.nLearnTop;
+		if (top >= MIDI_LEARN_MAX_ENTRIES) top = 0;
+		for (unsigned r = 0; r < 7; r++)
+		{
+			unsigned idx = top + r;
+			int ry = 108 + (int) r * 29;
+			if (idx >= MIDI_LEARN_MAX_ENTRIES) break;
+			boolean bSel = (State.nLearnSel == idx);
+			if (pAct && pAct->Entries[idx].ucUsed)
+			{
+				const TMidiLearnEntry &e = pAct->Entries[idx];
+				boolean bOff = (e.ucDisabled != 0);
+				m_pG->DrawRect (14, ry, 772, 26, bSel ? COLOR2D (18, 44, 62) : COL_BG);
+				m_pG->DrawRectOutline (14, ry, 772, 26, bSel ? COL_CYAN : COL_BORDER);
+				CString numS; numS.Format ("%02u", idx + 1u);
+				m_pG->DrawText (20, ry + 6, bSel ? COL_CYAN : COL_TXT_DIM, (const char *) numS);
+				CString ccS;
+				if (e.ucMidiCh == 0) ccS.Format ("ANY CC%03u", (unsigned) e.ucCC);
+				else                 ccS.Format ("C%02u CC%03u", (unsigned) e.ucMidiCh, (unsigned) e.ucCC);
+				m_pG->DrawText (48, ry + 6, bOff ? COL_TXT_DIM : COL_GREEN, (const char *) ccS);
+				char shortCtl[20];
+				CopyStr (shortCtl, e.szName, sizeof (shortCtl));
+				m_pG->DrawText (144, ry + 6, bOff ? COL_TXT_DIM : COL_TXT, shortCtl);
+				CString pS;
+				if (e.ucTarget == MLT_SYNTH_PARAM || e.ucTarget == MLT_PART_VOL ||
+				    e.ucTarget == MLT_PART_PAN || e.ucTarget == MLT_PART_MUTE ||
+				    e.ucTarget == MLT_PART_SOLO || e.ucTarget == MLT_LIVE_CUT)
+				{
+					if (e.ucPart == 0) pS = "ACT";
+					else               pS.Format ("P%u", (unsigned) e.ucPart);
+				}
+				else
+				{
+					pS = "--";
+				}
+				m_pG->DrawText (306, ry + 6, bOff ? COL_TXT_DIM : (e.ucPart == 0 ? COL_AMBER : COL_CYAN), (const char *) pS);
+
+				// Live parameter value mini-slider + numeric readout
+				int bx = 368, by = ry + 7, bw = 154, bh = 12;
+				m_pG->DrawRect (bx, by, bw, bh, COL_BG);
+				m_pG->DrawRectOutline (bx, by, bw, bh, COL_BORDER);
+				int sysSpan = (int) e.sSysMax - (int) e.sSysMin;
+				if (sysSpan <= 0) sysSpan = 1;
+				int ux0 = bx + 1 + (((int) e.sUserMin - (int) e.sSysMin) * (bw - 2)) / sysSpan;
+				int ux1 = bx + 1 + (((int) e.sUserMax - (int) e.sSysMin) * (bw - 2)) / sysSpan;
+				if (ux0 < bx + 1) ux0 = bx + 1;
+				if (ux1 > bx + bw - 1) ux1 = bx + bw - 1;
+				if (ux1 > ux0)
+					m_pG->DrawRect (ux0, by + 1, ux1 - ux0, bh - 2, bOff ? COLOR2D (28, 32, 38) : COLOR2D (16, 48, 66));
+
+				int curVal = (int) State.nLearnRowVal[idx];
+				if (curVal < (int) e.sSysMin) curVal = (int) e.sSysMin;
+				if (curVal > (int) e.sSysMax) curVal = (int) e.sSysMax;
+				int px = bx + 1 + ((curVal - (int) e.sSysMin) * (bw - 2)) / sysSpan;
+				if (px < bx + 1) px = bx + 1;
+				if (px > bx + bw - 2) px = bx + bw - 2;
+				T2DColor fCol = bOff ? COL_TXT_DIM : COL_GREEN;
+				if ((int) e.sSysMin < 0 && (int) e.sSysMax > 0)
+				{
+					int zx = bx + 1 + ((0 - (int) e.sSysMin) * (bw - 2)) / sysSpan;
+					if (zx < bx + 1) zx = bx + 1;
+					if (zx > bx + bw - 2) zx = bx + bw - 2;
+					if (px >= zx) m_pG->DrawRect (zx, by + 2, px - zx + 1, bh - 4, fCol);
+					else          m_pG->DrawRect (px, by + 2, zx - px + 1, bh - 4, fCol);
+					m_pG->DrawLine (zx, by + 1, zx, by + bh - 2, COL_TXT_DIM);
+				}
+				else if (px > bx + 1)
+				{
+					m_pG->DrawRect (bx + 1, by + 2, px - (bx + 1), bh - 4, fCol);
+				}
+				int mx = (px >= bx + bw - 2) ? (bx + bw - 3) : px;
+				m_pG->DrawRect (mx, by + 1, 2, bh - 2, bOff ? COL_TXT_DIM : COL_TXT);
+
+				CString vS; vS.Format ("%d", curVal);
+				m_pG->DrawText (568, ry + 6, bOff ? COL_TXT_DIM : COL_GREEN, (const char *) vS, C2DGraphics::AlignRight);
+
+				CString rS; rS.Format ("%d..%d", (int) e.sUserMin, (int) e.sUserMax);
+				m_pG->DrawText (584, ry + 6, bOff ? COL_TXT_DIM : COL_CYAN, (const char *) rS);
+				DrawPillButton (720, ry + 2, 60, 22, bOff ? T (K_OFF) : T (K_ON), !bOff, bOff ? COL_RED : COL_GREEN);
+			}
+			else if (r == 0 && actCnt == 0)
+			{
+				m_pG->DrawText (400, ry + 68, COL_TXT_DIM, T (K_ML_TOUCH_HINT), C2DGraphics::AlignCenter);
+			}
+		}
+
+		// Bottom action bar (y = 320..358)
+		boolean bHasSel = (pAct && State.nLearnSel < MIDI_LEARN_MAX_ENTRIES && pAct->Entries[State.nLearnSel].ucUsed);
+		boolean bSelOff = bHasSel && (pAct->Entries[State.nLearnSel].ucDisabled != 0);
+		DrawPillButton (10,  320,  44, 38, "<", FALSE, COL_CYAN);
+		DrawPillButton (60,  320,  44, 38, ">", FALSE, COL_CYAN);
+		DrawPillButton (110, 320,  82, 38, bHasSel ? (bSelOff ? T (K_ON) : T (K_OFF)) : "ON/OFF", bHasSel && !bSelOff, bSelOff ? COL_GREEN : COL_RED);
+		DrawPillButton (198, 320,  78, 38, "EDIT", bHasSel, COL_CYAN);
+		DrawPillButton (282, 320, 114, 38, T (K_ML_RELEARN), bHasSel, COL_AMBER);
+		DrawPillButton (402, 320,  74, 38, "DEL",  bHasSel, COL_RED);
+		DrawPillButton (482, 320, 134, 38, T (K_ML_CLEAR_ALL), actCnt > 0, COL_RED);
+		DrawPillButton (622, 320, 168, 38, T (K_ML_SETS), FALSE, COL_AMBER);
+		return;
+	}
+
+	// Sub-view 1: SETS (16-slot Librarian)
+	m_pG->DrawRect (10, 82, 462, 276, COL_CARD_BG);
+	m_pG->DrawRectOutline (10, 82, 462, 276, COL_BORDER);
+	DrawPillButton (18,  88, 218, 26, "SLOTS 1-8",  State.nLearnLibPage == 0, COL_CYAN);
+	DrawPillButton (244, 88, 218, 26, "SLOTS 9-16", State.nLearnLibPage == 1, COL_CYAN);
+
+	unsigned base = (State.nLearnLibPage & 1u) * 8u;
+	for (unsigned r = 0; r < 8; r++)
+	{
+		unsigned slot = base + r;
+		int ry = 122 + (int) r * 28;
+		boolean bSel = (State.nLearnLibSlot == slot);
+		boolean bUsed = (pLib && pLib[slot].ucUsed);
+		boolean bAct = bUsed && (State.nLearnActiveSlot == slot);
+		m_pG->DrawRect (18, ry, 446, 25, bSel ? COLOR2D (46, 36, 12) : COL_BG);
+		m_pG->DrawRectOutline (18, ry, 446, 25, bSel ? COL_AMBER : (bAct ? COL_GREEN : COL_BORDER));
+		CString sl;
+		if (bUsed) sl.Format ("%02u  %-16s", slot + 1u, pLib[slot].szName);
+		else       sl.Format ("%02u  --- empty ---", slot + 1u);
+		m_pG->DrawText (28, ry + 5, bAct ? COL_GREEN : (bUsed ? COL_TXT : COL_TXT_DIM), (const char *) sl);
+		if (bUsed)
+		{
+			CString cntS; cntS.Format ("(%u)", (unsigned) pLib[slot].ucCount);
+			m_pG->DrawText (456, ry + 5, COL_CYAN, (const char *) cntS, C2DGraphics::AlignRight);
+		}
+	}
+
+	// Right panel: selected slot preview + 2x3 action buttons
+	unsigned sel = State.nLearnLibSlot % MIDI_LEARN_LIB_SLOTS;
+	m_pG->DrawRect (482, 82, 308, 276, COL_CARD_BG);
+	m_pG->DrawRectOutline (482, 82, 308, 276, COL_BORDER);
+	CString sh;
+	if (pLib && pLib[sel].ucUsed) sh.Format ("#%02u  %s (%u)", sel + 1u, pLib[sel].szName, (unsigned) pLib[sel].ucCount);
+	else                          sh.Format ("#%02u  (empty)", sel + 1u);
+	m_pG->DrawText (496, 92, COL_AMBER, (const char *) sh);
+	m_pG->DrawLine (492, 114, 780, 114, COL_BORDER);
+
+	if (pLib && pLib[sel].ucUsed && pLib[sel].ucCount > 0)
+	{
+		unsigned shown = 0;
+		for (unsigned i = 0; i < MIDI_LEARN_MAX_ENTRIES && shown < 5; i++)
+		{
+			if (!pLib[sel].Entries[i].ucUsed) continue;
+			const TMidiLearnEntry &e = pLib[sel].Entries[i];
+			CString pl; pl.Format ("CC%03u  %s", (unsigned) e.ucCC, e.szName);
+			m_pG->DrawText (496, 122 + (int) shown * 20, COL_TXT_DIM, (const char *) pl);
+			shown++;
+		}
+	}
+	else
+	{
+		m_pG->DrawText (636, 160, COL_TXT_DIM, "---", C2DGraphics::AlignCenter);
+	}
+
+	DrawPillButton (494, 240, 90, 44, T (K_LOAD),   pLib && pLib[sel].ucUsed, COL_GREEN);
+	DrawPillButton (591, 240, 90, 44, T (K_BRWS_SAVE), TRUE, COL_CYAN);
+	DrawPillButton (688, 240, 90, 44, T (K_RENAME), TRUE, COL_AMBER);
+	DrawPillButton (494, 296, 90, 44, T (K_COPY),   pLib && pLib[sel].ucUsed, COL_CYAN);
+	DrawPillButton (591, 296, 90, 44, T (K_SONG_PASTE), State.bLearnHasClip, COL_AMBER);
+	DrawPillButton (688, 296, 90, 44, "DELETE",     pLib && pLib[sel].ucUsed, COL_RED);
+}
+
 void CEssenceUI::DrawGloPage (const TUIState &State)
 {
+	if (State.nGloSub == 4)
+	{
+		DrawGloLearnPage (State);
+		return;
+	}
 	if (State.nGloSub == 3)
 	{
 		boolean bCustom = (State.nVelCurveIdx >= 6u);
@@ -3502,9 +3791,13 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 		else                             chStr.Format ("%s:%u", T (K_MM_CH), State.nMidiMonChFilter);
 		DrawPillButton (450, 48, 86, 28, (const char *) chStr, State.nMidiMonChFilter > 0, COL_AMBER);
 
-		const char *srcTxt = (State.nMidiMonSrcFilter == 0) ? T (K_ALL) : (State.nMidiMonSrcFilter == 1 ? "DIN" : "USB");
+		const char *srcTxt = (State.nMidiMonSrcFilter == 0) ? T (K_ALL) :
+				     (State.nMidiMonSrcFilter == 1 ? "DIN" :
+				     (State.nMidiMonSrcFilter == 2 ? "USB" :
+				     (State.nMidiMonSrcFilter == 3 ? "SEQ" : "ALL+SEQ")));
 		CString srcStr; srcStr.Format ("%s:%s", T (K_MM_SRC), srcTxt);
-		DrawPillButton (542, 48, 102, 28, (const char *) srcStr, State.nMidiMonSrcFilter > 0, COL_AMBER);
+		DrawPillButton (542, 48, 102, 28, (const char *) srcStr, State.nMidiMonSrcFilter > 0,
+				State.nMidiMonSrcFilter >= 3u ? COL_CYAN : COL_AMBER);
 
 		DrawPillButton (650, 48, 64, 28, T (K_MM_HEX), State.bMidiMonShowHex, COL_GREEN);
 
@@ -3572,7 +3865,8 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 				CString tStr;
 				tStr.Format ("%03u.%03u", (e.nTimeMs / 1000u) % 1000u, e.nTimeMs % 1000u);
 				m_pG->DrawText (18, ry, COL_TXT_DIM, (const char *) tStr);
-				m_pG->DrawText (96, ry, e.ucSource ? COL_GREEN : COL_CYAN, e.ucSource ? "USB" : "DIN");
+				m_pG->DrawText (96, ry, e.ucSource == 2u ? COL_AMBER : (e.ucSource == 1u ? COL_GREEN : COL_CYAN),
+						e.ucSource == 2u ? "SEQ" : (e.ucSource == 1u ? "USB" : "DIN"));
 
 				if (e.ucStatus < 0xF0u)
 				{
@@ -3752,7 +4046,10 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	DrawPillButton (568, 96, 212, 28,
 			State.bMidiPreventSaver ? T (K_GLO_MIDI_NOSAVER_ON) : T (K_GLO_MIDI_NOSAVER_OFF),
 			State.bMidiPreventSaver, State.bMidiPreventSaver ? COL_GREEN : COL_CYAN);
-	// Right side of Row 2 (USB MIDI): SOFT THRU toggle pill
+	// Right side of Row 2 (USB MIDI): SEQ MIDI OUT & SOFT THRU toggle pills
+	CString seqOutLbl; seqOutLbl.Format ("%s: %s", T (K_GLO_SEQ_OUT), State.bSeqMidiOut ? T (K_ON) : T (K_OFF));
+	DrawPillButton (348, 138, 212, 28, (const char *) seqOutLbl,
+			State.bSeqMidiOut, State.bSeqMidiOut ? COL_AMBER : COL_CYAN);
 	CString stLbl; stLbl.Format ("%s: %s", T (K_GLO_SOFT_THRU), State.bSoftThru ? T (K_ON) : T (K_OFF));
 	DrawPillButton (568, 138, 212, 28, (const char *) stLbl,
 			State.bSoftThru, State.bSoftThru ? COL_GREEN : COL_CYAN);
@@ -3803,7 +4100,7 @@ void CEssenceUI::DrawGloPage (const TUIState &State)
 	m_pG->DrawRect (10, y4, 236, 52, COL_CARD_BG);
 	m_pG->DrawRectOutline (10, y4, 236, 52, COL_BORDER);
 	m_pG->DrawText (20, y4 + 18, COL_TXT_DIM, T (K_GLO_SYSTEM));
-	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v11.6");
+	m_pG->DrawText (96, y4 + 18, COL_TXT, "EssenceX v12.0");
 
 	DrawPillButton (254, y4, 122, 52, T (K_GLO_OS_TO_SD), TRUE, COL_GREEN);
 
@@ -4362,6 +4659,12 @@ void CEssenceUI::DrawModal (const TUIState &State)
 		return;
 	}
 
+	if (State.Modal == ModalMidiLearn)
+	{
+		DrawMidiLearnModal (State);
+		return;
+	}
+
 	if (State.Modal == ModalCopyScope)
 	{
 		m_pG->DrawRect (130, 124, 540, 192, COLOR2D (14, 18, 24));
@@ -4377,7 +4680,8 @@ void CEssenceUI::DrawModal (const TUIState &State)
 		return;
 	}
 
-	T2DColor accent = (State.Modal == ModalReboot || State.Modal == ModalOverwritePatch)
+	T2DColor accent = (State.Modal == ModalReboot || State.Modal == ModalOverwritePatch ||
+			   State.Modal == ModalClearLearnAll || State.Modal == ModalDeleteLearnSet)
 		? COL_RED : COL_AMBER;
 
 	// Outer modal box
@@ -4406,7 +4710,7 @@ static boolean IsBlackMIDIKey (unsigned nNote)
 // Map screen X/Y inside the 88-key piano keyboard (x=10..790, y=156..300) to MIDI 21..108
 static u8 PianoHitTest (unsigned nX, unsigned nY)
 {
-	const int x0 = 10, y0 = 156, ww = 15, wh = 144, bh = 88, bw = 10;
+	const int x0 = 10, y0 = 156, ww = 15, bh = 88, bw = 10;
 	if ((int) nX < x0) return 21;
 	if ((int) nX >= x0 + 52 * ww) return 108;
 
@@ -4534,6 +4838,627 @@ static const char *const s_KbdRow1 = "QWERTYUIOP";
 static const char *const s_KbdRow2 = "ASDFGHJKL-";
 static const char *const s_KbdRow3 = "ZXCVBNM_.+";
 
+void CEssenceUI::DrawMidiLearnModal (const TUIState &State)
+{
+	const T2DColor colMag = COLOR2D (240, 80, 160);
+	const TMidiLearnEntry &e = State.LearnEdit;
+	boolean bLearned = (e.ucCC <= 127u);
+
+	m_pG->DrawRect (64, 46, 672, 318, COLOR2D (12, 16, 22));
+	m_pG->DrawRectOutline (64, 46, 672, 318, colMag);
+	m_pG->DrawRect (64, 46, 672, 4, colMag);
+
+	CString title;
+	title.Format ("MIDI LEARN: %s", e.szName);
+	m_pG->DrawText (400, 62, colMag, (const char *) title, C2DGraphics::AlignCenter);
+
+	// Row 1: Learned CC status | RE-LEARN | CH | PART | FULL
+	m_pG->DrawRect (86, 94, 196, 34, bLearned ? COLOR2D (16, 44, 28) : COLOR2D (48, 34, 12));
+	m_pG->DrawRectOutline (86, 94, 196, 34, bLearned ? COL_GREEN : COL_AMBER);
+	CString srcS;
+	if (bLearned)
+	{
+		if (e.ucMidiCh == 0) srcS.Format ("CC #%u (%s)", (unsigned) e.ucCC, T (K_ML_CH_ANY));
+		else                 srcS.Format ("CC #%u (CH %u)", (unsigned) e.ucCC, (unsigned) e.ucMidiCh);
+	}
+	else
+	{
+		srcS = T (K_ML_WAITING);
+	}
+	m_pG->DrawText (184, 103, bLearned ? COL_GREEN : COL_AMBER, (const char *) srcS, C2DGraphics::AlignCenter);
+
+	DrawPillButton (288, 94, 104, 34, T (K_ML_RELEARN), State.bLearnArmed, State.bLearnArmed ? COL_AMBER : COL_CYAN);
+
+	CString chS;
+	if (e.ucMidiCh == 0) chS.Format ("CH: %s", T (K_ML_CH_ANY));
+	else                 chS.Format ("CH: %u", (unsigned) e.ucMidiCh);
+	DrawPillButton (398, 94, 106, 34, (const char *) chS, e.ucMidiCh > 0, COL_CYAN);
+
+	boolean bHasPart = (e.ucTarget == MLT_SYNTH_PARAM || e.ucTarget == MLT_PART_VOL ||
+			    e.ucTarget == MLT_PART_PAN || e.ucTarget == MLT_PART_MUTE ||
+			    e.ucTarget == MLT_PART_SOLO || e.ucTarget == MLT_LIVE_CUT);
+	CString ptS;
+	if (!bHasPart)          ptS = "PART: ---";
+	else if (e.ucPart == 0) ptS.Format ("PART: %s", T (K_ML_ACTIVE_PART));
+	else                    ptS.Format ("PART: P%u", (unsigned) e.ucPart);
+	DrawPillButton (510, 94, 122, 34, (const char *) ptS, bHasPart, COL_AMBER);
+
+	DrawPillButton (638, 94, 76, 34, T (K_ML_FULL), FALSE, COL_CYAN);
+
+	// Row 2: Live incoming CC slider + valid range highlight
+	int liveMapped = (State.nLearnLiveCCVal >= 0) ? MidiLearnMapCC (e, (u8) State.nLearnLiveCCVal) : State.nLearnLiveMapped;
+	CString liveS;
+	if (State.nLearnLiveCCVal >= 0)
+		liveS.Format ("CC IN: %d  ->  OUT: %d", State.nLearnLiveCCVal, liveMapped);
+	else
+		liveS = "CC IN: ---";
+	m_pG->DrawText (86, 144, State.nLearnLiveCCVal >= 0 ? COL_GREEN : COL_TXT_DIM, (const char *) liveS);
+	CString sysS;
+	sysS.Format ("%s: [%d .. %d]", T (K_ML_SYS_RANGE), (int) e.sSysMin, (int) e.sSysMax);
+	m_pG->DrawText (714, 144, COL_TXT_DIM, (const char *) sysS, C2DGraphics::AlignRight);
+
+	int bx = 86, by = 168, bw = 628, bh = 28;
+	m_pG->DrawRect (bx, by, bw, bh, COL_BG);
+	m_pG->DrawRectOutline (bx, by, bw, bh, COL_BORDER);
+	int sysSpan = (int) e.sSysMax - (int) e.sSysMin;
+	if (sysSpan <= 0) sysSpan = 1;
+	int ux0 = bx + (((int) e.sUserMin - (int) e.sSysMin) * bw) / sysSpan;
+	int ux1 = bx + (((int) e.sUserMax - (int) e.sSysMin) * bw) / sysSpan;
+	if (ux1 < ux0 + 2) ux1 = ux0 + 2;
+	m_pG->DrawRect (ux0, by + 2, ux1 - ux0, bh - 4, COLOR2D (14, 58, 82));
+	m_pG->DrawRectOutline (ux0, by + 1, ux1 - ux0, bh - 2, COL_CYAN);
+	if (State.nLearnLiveCCVal >= 0)
+	{
+		int mx = bx + ((liveMapped - (int) e.sSysMin) * bw) / sysSpan;
+		if (mx < bx + 2) mx = bx + 2;
+		if (mx > bx + bw - 6) mx = bx + bw - 6;
+		m_pG->DrawRect (ux0 + 1, by + 5, (mx > ux0 + 1 ? mx - ux0 : 2), bh - 10, COL_GREEN);
+		m_pG->DrawRect (mx - 2, by, 5, bh, COL_TXT);
+	}
+
+	// Row 3: MIN & MAX draggable range sliders
+	m_pG->DrawText (86, 222, COL_CYAN, "MIN");
+	DrawPillButton (146, 214, 38, 32, "-", FALSE, COL_CYAN);
+	DrawBarGauge (192, 218, 404, 24, (int) e.sUserMin, (int) e.sSysMin, (int) e.sSysMax, FALSE, COL_CYAN);
+	DrawPillButton (604, 214, 38, 32, "+", FALSE, COL_CYAN);
+	CString minS; minS.Format ("%d", (int) e.sUserMin);
+	m_pG->DrawText (714, 222, COL_CYAN, (const char *) minS, C2DGraphics::AlignRight);
+
+	m_pG->DrawText (86, 264, COL_AMBER, "MAX");
+	DrawPillButton (146, 256, 38, 32, "-", FALSE, COL_AMBER);
+	DrawBarGauge (192, 260, 404, 24, (int) e.sUserMax, (int) e.sSysMin, (int) e.sSysMax, FALSE, COL_AMBER);
+	DrawPillButton (604, 256, 38, 32, "+", FALSE, COL_AMBER);
+	CString maxS; maxS.Format ("%d", (int) e.sUserMax);
+	m_pG->DrawText (714, 264, COL_AMBER, (const char *) maxS, C2DGraphics::AlignRight);
+
+	// Row 4: CANCEL | ON/OFF | UNMAP | SAVE
+	boolean bModOff = (e.ucDisabled != 0);
+	DrawPillButton (86,  308, 140, 40, T (K_MODAL_CANCEL), FALSE, COL_CYAN);
+	DrawPillButton (238, 308, 140, 40, bModOff ? T (K_OFF) : T (K_ON), !bModOff, bModOff ? COL_RED : COL_GREEN);
+	DrawPillButton (390, 308, 140, 40, T (K_ML_UNMAP), State.nLearnEditIdx >= 0, COL_RED);
+	DrawPillButton (542, 308, 172, 40, T (K_BRWS_SAVE), bLearned, COL_GREEN);
+}
+
+static int IsLearnTargetMapped (const TUIState &State, u8 ucTarget, u8 ucParam, u8 ucPart)
+{
+	if (!State.pLearnActive || State.pLearnActive->ucCount == 0) return 0;
+	int idx = MidiLearnFindTarget (*State.pLearnActive, ucTarget, ucParam, ucPart);
+	if (idx < 0)
+	{
+		boolean bPartScoped = (ucTarget == MLT_SYNTH_PARAM || ucTarget == MLT_PART_VOL ||
+				       ucTarget == MLT_PART_PAN    || ucTarget == MLT_PART_MUTE ||
+				       ucTarget == MLT_PART_SOLO   || ucTarget == MLT_LIVE_CUT);
+		if (bPartScoped)
+		{
+			u8 activePt = (u8) ((State.nActivePart & 3u) + 1u);
+			if (ucPart == 0u)
+				idx = MidiLearnFindTarget (*State.pLearnActive, ucTarget, ucParam, activePt);
+			else if (ucPart == activePt)
+				idx = MidiLearnFindTarget (*State.pLearnActive, ucTarget, ucParam, 0u);
+		}
+	}
+	if (idx < 0) return 0;
+	return State.pLearnActive->Entries[idx].ucDisabled ? 2 : 1;
+}
+
+static void DrawLearnMappedRect (C2DGraphics *pG, int x, int y, int w, int h, const TUIState &State, int nMapState)
+{
+	if (!pG || nMapState == 0 || w < 4 || h < 4) return;
+	const T2DColor colLearn = (nMapState == 1) ? COLOR2D (240, 48, 120)  : COLOR2D (120, 40, 84);
+	const T2DColor colFlash = (nMapState == 1) ? COLOR2D (255, 196, 224) : COLOR2D (175, 95, 140);
+	if (State.bLearnFlashActive)
+	{
+		if (State.bLearnFlashOn)
+		{
+			pG->DrawRectOutline (x, y, w, h, colFlash);
+			pG->DrawRectOutline (x + 1, y + 1, w - 2, h - 2, colFlash);
+			if (w >= 8 && h >= 8)
+				pG->DrawRectOutline (x + 2, y + 2, w - 4, h - 4, colFlash);
+		}
+		return;
+	}
+	pG->DrawRectOutline (x, y, w, h, colLearn);
+	pG->DrawRectOutline (x + 1, y + 1, w - 2, h - 2, colLearn);
+}
+
+static void DrawSubParamLearnOverlay (C2DGraphics *pG, const TUIState &State,
+				      const TSubParam *pItems, unsigned nCount)
+{
+	unsigned rows = (nCount + 1u) >> 1u;
+	unsigned rowH = (rows > 7u) ? 35u : ((rows > 5u) ? 40u : 48u);
+	unsigned y0 = 84;
+	unsigned nLeft = (nCount + 1u) >> 1u;
+	for (unsigned i = 0; i < nCount; i++)
+	{
+		unsigned col = (i < nLeft) ? 0u : 1u;
+		unsigned row = (i < nLeft) ? i : (i - nLeft);
+		int x = (col == 0) ? 14 : 406;
+		int y = (int) (y0 + row * rowH);
+		int ms = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, pItems[i].ucByte, 0u);
+		if (ms) DrawLearnMappedRect (pG, x, y, 380, (int) rowH - 5, State, ms);
+	}
+}
+
+void CEssenceUI::DrawLearnMappedOverlay (const TUIState &State)
+{
+	if (!State.bMidiLearnMode || State.Modal != ModalNone ||
+	    !State.pLearnActive || State.pLearnActive->ucCount == 0)
+		return;
+
+	// 1) Encoder Strip [1]..[6] (y = 377, h = 51)
+	for (unsigned i = 0; i < 6; i++)
+	{
+		int ex = 4 + (int) i * 132;
+		int ms = 0;
+		if (State.Page == PageLive && State.pSong)
+		{
+			if (i < 4)      ms = IsLearnTargetMapped (State, MLT_LIVE_CUT, 0u, (u8) (i + 1u));
+			else if (i == 4) ms = IsLearnTargetMapped (State, MLT_LIVE_DJFLT, 0u, 0u);
+			else
+			{
+				unsigned m = State.ucLiveEnc6Mode % 3u;
+				if (m == 0)      ms = IsLearnTargetMapped (State, MLT_LIVE_SPACE, 0u, 0u);
+				else if (m == 1) ms = IsLearnTargetMapped (State, MLT_LIVE_DECAY, 0u, 0u);
+				else             ms = IsLearnTargetMapped (State, MLT_LIVE_BPM,   0u, 0u);
+			}
+		}
+		else if (State.Page == PagePerf)
+		{
+			if (i == 0)      ms = IsLearnTargetMapped (State, MLT_PART_MUTE, 0u, 0u);
+			else if (i == 1) ms = IsLearnTargetMapped (State, MLT_PART_VOL,  0u, 0u);
+			else if (i == 2) ms = IsLearnTargetMapped (State, MLT_PART_PAN,  0u, 0u);
+		}
+		else if (State.Page == PageMod && i >= 1 && i <= 3)
+		{
+			const TModSlotDef &md = s_ModSlots[State.nModSlot % 9];
+			u8 byte = (i == 1) ? md.ucSrc : (i == 2 ? md.ucDst : md.ucAmt);
+			ms = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, byte, 0u);
+		}
+		else if (State.Page == PageGlo)
+		{
+			if (i == 0)      ms = IsLearnTargetMapped (State, MLT_LIVE_BPM,    0u, 0u);
+			else if (i == 1) ms = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, 97u, 0u);
+			else if (i == 2) ms = IsLearnTargetMapped (State, MLT_OUT_GAIN,    0u, 0u);
+		}
+		else
+		{
+			const TKnobDef *pCtx = GetCtxKnobs (State);
+			const TKnobDef *pK = pCtx ? pCtx : GetPageKnobs (State.Page);
+			if (pK != 0 && pK[i].pLabel[0] != '\0')
+				ms = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, pK[i].ucByte, 0u);
+		}
+		if (ms) DrawLearnMappedRect (m_pG, ex, 377, 128, 51, State, ms);
+	}
+
+	// 2) Active page learnable controls
+	if (State.Page == PagePerf)
+	{
+		for (unsigned p = 0; p < 4; p++)
+		{
+			int x = 10 + (int) p * 197, y = 48;
+			u8 pt = (u8) (p + 1u);
+			int mVol  = IsLearnTargetMapped (State, MLT_PART_VOL,  0u, pt);
+			int mPan  = IsLearnTargetMapped (State, MLT_PART_PAN,  0u, pt);
+			int mMute = IsLearnTargetMapped (State, MLT_PART_MUTE, 0u, pt);
+			int mSolo = IsLearnTargetMapped (State, MLT_PART_SOLO, 0u, pt);
+			if (mVol)  DrawLearnMappedRect (m_pG, x + 56, y + 136, 120, 102, State, mVol);
+			if (mPan)  DrawLearnMappedRect (m_pG, x + 76, y + 86,  104,  23, State, mPan);
+			if (mMute) DrawLearnMappedRect (m_pG, x + 12, y + 244,  78,  32, State, mMute);
+			if (mSolo) DrawLearnMappedRect (m_pG, x + 98, y + 244,  78,  32, State, mSolo);
+		}
+	}
+	else if (State.Page == PageLive)
+	{
+		static const u8 s_Bit[6] = { 0, 1, 2, 3, 5, 4 };
+		for (unsigned i = 0; i < 6; i++)
+		{
+			int ms = IsLearnTargetMapped (State, MLT_LIVE_MUTE, s_Bit[i], 0u);
+			if (ms) DrawLearnMappedRect (m_pG, 10 + (int) i * 114, 234, 108, 54, State, ms);
+		}
+		int mRoll = IsLearnTargetMapped (State, MLT_LIVE_ROLL,   0u, 0u);
+		int mFill = IsLearnTargetMapped (State, MLT_LIVE_FILL,   0u, 0u);
+		int mRst  = IsLearnTargetMapped (State, MLT_LIVE_RST_FX, 0u, 0u);
+		if (mRoll) DrawLearnMappedRect (m_pG, 10,  298, 256, 60, State, mRoll);
+		if (mFill) DrawLearnMappedRect (m_pG, 368, 298, 266, 60, State, mFill);
+		if (mRst)  DrawLearnMappedRect (m_pG, 642, 298, 148, 60, State, mRst);
+	}
+	else if (State.Page == PageOsc)
+	{
+		if (State.nOscSub == 1)      DrawSubParamLearnOverlay (m_pG, State, s_OscExtraParams, 10);
+		else if (State.nOscSub == 2) DrawSubParamLearnOverlay (m_pG, State, s_Osc3Params, 4);
+		else
+		{
+			static const u8 s_O1[4] = { 17, 18, 19, 20 };
+			static const u8 s_O2[4] = { 22, 23, 26, 27 };
+			static const u8 s_Mx[4] = { 33, 34, 37, 36 };
+			for (unsigned k = 0; k < 4; k++)
+			{
+				int y = 166 + (int) k * 38;
+				int m1 = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, s_O1[k], 0u);
+				int m2 = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, s_O2[k], 0u);
+				int m3 = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, s_Mx[k], 0u);
+				if (m1) DrawLearnMappedRect (m_pG, 20,  y, 232, 34, State, m1);
+				if (m2) DrawLearnMappedRect (m_pG, 284, y, 232, 34, State, m2);
+				if (m3) DrawLearnMappedRect (m_pG, 548, y, 232, 34, State, m3);
+			}
+			int mFm = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, 162u, 0u);
+			if (mFm) DrawLearnMappedRect (m_pG, 550, 88, 228, 44, State, mFm);
+		}
+	}
+	else if (State.Page == PageFilt)
+	{
+		if (State.nFiltSub == 1) DrawSubParamLearnOverlay (m_pG, State, s_FiltAdvParams, 6);
+		else
+		{
+			int mLnk = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, 160u, 0u);
+			int mF1  = IsLearnTargetMapped (State, MLT_SYNTH_PARAM,  51u, 0u);
+			int mF2  = IsLearnTargetMapped (State, MLT_SYNTH_PARAM,  52u, 0u);
+			int mRt  = IsLearnTargetMapped (State, MLT_SYNTH_PARAM,  53u, 0u);
+			if (mLnk) DrawLearnMappedRect (m_pG, 278, 54,  94, 24, State, mLnk);
+			if (mF1)  DrawLearnMappedRect (m_pG, 380, 54, 110, 24, State, mF1);
+			if (mF2)  DrawLearnMappedRect (m_pG, 500, 54, 110, 24, State, mF2);
+			if (mRt)  DrawLearnMappedRect (m_pG, 620, 54, 154, 24, State, mRt);
+			struct { u8 b; int x, y; } fBars[8] = {
+				{ 40,  22, 265 }, { 42, 206, 265 }, { 44,  22, 305 }, { 46, 206, 305 },
+				{ 41, 418, 265 }, { 43, 602, 265 }, { 48, 418, 305 }, { 36, 602, 305 }
+			};
+			for (unsigned i = 0; i < 8; i++)
+			{
+				int ms = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, fBars[i].b, 0u);
+				if (ms) DrawLearnMappedRect (m_pG, fBars[i].x, fBars[i].y, 174, 34, State, ms);
+			}
+		}
+	}
+	else if (State.Page == PageEnv)
+	{
+		for (unsigned k = 0; k < 5; k++)
+		{
+			int mA = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, (u8) (59u + k), 0u);
+			int mF = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, (u8) (54u + k), 0u);
+			if (mA) DrawLearnMappedRect (m_pG, 456,  70 + (int) k * 24, 320, 22, State, mA);
+			if (mF) DrawLearnMappedRect (m_pG, 456, 232 + (int) k * 24, 320, 22, State, mF);
+		}
+	}
+	else if (State.Page == PageLfo)
+	{
+		if (State.nLfoSub == 1)      DrawSubParamLearnOverlay (m_pG, State, s_LfoModParams, 16);
+		else if (State.nLfoSub == 2) DrawSubParamLearnOverlay (m_pG, State, s_LfoClkParams, 13);
+		else
+		{
+			static const u8 lfoB[3][4] = {
+				{  67,  68,  71,  74 },
+				{  79,  80,  83,  86 },
+				{ 135, 136, 139, 140 }
+			};
+			for (unsigned i = 0; i < 3; i++)
+			{
+				int x = 22 + (int) i * 264;
+				for (unsigned k = 0; k < 4; k++)
+				{
+					int ms = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, lfoB[i][k], 0u);
+					if (ms) DrawLearnMappedRect (m_pG, x, 166 + (int) k * 38, 228, 34, State, ms);
+				}
+			}
+		}
+	}
+	else if (State.Page == PageMod)
+	{
+		for (unsigned i = 0; i < 9; i++)
+		{
+			int y = 76 + (int) i * 32;
+			const TModSlotDef &md = s_ModSlots[i];
+			int mS = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, md.ucSrc, 0u);
+			int mD = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, md.ucDst, 0u);
+			int mA = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, md.ucAmt, 0u);
+			if (mS) DrawLearnMappedRect (m_pG,  96, y + 2, 128, 25, State, mS);
+			if (mD) DrawLearnMappedRect (m_pG, 226, y + 2, 128, 25, State, mD);
+			if (mA) DrawLearnMappedRect (m_pG, 356, y + 2, 390, 25, State, mA);
+		}
+	}
+	else if (State.Page == PageFx)
+	{
+		struct { u8 b; int x, y, w, h; } fxRects[12] = {
+			{  36,  18, 290, 118, 46 },
+			{ 105, 160, 214, 190, 34 },
+			{ 106, 160, 253, 190, 32 },
+			{ 107, 160, 288, 190, 34 },
+			{ 109, 160, 325, 190, 32 },
+			{ 112, 374, 112, 202, 24 },
+			{ 113, 374, 214, 204, 35 },
+			{ 114, 374, 256, 204, 35 },
+			{ 115, 374, 298, 204, 35 },
+			{ 212, 602, 214, 180, 35 },
+			{ 214, 602, 254, 180, 37 },
+			{ 215, 602, 296, 180, 37 }
+		};
+		for (unsigned i = 0; i < 12; i++)
+		{
+			int ms = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, fxRects[i].b, 0u);
+			if (ms) DrawLearnMappedRect (m_pG, fxRects[i].x, fxRects[i].y, fxRects[i].w, fxRects[i].h, State, ms);
+		}
+	}
+	else if (State.Page == PageArp)
+	{
+		if (State.nArpSub == 1)      DrawSubParamLearnOverlay (m_pG, State, s_VoiceParams, 14);
+		else if (State.nArpSub == 2) DrawSubParamLearnOverlay (m_pG, State, s_VelParams, 10);
+		else
+		{
+			struct { u8 b; int x, y, w, h; } arpRects[8] = {
+				{ 129,  24, 208, 444,  30 },
+				{ 132, 508,  86, 268,  32 },
+				{ 131, 508, 150, 266,  28 },
+				{  97, 508, 208, 267,  30 },
+				{ 130,  10, 258, 186, 106 },
+				{ 133, 208, 258, 186, 106 },
+				{ 134, 406, 258, 186, 106 },
+				{ 144, 604, 258, 186, 106 }
+			};
+			for (unsigned i = 0; i < 8; i++)
+			{
+				int ms = IsLearnTargetMapped (State, MLT_SYNTH_PARAM, arpRects[i].b, 0u);
+				if (ms) DrawLearnMappedRect (m_pG, arpRects[i].x, arpRects[i].y, arpRects[i].w, arpRects[i].h, State, ms);
+			}
+		}
+	}
+	else if (State.Page == PageGlo && State.nGloSub == 0)
+	{
+		int ms = IsLearnTargetMapped (State, MLT_OUT_GAIN, 0u, 0u);
+		if (ms) DrawLearnMappedRect (m_pG, 174, 179, 522, 30, State, ms);
+	}
+}
+
+boolean CEssenceUI::ResolveLearnTouch (TUIState &State, unsigned nX, unsigned nY, TMidiLearnEntry &outEntry)
+{
+	memset (&outEntry, 0, sizeof (outEntry));
+	outEntry.ucUsed = 1;
+	outEntry.ucCC = 0xFF;
+	outEntry.ucMidiCh = 0;
+	outEntry.ucPart = 0;
+
+	// 1) Encoder Strip [1]..[6] (y = 374..432)
+	if (nY >= 374 && nY <= 432)
+	{
+		unsigned idx = 0;
+		boolean found = FALSE;
+		for (unsigned i = 0; i < 6; i++)
+		{
+			unsigned ex = 4 + i * 132;
+			if (nX >= ex && nX <= ex + 128) { idx = i; found = TRUE; break; }
+		}
+		if (!found) return FALSE;
+		if (State.Page == PageLive && State.pSong)
+		{
+			if (idx < 4)
+			{
+				outEntry.ucTarget = MLT_LIVE_CUT; outEntry.ucPart = (u8) (idx + 1u);
+				outEntry.sSysMin = -64; outEntry.sSysMax = 63;
+				CopyStr (outEntry.szName, "LIVE CUTOFF", sizeof (outEntry.szName));
+			}
+			else if (idx == 4)
+			{
+				outEntry.ucTarget = MLT_LIVE_DJFLT;
+				outEntry.sSysMin = -64; outEntry.sSysMax = 63;
+				CopyStr (outEntry.szName, "DJ FILTER", sizeof (outEntry.szName));
+			}
+			else
+			{
+				unsigned m = State.ucLiveEnc6Mode % 3u;
+				if (m == 0) { outEntry.ucTarget = MLT_LIVE_SPACE; outEntry.sSysMin = 0; outEntry.sSysMax = 100; CopyStr (outEntry.szName, "LIVE SPACE", sizeof (outEntry.szName)); }
+				else if (m == 1) { outEntry.ucTarget = MLT_LIVE_DECAY; outEntry.sSysMin = -64; outEntry.sSysMax = 63; CopyStr (outEntry.szName, "LIVE DECAY", sizeof (outEntry.szName)); }
+				else { outEntry.ucTarget = MLT_LIVE_BPM; outEntry.sSysMin = 40; outEntry.sSysMax = 240; CopyStr (outEntry.szName, "LIVE BPM", sizeof (outEntry.szName)); }
+			}
+			outEntry.sUserMin = outEntry.sSysMin; outEntry.sUserMax = outEntry.sSysMax;
+			return TRUE;
+		}
+		if (State.Page == PagePerf)
+		{
+			outEntry.ucPart = 0;
+			if (idx == 0) { outEntry.ucTarget = MLT_PART_MUTE; outEntry.sSysMin = 0; outEntry.sSysMax = 1; CopyStr (outEntry.szName, "PART MUTE", sizeof (outEntry.szName)); }
+			else if (idx == 1) { outEntry.ucTarget = MLT_PART_VOL; outEntry.sSysMin = 0; outEntry.sSysMax = 127; CopyStr (outEntry.szName, "PART VOL", sizeof (outEntry.szName)); }
+			else if (idx == 2) { outEntry.ucTarget = MLT_PART_PAN; outEntry.sSysMin = 0; outEntry.sSysMax = 127; CopyStr (outEntry.szName, "PART PAN", sizeof (outEntry.szName)); }
+			else return FALSE;
+			outEntry.sUserMin = outEntry.sSysMin; outEntry.sUserMax = outEntry.sSysMax;
+			return TRUE;
+		}
+		if (State.Page == PageMod && idx >= 1 && idx <= 3)
+		{
+			const TModSlotDef &ms = s_ModSlots[State.nModSlot % 9];
+			u8 byte = (idx == 1) ? ms.ucSrc : (idx == 2 ? ms.ucDst : ms.ucAmt);
+			outEntry.ucTarget = MLT_SYNTH_PARAM;
+			outEntry.ucParam  = byte;
+			outEntry.ucPart   = 0;
+			MidiLearnParamInfo (byte, outEntry.szName, sizeof (outEntry.szName), outEntry.sSysMin, outEntry.sSysMax);
+			outEntry.sUserMin = outEntry.sSysMin;
+			outEntry.sUserMax = outEntry.sSysMax;
+			return TRUE;
+		}
+		if (State.Page == PageGlo)
+		{
+			if (idx == 0)
+			{
+				outEntry.ucTarget = MLT_LIVE_BPM; outEntry.sSysMin = 40; outEntry.sSysMax = 240;
+				outEntry.sUserMin = 40; outEntry.sUserMax = 240;
+				CopyStr (outEntry.szName, "LIVE BPM", sizeof (outEntry.szName));
+				return TRUE;
+			}
+			if (idx == 1)
+			{
+				outEntry.ucTarget = MLT_SYNTH_PARAM;
+				outEntry.ucParam  = 97;
+				outEntry.ucPart   = 0;
+				MidiLearnParamInfo (97, outEntry.szName, sizeof (outEntry.szName), outEntry.sSysMin, outEntry.sSysMax);
+				outEntry.sUserMin = outEntry.sSysMin;
+				outEntry.sUserMax = outEntry.sSysMax;
+				return TRUE;
+			}
+			if (idx == 2)
+			{
+				outEntry.ucTarget = MLT_OUT_GAIN; outEntry.sSysMin = 0; outEntry.sSysMax = 100;
+				outEntry.sUserMin = 0; outEntry.sUserMax = 100;
+				CopyStr (outEntry.szName, "OUT GAIN", sizeof (outEntry.szName));
+				return TRUE;
+			}
+			return FALSE;
+		}
+		const TKnobDef *pCtx = GetCtxKnobs (State);
+		const TKnobDef *pK = pCtx ? pCtx : GetPageKnobs (State.Page);
+		if (pK != 0 && pK[idx].pLabel[0] != '\0')
+		{
+			outEntry.ucTarget = MLT_SYNTH_PARAM;
+			outEntry.ucParam  = pK[idx].ucByte;
+			outEntry.ucPart   = 0;
+			MidiLearnParamInfo (pK[idx].ucByte, outEntry.szName, sizeof (outEntry.szName), outEntry.sSysMin, outEntry.sSysMax);
+			outEntry.sUserMin = outEntry.sSysMin;
+			outEntry.sUserMax = outEntry.sSysMax;
+			return TRUE;
+		}
+		return FALSE;
+	}
+
+	// 2) MULTI (PagePerf) controls
+	if (State.Page == PagePerf)
+	{
+		for (unsigned p = 0; p < 4; p++)
+		{
+			unsigned x = 10 + p * 197, y = 48;
+			if (nX >= x && nX <= x + 188 && nY >= y && nY <= y + 318)
+			{
+				u8 pt = (u8) (p + 1u);
+				if (nY >= y + 136 && nY <= y + 238 && nX >= x + 52 && nX <= x + 172)
+				{
+					outEntry.ucTarget = MLT_PART_VOL; outEntry.ucPart = pt; outEntry.sSysMin = 0; outEntry.sSysMax = 127;
+					CopyStr (outEntry.szName, "PART VOL", sizeof (outEntry.szName));
+				}
+				else if (nY > y + 86 && nY <= y + 109 && nX >= x + 76)
+				{
+					outEntry.ucTarget = MLT_PART_PAN; outEntry.ucPart = pt; outEntry.sSysMin = 0; outEntry.sSysMax = 127;
+					CopyStr (outEntry.szName, "PART PAN", sizeof (outEntry.szName));
+				}
+				else if (nY >= y + 242 && nY <= y + 278 && nX >= x + 12 && nX <= x + 90)
+				{
+					outEntry.ucTarget = MLT_PART_MUTE; outEntry.ucPart = pt; outEntry.sSysMin = 0; outEntry.sSysMax = 1;
+					CopyStr (outEntry.szName, "PART MUTE", sizeof (outEntry.szName));
+				}
+				else if (nY >= y + 242 && nY <= y + 278 && nX >= x + 98 && nX <= x + 176)
+				{
+					outEntry.ucTarget = MLT_PART_SOLO; outEntry.ucPart = pt; outEntry.sSysMin = 0; outEntry.sSysMax = 1;
+					CopyStr (outEntry.szName, "PART SOLO", sizeof (outEntry.szName));
+				}
+				else return FALSE;
+				outEntry.sUserMin = outEntry.sSysMin; outEntry.sUserMax = outEntry.sSysMax;
+				return TRUE;
+			}
+		}
+		return FALSE;
+	}
+
+	// 3) LIVE controls
+	if (State.Page == PageLive)
+	{
+		if (nY >= 234 && nY <= 292)
+		{
+			static const u8 s_Bit[6] = { 0, 1, 2, 3, 5, 4 };
+			static const char *const s_ML[6] = { "LIVE MUTE P1", "LIVE MUTE P2", "LIVE MUTE P3", "LIVE MUTE P4", "LIVE MUTE BD", "LIVE MUTE DRUM" };
+			for (unsigned i = 0; i < 6; i++)
+			{
+				unsigned mx = 10 + i * 114;
+				if (nX >= mx && nX <= mx + 108)
+				{
+					outEntry.ucTarget = MLT_LIVE_MUTE; outEntry.ucParam = s_Bit[i];
+					outEntry.sSysMin = 0; outEntry.sSysMax = 1; outEntry.sUserMin = 0; outEntry.sUserMax = 1;
+					CopyStr (outEntry.szName, s_ML[i], sizeof (outEntry.szName));
+					return TRUE;
+				}
+			}
+		}
+		if (nY >= 298 && nY <= 358)
+		{
+			if (nX >= 10 && nX <= 266)  { outEntry.ucTarget = MLT_LIVE_ROLL;   outEntry.sSysMin = 0; outEntry.sSysMax = 1; CopyStr (outEntry.szName, "LIVE ROLL",   sizeof (outEntry.szName)); }
+			else if (nX >= 368 && nX <= 634) { outEntry.ucTarget = MLT_LIVE_FILL;   outEntry.sSysMin = 0; outEntry.sSysMax = 1; CopyStr (outEntry.szName, "LIVE FILL",   sizeof (outEntry.szName)); }
+			else if (nX >= 642 && nX <= 790) { outEntry.ucTarget = MLT_LIVE_RST_FX; outEntry.sSysMin = 0; outEntry.sSysMax = 1; CopyStr (outEntry.szName, "LIVE RST FX", sizeof (outEntry.szName)); }
+			else return FALSE;
+			outEntry.sUserMin = outEntry.sSysMin; outEntry.sUserMax = outEntry.sSysMax;
+			return TRUE;
+		}
+		return FALSE;
+	}
+
+	// 4) GLO digital output gain slider
+	if (State.Page == PageGlo && State.nGloSub == 0 && nY >= 174 && nY <= 214 && nX >= 170 && nX <= 705)
+	{
+		outEntry.ucTarget = MLT_OUT_GAIN; outEntry.sSysMin = 0; outEntry.sSysMax = 100;
+		outEntry.sUserMin = 0; outEntry.sUserMax = 100;
+		CopyStr (outEntry.szName, "OUT GAIN", sizeof (outEntry.szName));
+		return TRUE;
+	}
+
+	// 5) Probe synth pages non-destructively (HOME, OSC, FILT, ENV, LFO, MOD, FX, ARP)
+	if (State.Page == PageHome || State.Page == PageOsc || State.Page == PageFilt ||
+	    State.Page == PageEnv || State.Page == PageLfo || State.Page == PageMod ||
+	    State.Page == PageFx || State.Page == PageArp)
+	{
+		TUIState probe = State;
+		probe.bMidiLearnMode = FALSE;
+		probe.bHelpMode = FALSE;
+		int pByte = -1, pVal = 0;
+		int res = HandleTouchDown (probe, nX, nY, pByte, pVal);
+		if (res == UIActRedraw && probe.Modal == ModalNone)
+		{
+			// 2nd probe handles unselected card/row (OSC, FILT, ENV, LFO, FX, MOD) in one tap!
+			res = HandleTouchDown (probe, nX, nY, pByte, pVal);
+		}
+		if (probe.Modal == ModalPickModSrc || probe.Modal == ModalPickModDst || probe.Modal == ModalPickModAmt)
+		{
+			const TModSlotDef &ms = s_ModSlots[probe.nQuickModSlot % 9u];
+			pByte = (probe.Modal == ModalPickModSrc) ? (int) ms.ucSrc
+			      : (probe.Modal == ModalPickModDst) ? (int) ms.ucDst
+			      : (int) ms.ucAmt;
+			res = UIActParam;
+		}
+		if (res == UIActParam && pByte >= 0 && pByte <= 255)
+		{
+			outEntry.ucTarget = MLT_SYNTH_PARAM;
+			outEntry.ucParam  = (u8) pByte;
+			outEntry.ucPart   = 0;
+			MidiLearnParamInfo ((u8) pByte, outEntry.szName, sizeof (outEntry.szName), outEntry.sSysMin, outEntry.sSysMax);
+			outEntry.sUserMin = outEntry.sSysMin;
+			outEntry.sUserMax = outEntry.sSysMax;
+			return TRUE;
+		}
+		if (res == UIActUnison)
+		{
+			outEntry.ucTarget = MLT_SYNTH_PARAM;
+			outEntry.ucParam  = 97;
+			outEntry.ucPart   = 0;
+			MidiLearnParamInfo (97, outEntry.szName, sizeof (outEntry.szName), outEntry.sSysMin, outEntry.sSysMax);
+			outEntry.sUserMin = outEntry.sSysMin;
+			outEntry.sUserMax = outEntry.sSysMax;
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
 void CEssenceUI::DrawRenameModal (const TUIState &State)
 {
 	m_pG->DrawRect (28, 48, 744, 376, COLOR2D (12, 16, 22));
@@ -4544,9 +5469,11 @@ void CEssenceUI::DrawRenameModal (const TUIState &State)
 		? T (K_KBD_RENAME_PERF)
 		: (State.RenameTarget == RenameVelCurve)
 		  ? T (K_KBD_RENAME_VEL)
-		  : (State.RenameTarget == RenameSeqLib || State.RenameTarget == RenameSong)
-		    ? T (K_KBD_RENAME_SEQ)
-		    : T (K_KBD_RENAME_PATCH);
+		  : (State.RenameTarget == RenameLearnSet)
+		    ? "RENAME MIDI LEARN SET"
+		    : (State.RenameTarget == RenameSeqLib || State.RenameTarget == RenameSong)
+		      ? T (K_KBD_RENAME_SEQ)
+		      : T (K_KBD_RENAME_PATCH);
 	m_pG->DrawText (400, 62, COL_AMBER, pTitle, C2DGraphics::AlignCenter);
 
 	// Input text box
@@ -4789,13 +5716,19 @@ void CEssenceUI::Draw (const TUIState &State)
 	if (m_pTickFn) m_pTickFn (m_pTickArg);
 
 	DrawEncoderStrip (State);
+	DrawLearnMappedOverlay (State);
 	if (m_pTickFn) m_pTickFn (m_pTickArg);
 	DrawTabBar (State);
 	DrawToast (State);
 	DrawModal (State);
 
-	// Help Mode visual indicator & contextual Help popup overlay
-	if (State.bHelpMode)
+	// Learn / Help Mode visual perimeter frame
+	if (State.bMidiLearnMode && State.Modal == ModalNone)
+	{
+		m_pG->DrawRectOutline (0, 0, 800, 480, COLOR2D (240, 48, 120));
+		m_pG->DrawRectOutline (1, 1, 798, 478, COLOR2D (240, 48, 120));
+	}
+	else if (State.bHelpMode)
 	{
 		m_pG->DrawRectOutline (0, 0, 800, 480, COL_AMBER);
 		m_pG->DrawRectOutline (1, 1, 798, 478, COL_AMBER);
@@ -4847,6 +5780,44 @@ int CEssenceUI::HandleStripEncoder (TUIState &State, unsigned nEncIdx, int nDelt
 {
 	if (nEncIdx >= 6 || nDelta == 0) return UIActNone;
 	State.nSelectedKnob = (int) nEncIdx;
+
+	if (State.Modal == ModalMidiLearn)
+	{
+		TMidiLearnEntry &e = State.LearnEdit;
+		boolean bHasPart = (e.ucTarget == MLT_SYNTH_PARAM || e.ucTarget == MLT_PART_VOL ||
+				    e.ucTarget == MLT_PART_PAN    || e.ucTarget == MLT_PART_MUTE ||
+				    e.ucTarget == MLT_PART_SOLO   || e.ucTarget == MLT_LIVE_CUT);
+		if (nEncIdx == 0)
+		{
+			int nv = (int) e.sUserMin + nDelta;
+			if (nv < (int) e.sSysMin) nv = (int) e.sSysMin;
+			if (nv > (int) e.sUserMax) nv = (int) e.sUserMax;
+			e.sUserMin = (s16) nv;
+			return UIActRedraw;
+		}
+		if (nEncIdx == 1)
+		{
+			int nv = (int) e.sUserMax + nDelta;
+			if (nv < (int) e.sUserMin) nv = (int) e.sUserMin;
+			if (nv > (int) e.sSysMax) nv = (int) e.sSysMax;
+			e.sUserMax = (s16) nv;
+			return UIActRedraw;
+		}
+		if (nEncIdx == 2)
+		{
+			if (!bHasPart) { e.ucPart = 0u; return UIActNone; }
+			int np = ((int) e.ucPart + (nDelta > 0 ? 1 : 4)) % 5;
+			e.ucPart = (u8) np;
+			return UIActRedraw;
+		}
+		if (nEncIdx == 3)
+		{
+			int nc = ((int) e.ucMidiCh + (nDelta > 0 ? 1 : 16)) % 17;
+			e.ucMidiCh = (u8) nc;
+			return UIActRedraw;
+		}
+		return UIActNone;
+	}
 
 	const TKnobDef *pCtx = GetCtxKnobs (State);
 	const TKnobDef *pK = pCtx ? pCtx : GetPageKnobs (State.Page);
@@ -5248,11 +6219,21 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		State.bHelpOpen = FALSE;
 		return UIActRedraw;
 	}
-	// Persistent top-right circular (?) Help button (x=756..799, y=0..43)
-	if (nY < 44 && nX >= 756)
+	// Persistent top-right circular (?) Help button (x=760..799, y=0..43)
+	if (nY < 44 && nX >= 760)
 	{
 		State.bHelpMode = !State.bHelpMode;
 		State.bHelpOpen = FALSE;
+		if (State.bHelpMode) State.bMidiLearnMode = FALSE;
+		return UIActRedraw;
+	}
+	// Persistent top-right circular (L) MIDI Learn button (x=726..759, y=0..43)
+	if (nY < 44 && nX >= 726)
+	{
+		State.bMidiLearnMode = !State.bMidiLearnMode;
+		State.bHelpMode = FALSE;
+		State.bHelpOpen = FALSE;
+		if (!State.bMidiLearnMode && State.Modal == ModalMidiLearn) State.Modal = ModalNone;
 		return UIActRedraw;
 	}
 	// Help Mode intercepts EVERY tap on any screen/tab/sub-tab/element
@@ -5267,6 +6248,70 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 	// Modal confirmation intercepts ALL touches!
 	if (State.Modal != ModalNone)
 	{
+		if (State.Modal == ModalMidiLearn)
+		{
+			TMidiLearnEntry &e = State.LearnEdit;
+			if (nY >= 94 && nY <= 128)
+			{
+				if (nX >= 288 && nX <= 392)
+				{
+					State.bLearnArmed = TRUE;
+					e.ucCC = 0xFFu;
+					State.nLearnLiveCCVal = -1;
+					return UIActRedraw;
+				}
+				if (nX >= 398 && nX <= 504) { e.ucMidiCh = (u8) ((e.ucMidiCh + 1u) % 17u); return UIActRedraw; }
+				if (nX >= 510 && nX <= 632)
+				{
+					boolean bHasPart = (e.ucTarget == MLT_SYNTH_PARAM || e.ucTarget == MLT_PART_VOL ||
+							    e.ucTarget == MLT_PART_PAN || e.ucTarget == MLT_PART_MUTE ||
+							    e.ucTarget == MLT_PART_SOLO || e.ucTarget == MLT_LIVE_CUT);
+					if (bHasPart) { e.ucPart = (u8) ((e.ucPart + 1u) % 5u); return UIActRedraw; }
+				}
+				if (nX >= 638 && nX <= 714) { e.sUserMin = e.sSysMin; e.sUserMax = e.sSysMax; return UIActRedraw; }
+			}
+			// MIN row (y = 214..246)
+			if (nY >= 214 && nY <= 246)
+			{
+				if (nX >= 146 && nX <= 184) { if (e.sUserMin > e.sSysMin) e.sUserMin--; return UIActRedraw; }
+				if (nX >= 604 && nX <= 642) { if (e.sUserMin < e.sUserMax) e.sUserMin++; return UIActRedraw; }
+				if (nX >= 192 && nX <= 596)
+				{
+					State.nLearnDragSlider = 0;
+					int span = (int) e.sSysMax - (int) e.sSysMin;
+					int nv = (int) e.sSysMin + (((int) nX - 192) * span) / 404;
+					if (nv < (int) e.sSysMin) nv = (int) e.sSysMin;
+					if (nv > (int) e.sUserMax) nv = (int) e.sUserMax;
+					e.sUserMin = (s16) nv;
+					return UIActRedraw;
+				}
+			}
+			// MAX row (y = 256..288)
+			if (nY >= 256 && nY <= 288)
+			{
+				if (nX >= 146 && nX <= 184) { if (e.sUserMax > e.sUserMin) e.sUserMax--; return UIActRedraw; }
+				if (nX >= 604 && nX <= 642) { if (e.sUserMax < e.sSysMax) e.sUserMax++; return UIActRedraw; }
+				if (nX >= 192 && nX <= 596)
+				{
+					State.nLearnDragSlider = 1;
+					int span = (int) e.sSysMax - (int) e.sSysMin;
+					int nv = (int) e.sSysMin + (((int) nX - 192) * span) / 404;
+					if (nv < (int) e.sUserMin) nv = (int) e.sUserMin;
+					if (nv > (int) e.sSysMax) nv = (int) e.sSysMax;
+					e.sUserMax = (s16) nv;
+					return UIActRedraw;
+				}
+			}
+			// Footer: CANCEL | ON/OFF | UNMAP | SAVE
+			if (nY >= 308 && nY <= 348)
+			{
+				if (nX >= 86 && nX <= 226)  return UIActModalCancel;
+				if (nX >= 238 && nX <= 378) { e.ucDisabled ^= 1u; return UIActRedraw; }
+				if (nX >= 390 && nX <= 530 && State.nLearnEditIdx >= 0) return UIActMidiLearnUnmap;
+				if (nX >= 542 && nX <= 714 && e.ucCC <= 127u) return UIActMidiLearnSave;
+			}
+			return UIActNone;
+		}
 			if (State.Modal == ModalKeyRange)
 		{
 			// Swipe area across 88-key piano keyboard (x=10..790, y=156..300)
@@ -5950,12 +6995,67 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		}
 		else if (State.Page == PageGlo)
 		{
-			if (nX >= 318 && nX <= 390) { State.nGloSub = 0; return UIActRedraw; }
-			if (nX >= 394 && nX <= 466) { State.nGloSub = 1; return UIActRedraw; }
-			if (nX >= 470 && nX <= 542) { State.nGloSub = 3; return UIActRedraw; }
-			if (nX >= 546 && nX <= 618) { State.nGloSub = 2; return UIActRedraw; }
+			if (nX >= 242 && nX <= 314) { State.nGloSub = 0; return UIActRedraw; }
+			if (nX >= 318 && nX <= 390) { State.nGloSub = 1; return UIActRedraw; }
+			if (nX >= 394 && nX <= 466) { State.nGloSub = 3; return UIActRedraw; }
+			if (nX >= 470 && nX <= 542) { State.nGloSub = 2; return UIActRedraw; }
+			if (nX >= 546 && nX <= 618) { State.nGloSub = 4; return UIActRedraw; }
 		}
 		return UIActNone;
+	}
+
+	// MIDI Learn Mode intercepts taps on learnable workspace/strip controls!
+	// Header (nY < 44) and bottom nav bar (nY >= 434) remain free for navigation.
+	if (State.bMidiLearnMode && nY >= 44 && nY < 434 && !(State.Page == PageGlo && State.nGloSub == 4 && nY < 374))
+	{
+		TMidiLearnEntry entry;
+		if (ResolveLearnTouch (State, nX, nY, entry))
+		{
+			int existing = -1;
+			if (State.pLearnActive)
+			{
+				existing = MidiLearnFindTarget (*State.pLearnActive, entry.ucTarget, entry.ucParam, entry.ucPart);
+				if (existing < 0)
+				{
+					boolean bPartScoped = (entry.ucTarget == MLT_SYNTH_PARAM || entry.ucTarget == MLT_PART_VOL ||
+							       entry.ucTarget == MLT_PART_PAN    || entry.ucTarget == MLT_PART_MUTE ||
+							       entry.ucTarget == MLT_PART_SOLO   || entry.ucTarget == MLT_LIVE_CUT);
+					if (bPartScoped)
+					{
+						u8 activePt = (u8) ((State.nActivePart & 3u) + 1u);
+						if (entry.ucPart == 0u)
+							existing = MidiLearnFindTarget (*State.pLearnActive, entry.ucTarget, entry.ucParam, activePt);
+						else if (entry.ucPart == activePt)
+							existing = MidiLearnFindTarget (*State.pLearnActive, entry.ucTarget, entry.ucParam, 0u);
+					}
+				}
+			}
+			if (existing >= 0)
+			{
+				State.LearnEdit = State.pLearnActive->Entries[existing];
+				State.nLearnEditIdx = existing;
+				State.bLearnArmed = FALSE;
+			}
+			else
+			{
+				State.LearnEdit = entry;
+				State.nLearnEditIdx = -1;
+				State.bLearnArmed = TRUE;
+			}
+			State.nLearnLiveCCVal = -1;
+			State.nLearnLiveMapped = (int) State.LearnEdit.sUserMin;
+			State.nLearnDragSlider = -1;
+			State.Modal = ModalMidiLearn;
+			return UIActRedraw;
+		}
+		// Let in-page sub-tab bars (y=44..82) navigate freely during Learn Mode
+		boolean bSubBar = (nY <= 82 && (State.Page == PageOsc || State.Page == PageFilt ||
+						State.Page == PageLfo || State.Page == PageArp ||
+						State.Page == PageSeq || (State.Page == PageGlo && State.nGloSub == 4)));
+		if (!bSubBar)
+		{
+			return UIActMidiLearnHint;
+		}
 	}
 
 	// Bottom navigation bar (15 tabs; re-tapping active tab cycles its sub-tabs)
@@ -6004,10 +7104,11 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 						}
 						break;
 					case PageGlo:
-						// Follow visual order: GLOBAL(0) -> MICRO(1) -> VEL(3) -> MIDI(2) -> GLOBAL(0)
+						// Follow visual order: GLOBAL(0) -> MICRO(1) -> VEL(3) -> MIDI(2) -> LEARN(4) -> GLOBAL(0)
 						if (State.nGloSub == 0u)      State.nGloSub = 1u;
 						else if (State.nGloSub == 1u) State.nGloSub = 3u;
 						else if (State.nGloSub == 3u) State.nGloSub = 2u;
+						else if (State.nGloSub == 2u) State.nGloSub = 4u;
 						else                          State.nGloSub = 0u;
 						break;
 					default:
@@ -6986,7 +8087,8 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 				State.nDragBarByte = fByte; State.nDragBarX = fX; State.nDragBarW = 162;
 				State.nDragBarMin = 0; State.nDragBarMax = fMax;
 				int nv = (((int) nX - fX) * fMax) / 162;
-				if (nv < 0) nv = 0; if (nv > fMax) nv = fMax;
+				if (nv < 0) nv = 0;
+				if (nv > fMax) nv = fMax;
 				State.Patch[fByte] = (u8) nv; outByte = fByte; outVal = nv;
 				return UIActParam;
 			}
@@ -7029,7 +8131,8 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 					State.nDragBarX = 380; State.nDragBarW = 280;
 					State.nDragBarMin = 0; State.nDragBarMax = 127;
 					int nv = (((int) nX - 380) * 127) / 280;
-					if (nv < 0) nv = 0; if (nv > 127) nv = 127;
+					if (nv < 0) nv = 0;
+					if (nv > 127) nv = 127;
 					State.Patch[byte] = (u8) nv;
 					outByte = (int) byte; outVal = nv;
 					return UIActParam;
@@ -7467,6 +8570,137 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 
 	if (State.Page == PageGlo)
 	{
+		if (State.nGloSub == 4)
+		{
+			// Toolbar (y = 48..76)
+			if (nY >= 48 && nY <= 76)
+			{
+				if (nX >= 10 && nX <= 136)  { State.nLearnSub = 0; return UIActRedraw; }
+				if (nX >= 144 && nX <= 274) { State.nLearnSub = 1; return UIActRedraw; }
+				if (nX >= 644 && nX <= 790) { State.bMidiLearnMode = !State.bMidiLearnMode; return UIActRedraw; }
+			}
+			const TMidiLearnSet *pAct = State.pLearnActive;
+			const TMidiLearnSet *pLib = State.pLearnLib;
+			if (State.nLearnSub == 0)
+			{
+				// MAPPINGS table rows (7 visible)
+				for (unsigned r = 0; r < 7; r++)
+				{
+					int ry = 108 + (int) r * 29;
+					if (nX >= 14 && nX <= 786 && (int) nY >= ry && (int) nY <= ry + 26)
+					{
+						unsigned idx = State.nLearnTop + r;
+						if (idx < MIDI_LEARN_MAX_ENTRIES && pAct && pAct->Entries[idx].ucUsed)
+						{
+							if (nX >= 716 && nX <= 784)
+							{
+								State.nLearnSel = idx;
+								outByte = (int) idx;
+								return UIActMidiLearnToggleRow;
+							}
+							if (State.nLearnSel == idx)
+							{
+								State.LearnEdit = pAct->Entries[idx];
+								State.nLearnEditIdx = (int) idx;
+								State.nLearnLiveCCVal = -1;
+								State.nLearnLiveMapped = (int) State.LearnEdit.sUserMin;
+								State.nLearnDragSlider = -1;
+								State.bLearnArmed = FALSE;
+								State.Modal = ModalMidiLearn;
+							}
+							else
+							{
+								State.nLearnSel = idx;
+							}
+							return UIActRedraw;
+						}
+					}
+				}
+				// Bottom actions (y = 320..358)
+				if (nY >= 320 && nY <= 358)
+				{
+					boolean bHasSel = (pAct && State.nLearnSel < MIDI_LEARN_MAX_ENTRIES && pAct->Entries[State.nLearnSel].ucUsed);
+					if (nX >= 10 && nX <= 54)    { State.nLearnTop = (State.nLearnTop >= 7u) ? State.nLearnTop - 7u : 0u; return UIActRedraw; }
+					if (nX >= 60 && nX <= 104)   { if (State.nLearnTop + 7u < MIDI_LEARN_MAX_ENTRIES) State.nLearnTop += 7u; return UIActRedraw; }
+					if (nX >= 110 && nX <= 192 && bHasSel)
+					{
+						outByte = (int) State.nLearnSel;
+						return UIActMidiLearnToggleRow;
+					}
+					if (nX >= 198 && nX <= 276 && bHasSel)
+					{
+						State.LearnEdit = pAct->Entries[State.nLearnSel];
+						State.nLearnEditIdx = (int) State.nLearnSel;
+						State.nLearnLiveCCVal = -1;
+						State.nLearnLiveMapped = (int) State.LearnEdit.sUserMin;
+						State.nLearnDragSlider = -1;
+						State.bLearnArmed = FALSE;
+						State.Modal = ModalMidiLearn;
+						return UIActRedraw;
+					}
+					if (nX >= 282 && nX <= 396 && bHasSel)
+					{
+						State.LearnEdit = pAct->Entries[State.nLearnSel];
+						State.LearnEdit.ucCC = 0xFFu;
+						State.nLearnEditIdx = (int) State.nLearnSel;
+						State.nLearnLiveCCVal = -1;
+						State.nLearnLiveMapped = (int) State.LearnEdit.sUserMin;
+						State.nLearnDragSlider = -1;
+						State.bLearnArmed = TRUE;
+						State.Modal = ModalMidiLearn;
+						return UIActRedraw;
+					}
+					if (nX >= 402 && nX <= 476 && bHasSel)
+					{
+						outByte = (int) State.nLearnSel;
+						return UIActMidiLearnDeleteRow;
+					}
+					if (nX >= 482 && nX <= 616 && pAct && pAct->ucCount > 0) return UIActMidiLearnClearAllAsk;
+					if (nX >= 622 && nX <= 790) { State.nLearnSub = 1; return UIActRedraw; }
+				}
+				return UIActNone;
+			}
+			// Sub-view 1: SETS (16-slot Librarian)
+			if (nY >= 88 && nY <= 114)
+			{
+				if (nX >= 18 && nX <= 236)  { State.nLearnLibPage = 0; return UIActRedraw; }
+				if (nX >= 244 && nX <= 462) { State.nLearnLibPage = 1; return UIActRedraw; }
+			}
+			unsigned base = (State.nLearnLibPage & 1u) * 8u;
+			for (unsigned r = 0; r < 8; r++)
+			{
+				int ry = 122 + (int) r * 28;
+				if (nX >= 18 && nX <= 464 && (int) nY >= ry && (int) nY <= ry + 25)
+				{
+					State.nLearnLibSlot = base + r;
+					return UIActRedraw;
+				}
+			}
+			unsigned sel = State.nLearnLibSlot % MIDI_LEARN_LIB_SLOTS;
+			if (nY >= 240 && nY <= 284)
+			{
+				outByte = (int) sel;
+				if (nX >= 494 && nX <= 584 && pLib && pLib[sel].ucUsed) return UIActMidiLearnSetLoad;
+				if (nX >= 591 && nX <= 681) return UIActMidiLearnSetSave;
+				if (nX >= 688 && nX <= 778)
+				{
+					State.RenameTarget = RenameLearnSet;
+					State.nRenameMaxLen = 16;
+					State.bRenameShift = TRUE;
+					CopyStr (State.RenameBuf, (pLib && pLib[sel].ucUsed) ? pLib[sel].szName : "", sizeof (State.RenameBuf));
+					State.Modal = ModalRename;
+					return UIActRedraw;
+				}
+			}
+			if (nY >= 296 && nY <= 340)
+			{
+				outByte = (int) sel;
+				if (nX >= 494 && nX <= 584 && pLib && pLib[sel].ucUsed) return UIActMidiLearnSetCopy;
+				if (nX >= 591 && nX <= 681 && State.bLearnHasClip) return UIActMidiLearnSetPaste;
+				if (nX >= 688 && nX <= 778 && pLib && pLib[sel].ucUsed) return UIActMidiLearnSetDeleteAsk;
+			}
+			return UIActNone;
+		}
 		if (State.nGloSub == 3)
 		{
 			// Finger drawing inside velocity graph
@@ -7584,10 +8818,11 @@ int CEssenceUI::HandleTouchDown (TUIState &State, unsigned nX, unsigned nY, int 
 		{
 			return UIActMidiSaverToggle;
 		}
-		// Row 2 right: SOFT THRU toggle pill
-		if (nY >= 134 && nY <= 170 && nX >= 564 && nX <= 784)
+		// Row 2 right: SEQ MIDI OUT & SOFT THRU toggle pills
+		if (nY >= 134 && nY <= 170)
 		{
-			return UIActSoftThruToggle;
+			if (nX >= 348 && nX <= 560) return UIActSeqMidiOutToggle;
+			if (nX >= 564 && nX <= 784) return UIActSoftThruToggle;
 		}
 		// Row 3: Digital output level slider (0..100%)
 		if (nY >= 174 && nY <= 214 && nX >= 170 && nX <= 705)
@@ -7739,6 +8974,27 @@ int CEssenceUI::HandleTouchMove (TUIState &State, unsigned nX, unsigned nY, int 
 		}
 		return UIActNone;
 	}
+	// Smooth continuous horizontal drag inside ModalMidiLearn MIN/MAX sliders!
+	if (State.Modal == ModalMidiLearn && State.nLearnDragSlider >= 0)
+	{
+		TMidiLearnEntry &e = State.LearnEdit;
+		int span = (int) e.sSysMax - (int) e.sSysMin;
+		if (span <= 0) span = 1;
+		int nv = (int) e.sSysMin + (((int) nX - 192) * span) / 404;
+		if (State.nLearnDragSlider == 0)
+		{
+			if (nv < (int) e.sSysMin) nv = (int) e.sSysMin;
+			if (nv > (int) e.sUserMax) nv = (int) e.sUserMax;
+			if ((s16) nv != e.sUserMin) { e.sUserMin = (s16) nv; return UIActRedraw; }
+		}
+		else
+		{
+			if (nv < (int) e.sUserMin) nv = (int) e.sUserMin;
+			if (nv > (int) e.sSysMax) nv = (int) e.sSysMax;
+			if ((s16) nv != e.sUserMax) { e.sUserMax = (s16) nv; return UIActRedraw; }
+		}
+		return UIActNone;
+	}
 	// Smooth continuous horizontal drag inside ModalPickPan bar!
 	if (State.Modal == ModalPickPan && nY >= 230 && nY <= 298 && nX >= 56 && nX <= 744)
 	{
@@ -7846,4 +9102,5 @@ void CEssenceUI::HandleTouchUp (TUIState &State)
 	State.nSeqDragSlider = -1;
 	State.nDrumDragSlider = -1;
 	State.bSeqTimingDragBPM = FALSE;
+	State.nLearnDragSlider = -1;
 }

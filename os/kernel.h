@@ -112,6 +112,7 @@ public:
 	volatile int		 m_nCoreVoices[PERF_PARTS];
 	volatile unsigned	 m_nCorePeakL[PERF_PARTS];
 	volatile unsigned	 m_nCorePeakR[PERF_PARTS];
+	volatile unsigned	 m_nCorePolyLimitHold[PERF_PARTS];
 	volatile u64		 m_nMasterFPCR;
 
 private:
@@ -123,6 +124,8 @@ private:
 	TPartEvt		 m_EvtQ[PERF_PARTS][EVT_QUEUE_SIZE];
 	volatile unsigned	 m_nQHead[PERF_PARTS];
 	volatile unsigned	 m_nQTail[PERF_PARTS];
+	unsigned		 m_nShedCooldown[PERF_PARTS];
+	unsigned		 m_nCalmBlocks[PERF_PARTS];
 };
 
 class CInfeKtI2S
@@ -134,6 +137,7 @@ public:
 
 	boolean Start (void);
 	void StopCleanAligned (void);
+	boolean HardwareResync (void);
 	unsigned GetAndResetPeakL (void);
 	unsigned GetAndResetPeakR (void);
 	void SetTDMShift (unsigned nShift) { m_nTDMShift = nShift & 7u; }
@@ -147,6 +151,7 @@ public:
 	unsigned GetCPUPercent (void) const { return m_nCPUPercent; }
 
 private:
+	void InitPCMHardware (void);
 	unsigned GetChunk (u32 *pBuffer, unsigned nChunkSize);
 	static unsigned TXCompletedHandler (boolean bStatus, u32 *pBuffer,
 					    unsigned nChunkSize, void *pParam);
@@ -225,6 +230,12 @@ public:
 	void SendPartMIDI (unsigned nPart, u8 ucStatus, u8 ucData1, u8 ucData2);
 	void BroadcastAllNotesOff (void);
 	void SendDINMIDIMsg (u8 ucStatus, u8 ucD1, u8 ucD2);
+	void SendUSBMIDIMsg (u8 ucStatus, u8 ucD1, u8 ucD2);
+	void SendSeqExtMIDI (u8 ucStatus, u8 ucD1, u8 ucD2, boolean bLogMon = TRUE);
+	boolean IsSeqMidiOut (void) const { return m_bSeqMidiOut; }
+	u8 GetPartOutMIDICh (unsigned nPart) const;
+	static void DrumMIDIOutStub (void *pArg, unsigned nIns, u8 ucAccent);
+	void FlushPendingDrumNoteOffs (void);
 	void WakeScreen (void);
 
 private:
@@ -235,6 +246,7 @@ private:
 	void PollDINMIDI (void);
 	void PollUSBMIDI (void);
 	void DrainUSBMIDI (void);
+	void FlushUSBMIDIOut (void);
 	void HandleMIDIByte (u8 ucByte);
 	void HandleMIDIMessage (u8 ucStatus, u8 ucData1, u8 ucData2, const char *pSource);
 	void SendDINMIDINote (boolean bOn, u8 ucNote, u8 ucVelocity);
@@ -278,6 +290,11 @@ private:
 	void ApplyVelCurve (unsigned nIdx);
 	boolean LoadVelCurvesFromSD (void);
 	boolean SaveVelCurvesToSD (void);
+	boolean LoadMidiLearnFromSD (void);
+	boolean SaveMidiLearnToSD (void);
+	boolean ApplyMidiLearnCC (u8 ucCh, u8 ucCC, u8 ucVal);
+	void ApplyMidiLearnTarget (const TMidiLearnEntry &e, int nMapped);
+	int GetMidiLearnCurrentValue (const TMidiLearnEntry &e) const;
 	void ApplyMicroTuning (void);
 	boolean LoadSCLFromUSB (void);
 	void RecordMidiMonEvent (u8 ucStatus, u8 ucData1, u8 ucData2, u8 ucLen, u8 ucSource);
@@ -348,6 +365,9 @@ private:
 
 	boolean			m_bMatrixState[4][4];
 	boolean			m_bUIChanged;
+	boolean			m_bMidiMonDirty;
+	unsigned		m_nLastMidiMonDrawUs;
+	boolean			m_bInUITick;
 
 	u8			m_ucRunningStatus;
 	u8			m_ucMIDIBuf[2];
@@ -375,6 +395,13 @@ private:
 	unsigned		m_nKeyLedLevel;
 	boolean			m_bOutCopy4x;
 	boolean			m_bSoftThru;
+	boolean			m_bSeqMidiOut;
+	boolean			m_bUSBMIDIOutOK;
+	u8			m_USBMIDITxBuf[256];
+	unsigned		m_nUSBMIDITxLen;
+	unsigned		m_nDrumNoteOffUs[DR_NI];
+	boolean			m_bMidiClkOutRunning;
+	unsigned		m_nMidiClkOutAccUs;
 	boolean			m_bMidiPreventSaver;
 	TUILang			m_Lang;
 	volatile boolean	m_bRequestReboot;
@@ -430,6 +457,16 @@ private:
 	unsigned		m_nTapCount;
 	unsigned		m_nLastTransportUs;
 	boolean			m_bInTransportPump;
+	TMidiLearnSet		m_LearnActive;
+	TMidiLearnSet		*m_pLearnLib;
+	TMidiLearnSet		m_LearnClipboard;
+	boolean			m_bLearnHasClip;
+	unsigned		m_nLearnActiveSlot;
+	boolean			m_bLearnUIDirty;
+	unsigned		m_nLastLearnDrawUs;
+	boolean			m_bLearnRstFxPrev;
+	boolean			m_bPrevLearnMode;
+	unsigned		m_nLearnFlashRemUs;
 
 	static CKernel		*s_pThis;
 };

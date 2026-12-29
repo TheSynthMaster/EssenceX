@@ -10,6 +10,7 @@
 #include "seq.h"
 #include "drums.h"
 #include "song.h"
+#include "midi_learn.h"
 #include "i18n.h"
 
 enum TUIPage
@@ -64,7 +65,10 @@ enum TModalType
 	ModalDrumStep,
 	ModalSeqTiming,
 	ModalSongRow,
-	ModalSongPatPicker
+	ModalSongPatPicker,
+	ModalMidiLearn,
+	ModalClearLearnAll,
+	ModalDeleteLearnSet
 };
 
 enum TRenameTarget
@@ -74,7 +78,8 @@ enum TRenameTarget
 	RenamePerf,
 	RenameVelCurve,
 	RenameSeqLib,
-	RenameSong
+	RenameSong,
+	RenameLearnSet
 };
 
 struct TKnobDef
@@ -171,6 +176,7 @@ struct TUIState
 	unsigned	nPeakR;
 	boolean		bUSBMIDIOK;
 	boolean		bSoftThru;
+	boolean		bSeqMidiOut;
 	boolean		bMidiPreventSaver;
 	boolean		bUSBDriveOK;
 	boolean		bMIDIActivity;
@@ -306,6 +312,8 @@ struct TUIState
 	boolean		bDragBacklight;	// TRUE while dragging BACKLIGHT slider on GLO
 	TUILang		Lang;		// UI language (EN/FR/ITA/DE/ES)
 	TPerfPartUI	Parts[4];
+	boolean		bPartPolyLimit[4];	// TRUE while part is hitting CPU/polyphony safeguard
+	boolean		bPolyBlinkOn;		// fast (~7.7 Hz) blink phase for MULTI red border alert
 
 	// Sequencer snapshot & Shared Librarian (MELODIC | DRUM) + Drum Engine + Song Arranger
 	CArpSequencer	*pSeq;
@@ -347,6 +355,27 @@ struct TUIState
 	const TSeqLibEntry *pSeqLib;		// owned by CKernel (SEQ_LIB_TOTAL_COUNT entries)
 	const TDrumPattern *pDrumLib;		// owned by CKernel (DR_LIB_TOTAL_COUNT entries)
 	const TSong        *pSongLib;		// owned by CKernel (SONG_LIB_COUNT entries)
+
+	// MIDI Learn Mode & GLO -> LEARN / Librarian state
+	boolean              bMidiLearnMode;	// TRUE when header (L) icon is active
+	boolean              bLearnFlashActive;	// TRUE during initial flash when Learn turns ON
+	boolean              bLearnFlashOn;	// flash phase toggle
+	boolean              bLearnArmed;	// TRUE when ModalMidiLearn is listening for a new/replacement CC
+	s16                  nLearnRowVal[MIDI_LEARN_MAX_ENTRIES]; // live values for MAPPINGS mini-sliders
+	unsigned             nLearnSub;		// 0 = MAPPINGS, 1 = SETS (Librarian)
+	unsigned             nLearnSel;		// selected mapping index (0..31)
+	unsigned             nLearnTop;		// scroll top in MAPPINGS (0, 7, 14, ...)
+	unsigned             nLearnLibSlot;	// selected Librarian slot (0..15)
+	unsigned             nLearnLibPage;	// 0 = slots 1-8, 1 = slots 9-16
+	unsigned             nLearnActiveSlot;	// currently loaded Librarian slot (0..15)
+	boolean              bLearnHasClip;	// TRUE if a set is in the copy clipboard
+	int                  nLearnEditIdx;	// -1 = new/upsert, 0..31 = editing existing row
+	TMidiLearnEntry      LearnEdit;		// working entry inside ModalMidiLearn
+	int                  nLearnLiveCCVal;	// -1 = none yet, 0..127 last received CC value
+	int                  nLearnLiveMapped;	// last mapped value in [sUserMin..sUserMax]
+	int                  nLearnDragSlider;	// -1 = none, 0 = MIN slider, 1 = MAX slider
+	const TMidiLearnSet *pLearnActive;	// read-only ptr to CKernel::m_LearnActive
+	const TMidiLearnSet *pLearnLib;		// read-only ptr to CKernel::m_LearnLib[16]
 };
 
 // Action codes returned by HandleTouchDown / HandleTouchMove / HandleEncoder
@@ -475,7 +504,19 @@ enum TUIAction
 	UIActLiveResetFX = 120,
 	UIActLiveTapTempo = 121,
 	UIActLiveNudgeStart = 122,
-	UIActLiveTranspose = 123
+	UIActLiveTranspose = 123,
+	UIActSeqMidiOutToggle = 124,
+	UIActMidiLearnSave = 125,
+	UIActMidiLearnUnmap = 126,
+	UIActMidiLearnDeleteRow = 127,
+	UIActMidiLearnClearAllAsk = 128,
+	UIActMidiLearnSetLoad = 129,
+	UIActMidiLearnSetSave = 130,
+	UIActMidiLearnSetCopy = 131,
+	UIActMidiLearnSetPaste = 132,
+	UIActMidiLearnSetDeleteAsk = 133,
+	UIActMidiLearnHint = 134,
+	UIActMidiLearnToggleRow = 135
 };
 
 class CEssenceUI
@@ -535,6 +576,10 @@ private:
 	void DrawArpPage (const TUIState &State);
 	void DrawSeqPage (const TUIState &State);
 	void DrawGloPage (const TUIState &State);
+	void DrawGloLearnPage (const TUIState &State);
+	void DrawMidiLearnModal (const TUIState &State);
+	void DrawLearnMappedOverlay (const TUIState &State);
+	boolean ResolveLearnTouch (TUIState &State, unsigned nX, unsigned nY, TMidiLearnEntry &outEntry);
 	void DrawCreditsPage (const TUIState &State);
 
 	void GetStripItem (const TUIState &State, unsigned idx,

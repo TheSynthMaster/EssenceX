@@ -11,15 +11,17 @@
 #include <circle/synchronize.h>
 #include <circle/util.h>
 #include <circle/types.h>
+#include <assert.h>
 
 extern "C" {
 #include "init_patch.h"
+extern const unsigned sy_synth_size;
 }
 #include "banks_data.h"
 
 #define ENGINE_RATE	48000
 #define I2S_RATE	192000
-#define CHUNK_SIZE	2048	// 5.33 ms DMA headroom (2 x SY_BLOCK) prevents UI redraw underruns/DAC desync
+#define CHUNK_SIZE	4096	// 10.67 ms DMA headroom (4 x SY_BLOCK) prevents UI redraw underruns/DAC desync
 
 extern "C" {
 struct TUSBMIDIDiag
@@ -59,9 +61,9 @@ static const unsigned s_ColGPIO[4] = {  5,  6, 13, 26 };
 
 CPerfWorkers::CPerfWorkers (CMemorySystem *pMemorySystem)
 :	CMultiCoreSupport (pMemorySystem),
+	m_nMasterFPCR (0),
 	m_nJobSeq (0),
-	m_bStop (FALSE),
-	m_nMasterFPCR (0)
+	m_bStop (FALSE)
 {
 	for (unsigned p = 0; p < PERF_PARTS; p++)
 	{
@@ -80,10 +82,13 @@ CPerfWorkers::CPerfWorkers (CMemorySystem *pMemorySystem)
 		m_nCoreVoices[p] = 0;
 		m_nCorePeakL[p] = 0;
 		m_nCorePeakR[p] = 0;
+		m_nCorePolyLimitHold[p] = 0;
 		m_nDoneSeq[p] = 0;
 		m_bWorkerReady[p] = FALSE;
 		m_nQHead[p] = 0;
 		m_nQTail[p] = 0;
+		m_nShedCooldown[p] = 0;
+		m_nCalmBlocks[p] = 0;
 		for (unsigned i = 0; i < SY_BLOCK; i++)
 		{
 			m_PartL[p][i] = 0.0f;
@@ -94,9 +99,12 @@ CPerfWorkers::CPerfWorkers (CMemorySystem *pMemorySystem)
 
 boolean CPerfWorkers::InitPart (unsigned nPart)
 {
+	assert (sizeof (sy_synth) == sy_synth_size);
+	if (sizeof (sy_synth) != sy_synth_size) return FALSE;
 	if (nPart >= PERF_PARTS || m_pSynth[nPart] == 0) return FALSE;
 	sy_init (m_pSynth[nPart], (float) ENGINE_RATE);
 	m_pSynth[nPart]->channel = -1; // OMNI inside InfeKt; EssenceX performs per-part MIDI channel filtering
+	sy_start_budget = 4; // Spread simultaneous chord onsets smoothly across 2.67 ms blocks
 	return TRUE;
 }
 
@@ -158,6 +166,9 @@ void CPerfWorkers::DrainEvents (unsigned nPart)
 		memcpy (LocalPatch, m_PendingPatchData[nPart], 256);
 		__atomic_store_n (&m_bPendingPatch[nPart], FALSE, __ATOMIC_RELEASE);
 		sy_load_patch (pS, LocalPatch);
+		pS->max_voices = SY_MAX_VOICES;
+		m_nCalmBlocks[nPart] = 0;
+		m_nCorePolyLimitHold[nPart] = 0;
 	}
 
 	unsigned t = __atomic_load_n (&m_nQTail[nPart], __ATOMIC_RELAXED);
@@ -206,6 +217,7 @@ void CPerfWorkers::RenderPart (unsigned nPart)
 		m_nCoreVoices[nPart] = 0;
 		m_nCorePeakL[nPart] = 0;
 		m_nCorePeakR[nPart] = 0;
+		m_nCorePolyLimitHold[nPart] = 0;
 		return;
 	}
 
@@ -233,7 +245,54 @@ void CPerfWorkers::RenderPart (unsigned nPart)
 	unsigned pct = (dt * 100u) / 2667u;
 	if (pct > 199) pct = 199;
 	m_nCoreCPU[nPart] = (m_nCoreCPU[nPart] * 3u + pct) >> 2;
-	m_nCoreVoices[nPart] = sy_voices_active (m_pSynth[nPart]);
+
+	// Proactive per-core CPU governor: smoothly fade quietest release tails / voices
+	// and clamp max_voices before a core can overrun a DMA chunk
+	int nActV = sy_voices_active (m_pSynth[nPart]);
+	if (m_nCorePolyLimitHold[nPart] > 0u)
+	{
+		m_nCorePolyLimitHold[nPart]--;
+	}
+	if (m_nShedCooldown[nPart] > 0u)
+	{
+		m_nShedCooldown[nPart]--;
+	}
+	boolean bEmergency = (pct >= 93u);
+	boolean bNormal    = (m_nShedCooldown[nPart] == 0u && (pct >= 82u || m_nCoreCPU[nPart] >= 77u));
+	if (bEmergency || bNormal)
+	{
+		int nShed = bEmergency ? 3 : 2;
+		int nFadeBlocks = bEmergency ? 1 : 3;
+		int k = sy_shed (m_pSynth[nPart], nShed, nFadeBlocks);
+		int nNewCap = nActV - (k > 0 ? k : 1);
+		if (nNewCap < 6) nNewCap = 6;
+		if (m_pSynth[nPart]->max_voices > nNewCap)
+			m_pSynth[nPart]->max_voices = nNewCap;
+		m_nShedCooldown[nPart] = (unsigned) nFadeBlocks;
+		m_nCalmBlocks[nPart] = 0u;
+		m_nCorePolyLimitHold[nPart] = 150u; // ~400 ms visible alert hold
+	}
+	else if (pct < 66u && m_nCoreCPU[nPart] < 66u)
+	{
+		if (m_pSynth[nPart]->max_voices < SY_MAX_VOICES)
+		{
+			m_nCalmBlocks[nPart]++;
+			if (m_nCalmBlocks[nPart] >= 12u)
+			{
+				m_nCalmBlocks[nPart] = 0u;
+				m_pSynth[nPart]->max_voices++;
+			}
+		}
+	}
+	else
+	{
+		m_nCalmBlocks[nPart] = 0u;
+	}
+	if (m_pSynth[nPart]->max_voices < SY_MAX_VOICES && nActV >= m_pSynth[nPart]->max_voices)
+	{
+		m_nCorePolyLimitHold[nPart] = 150u;
+	}
+	m_nCoreVoices[nPart] = nActV;
 }
 
 void CPerfWorkers::Run (unsigned nCore)
@@ -299,6 +358,8 @@ void CPerfWorkers::StopWorkers (void)
 
 #define PCM_CS_A_STBY		(1u << 25)
 #define PCM_CS_A_TXE		(1u << 21)
+#define PCM_CS_A_RXERR		(1u << 16)
+#define PCM_CS_A_TXERR		(1u << 15)
 #define PCM_CS_A_DMAEN		(1u << 9)
 #define PCM_CS_A_RXCLR		(1u << 4)
 #define PCM_CS_A_TXCLR		(1u << 3)
@@ -333,6 +394,25 @@ static void StopPCMClockGraceful (void)
 		}
 	}
 	PeripheralExit ();
+}
+
+static inline float SoftClipMaster (float x)
+{
+	// Guard against NaN before 24-bit PCM conversion
+	if (!(x == x)) return 0.0f;
+	// Transparent 1:1 below +-0.85, C1-continuous soft knee asymptotically approaching +-1.0
+	const float kKnee = 0.85f;
+	if (x > kKnee)
+	{
+		float d = (x - kKnee) / (1.0f - kKnee);
+		return kKnee + (1.0f - kKnee) * (d / (1.0f + d));
+	}
+	if (x < -kKnee)
+	{
+		float d = (-x - kKnee) / (1.0f - kKnee);
+		return -kKnee - (1.0f - kKnee) * (d / (1.0f + d));
+	}
+	return x;
 }
 
 static inline float LiveFastExp (float x)
@@ -413,20 +493,25 @@ CInfeKtI2S::CInfeKtI2S (CInterruptSystem *pInterrupt, CPerfWorkers *pWorkers,
 	if (m_pSpaceBufL) memset (m_pSpaceBufL, 0, sizeof (float) * 65536);
 	if (m_pSpaceBufR) memset (m_pSpaceBufR, 0, sizeof (float) * 65536);
 
+	m_PCMCLKPin.AssignPin (18);
+	m_PCMFSPin.AssignPin (19);
+	m_PCMDOUTPin.AssignPin (21);
+	InitPCMHardware ();
+}
+
+void CInfeKtI2S::InitPCMHardware (void)
+{
 	// Keep PCM clock at 0 Hz while configuring GPIO mux and BCM2837 PCM registers
 	StopPCMClockGraceful ();
 
-	m_PCMCLKPin.AssignPin (18);
 	m_PCMCLKPin.SetMode (GPIOModeAlternateFunction0);
-	m_PCMFSPin.AssignPin (19);
 	m_PCMFSPin.SetMode (GPIOModeAlternateFunction0);
-	m_PCMDOUTPin.AssignPin (21);
 	m_PCMDOUTPin.SetMode (GPIOModeAlternateFunction0);
 
 	PeripheralEntry ();
 	write32 (ARM_PCM_CS_A, 0);
 	CTimer::Get ()->usDelay (10);
-	write32 (ARM_PCM_CS_A, PCM_CS_A_TXCLR | PCM_CS_A_RXCLR);
+	write32 (ARM_PCM_CS_A, PCM_CS_A_TXCLR | PCM_CS_A_RXCLR | PCM_CS_A_TXERR | PCM_CS_A_RXERR);
 	CTimer::Get ()->usDelay (10);
 	write32 (ARM_PCM_TXC_A,   PCM_TXC_A_CH1WEX | PCM_TXC_A_CH1EN | (1u << PCM_TXC_A_CH1POS_SHIFT)
 				| PCM_TXC_A_CH2WEX | PCM_TXC_A_CH2EN | (33u << PCM_TXC_A_CH2POS_SHIFT));
@@ -485,7 +570,36 @@ boolean CInfeKtI2S::Start (void)
 	}
 
 	// Start PCM clock LAST: first FS edge and word[0] launch locked in hardware
-	return m_Clock.Start (nDivI, nDivF, nMASH);
+	boolean bStarted = m_Clock.Start (nDivI, nDivF, nMASH);
+	PeripheralEntry ();
+	write32 (ARM_PCM_CS_A, (read32 (ARM_PCM_CS_A) & ~(PCM_CS_A_TXCLR | PCM_CS_A_RXCLR)) | PCM_CS_A_TXERR | PCM_CS_A_RXERR);
+	PeripheralExit ();
+	return bStarted;
+}
+
+boolean CInfeKtI2S::HardwareResync (void)
+{
+	float fSavedGain = m_fOutGain;
+	m_fOutGain = 0.0f;
+	if (m_TXBuffers.IsActive ())
+	{
+		m_TXBuffers.Cancel ();
+		unsigned t0 = CTimer::GetClockTicks ();
+		while (m_TXBuffers.IsActive () && (CTimer::GetClockTicks () - t0) < 100000u)
+		{
+		}
+		if (m_TXBuffers.IsActive ())
+		{
+			// Safety abort: never call Start() if DMA did not reach StateIdle
+			m_fOutGain = fSavedGain;
+			return FALSE;
+		}
+	}
+	StopCleanAligned ();
+	m_nBlockPos = SY_BLOCK;
+	InitPCMHardware ();
+	m_fOutGain = fSavedGain;
+	return Start ();
 }
 
 void CInfeKtI2S::StopCleanAligned (void)
@@ -494,7 +608,7 @@ void CInfeKtI2S::StopCleanAligned (void)
 	{
 		m_TXBuffers.Cancel ();
 		unsigned t0 = CTimer::GetClockTicks ();
-		while (m_TXBuffers.IsActive () && (CTimer::GetClockTicks () - t0) < 30000u)
+		while (m_TXBuffers.IsActive () && (CTimer::GetClockTicks () - t0) < 60000u)
 		{
 			// Wait for current 2048-word (256 x 4 frames) DMA chunk to finish cleanly
 		}
@@ -800,10 +914,8 @@ unsigned CInfeKtI2S::GetChunk (u32 *pBuffer, unsigned nChunkSize)
 			if (fAL > fMaxL) fMaxL = fAL;
 			if (fAR > fMaxR) fMaxR = fAR;
 
-			if (fL >  1.0f) fL =  1.0f;
-			if (fL < -1.0f) fL = -1.0f;
-			if (fR >  1.0f) fR =  1.0f;
-			if (fR < -1.0f) fR = -1.0f;
+			fL = SoftClipMaster (fL);
+			fR = SoftClipMaster (fR);
 
 			*pBuffer++ = (u32) (s32) (fL * fScale);
 			*pBuffer++ = (u32) (s32) (fR * fScale);
@@ -887,6 +999,39 @@ static const char *GetBankPatchName (unsigned nBank, unsigned nIdx, char *pBuf)
 	return pBuf[0] ? pBuf : "Init";
 }
 
+static const u8 s_GMDrumNotes[DR_NI] = { 36, 38, 45, 47, 50, 37, 39, 42, 46, 49, 56 };
+static const u8 s_DrumAccVel[3]      = { 72, 100, 127 };
+
+void CKernel::DrumMIDIOutStub (void *pArg, unsigned nIns, u8 ucAccent)
+{
+	CKernel *pK = (CKernel *) pArg;
+	if (!pK || nIns >= DR_NI) return;
+	u8 note = s_GMDrumNotes[nIns];
+	if (pK->m_nDrumNoteOffUs[nIns] > 0u)
+		pK->SendSeqExtMIDI (0x89u, note, 0u, TRUE);
+	pK->SendSeqExtMIDI (0x99u, note, s_DrumAccVel[ucAccent % 3u], TRUE);
+	pK->m_nDrumNoteOffUs[nIns] = 35000u; // 35 ms clean drum gate
+}
+
+void CKernel::FlushPendingDrumNoteOffs (void)
+{
+	for (unsigned i = 0; i < DR_NI; i++)
+	{
+		if (m_nDrumNoteOffUs[i] > 0u)
+		{
+			m_nDrumNoteOffUs[i] = 0u;
+			SendSeqExtMIDI (0x89u, s_GMDrumNotes[i], 0u, TRUE);
+		}
+	}
+}
+
+u8 CKernel::GetPartOutMIDICh (unsigned nPart) const
+{
+	nPart &= 3u;
+	u8 ch = m_UIState.Parts[nPart].ucMIDICh;
+	return (ch > 0u && ch <= 16u) ? (u8) ((ch - 1u) & 0x0Fu) : (u8) nPart;
+}
+
 static void SeqMIDIOutStub (void *pArg, u8 ucStatus, u8 ucD1, u8 ucD2, boolean bAllOff)
 {
 	CKernel::TSeqOutCtx *pCtx = (CKernel::TSeqOutCtx *) pArg;
@@ -895,12 +1040,17 @@ static void SeqMIDIOutStub (void *pArg, u8 ucStatus, u8 ucD1, u8 ucD2, boolean b
 	if (bAllOff)
 	{
 		pK->BroadcastAllNotesOff ();
-		pK->SendDINMIDIMsg (0xB0, 0x7B, 0x00); // CC 123 All Notes Off on DIN MIDI OUT
+		if (pK->IsSeqMidiOut ())
+		{
+			u8 ch = pK->GetPartOutMIDICh (pCtx->nPart);
+			pK->SendSeqExtMIDI ((u8) (0xB0u | ch), 0x7Bu, 0x00u, FALSE);
+		}
 	}
 	else
 	{
 		pK->SendPartMIDI (pCtx->nPart, ucStatus, ucD1, ucD2);
-		pK->SendDINMIDIMsg ((u8) ((ucStatus & 0xF0u) | (pCtx->nPart & 0x0Fu)), (u8) (ucD1 & 0x7Fu), ucD2);
+		u8 ch = pK->GetPartOutMIDICh (pCtx->nPart);
+		pK->SendSeqExtMIDI ((u8) ((ucStatus & 0xF0u) | ch), (u8) (ucD1 & 0x7Fu), ucD2, TRUE);
 	}
 }
 
@@ -925,8 +1075,12 @@ CKernel::CKernel (void)
 	m_Workers (CMemorySystem::Get ()),
 	m_pSound (0),
 	m_UI (&m_Graphics),
+	m_I2C (1, TRUE, 0),
 	m_bI2COK (FALSE),
 	m_bUIChanged (TRUE),
+	m_bMidiMonDirty (FALSE),
+	m_nLastMidiMonDrawUs (0),
+	m_bInUITick (FALSE),
 	m_ucRunningStatus (0),
 	m_nMIDIBufIdx (0),
 	m_nMIDILedTicks (0),
@@ -935,13 +1089,6 @@ CKernel::CKernel (void)
 	m_bTouchAvailable (FALSE),
 	m_bScreenBlanked (FALSE),
 	m_nIdleMs (0),
-	m_bHasSongClip (FALSE),
-	m_nRollFingerID (-1),
-	m_nFillFingerID (-1),
-	m_nNudgeFingerID (-1),
-	m_nTapCount (0),
-	m_nLastTransportUs (0),
-	m_bInTransportPump (FALSE),
 	m_nScreenSaverMin (5),
 	m_nModalTimeoutDs (20),
 	m_nMasterTuneIdx (2),	// 440 Hz default
@@ -955,6 +1102,11 @@ CKernel::CKernel (void)
 	m_nKeyLedLevel (1),	// 0 = OFF (HIGH), 1 = ON (LOW) — active-LOW verified!
 	m_bOutCopy4x (FALSE),
 	m_bSoftThru (TRUE),
+	m_bSeqMidiOut (FALSE),
+	m_bUSBMIDIOutOK (FALSE),
+	m_nUSBMIDITxLen (0),
+	m_bMidiClkOutRunning (FALSE),
+	m_nMidiClkOutAccUs (0),
 	m_bMidiPreventSaver (TRUE),
 	m_Lang (LangEN),
 	m_bRequestReboot (FALSE),
@@ -978,7 +1130,21 @@ CKernel::CKernel (void)
 	m_PendingPasteType (EE_NONE),
 	m_PendingPasteIdx (0),
 	m_bClipHasPartMeta (FALSE),
-	m_I2C (1, TRUE, 0)
+	m_bHasSongClip (FALSE),
+	m_nRollFingerID (-1),
+	m_nFillFingerID (-1),
+	m_nNudgeFingerID (-1),
+	m_nTapCount (0),
+	m_nLastTransportUs (0),
+	m_bInTransportPump (FALSE),
+	m_pLearnLib (0),
+	m_bLearnHasClip (FALSE),
+	m_nLearnActiveSlot (0),
+	m_bLearnUIDirty (FALSE),
+	m_nLastLearnDrawUs (0),
+	m_bLearnRstFxPrev (FALSE),
+	m_bPrevLearnMode (FALSE),
+	m_nLearnFlashRemUs (0)
 {
 	s_pThis = this;
 	memset (&m_UIState, 0, sizeof (m_UIState));
@@ -1102,7 +1268,24 @@ CKernel::CKernel (void)
 	m_UIState.DrumCurName[19] = '\0';
 	m_UIState.pSeqLib = m_pSeqLib;
 	m_UIState.pDrumLib = m_pDrumLib;
+	memset (&m_LearnActive, 0, sizeof (m_LearnActive));
+	memset (&m_LearnClipboard, 0, sizeof (m_LearnClipboard));
+	m_pLearnLib = new TMidiLearnSet[MIDI_LEARN_LIB_SLOTS];
+	MidiLearnInitLibrary (m_pLearnLib);
+	m_LearnActive = m_pLearnLib[0];
+	m_UIState.pLearnActive = &m_LearnActive;
+	m_UIState.pLearnLib = m_pLearnLib;
+	m_UIState.nLearnEditIdx = -1;
+	m_UIState.nLearnLiveCCVal = -1;
+	m_UIState.nLearnDragSlider = -1;
+	m_UIState.bLearnFlashActive = FALSE;
+	m_UIState.bLearnFlashOn = FALSE;
+	m_UIState.bLearnArmed = FALSE;
+	memset (m_UIState.nLearnRowVal, 0, sizeof (m_UIState.nLearnRowVal));
 	m_UI.SetTickCallback (UITickStub, this);
+	for (unsigned i = 0; i < DR_NI; i++) m_nDrumNoteOffUs[i] = 0u;
+	m_Drums.SetMIDIOutCallback (DrumMIDIOutStub, this);
+	m_UIState.bSeqMidiOut = m_bSeqMidiOut;
 	for (unsigned p = 0; p < PERF_PARTS; p++)
 	{
 		m_SeqOutCtx[p].pKernel = this;
@@ -1146,6 +1329,8 @@ CKernel::~CKernel (void)
 	m_pBanks = 0;
 	delete[] m_pPerfs;
 	m_pPerfs = 0;
+	delete[] m_pLearnLib;
+	m_pLearnLib = 0;
 	s_pAllBanks = 0;
 	s_pBankUsed = 0;
 	for (unsigned p = 0; p < PERF_PARTS; p++)
@@ -1583,7 +1768,7 @@ boolean CKernel::LoadPrefsFromSD (void)
 		return FALSE;
 	}
 
-	u8 buf[23];
+	u8 buf[24];
 	unsigned nr = FS.FileRead (h, buf, sizeof (buf));
 	FS.FileClose (h);
 	FS.UnMount ();
@@ -1594,6 +1779,11 @@ boolean CKernel::LoadPrefsFromSD (void)
 	{
 		m_bSoftThru = (buf[16] != 0) ? TRUE : FALSE;
 		m_UIState.bSoftThru = m_bSoftThru;
+	}
+	if (nr >= 24 && buf[8] >= 10)
+	{
+		m_bSeqMidiOut = (buf[23] != 0) ? TRUE : FALSE;
+		m_UIState.bSeqMidiOut = m_bSeqMidiOut;
 	}
 	if (nr >= 18 && buf[8] >= 6)
 	{
@@ -1616,6 +1806,7 @@ boolean CKernel::LoadPrefsFromSD (void)
 		if (buf[21] < 12u) { m_nMicroRoot = (unsigned) buf[21]; m_UIState.nMicroRoot = m_nMicroRoot; }
 	}
 	LoadVelCurvesFromSD ();
+	LoadMidiLearnFromSD ();
 	if (nr >= 23 && buf[8] >= 9 && buf[22] < 10u)
 	{
 		m_UIState.nVelCurveIdx = (unsigned) buf[22];
@@ -1675,10 +1866,15 @@ void CKernel::ApplyBacklight (unsigned nPct)
 
 void CKernel::ResyncDAC (void)
 {
-	// Toggle cleanly between proven alignments (cold boot = 2, soft reboot = 6)
+	// Toggle between proven alignments (2 <-> 6) AND perform full DMA + PCM FIFO Clock-Last resync
 	m_nTDMShift = (m_nTDMShift == 2u) ? 6u : 2u;
 	m_UIState.nTDMShift = m_nTDMShift;
-	if (m_pSound != 0) m_pSound->SetTDMShift (m_nTDMShift);
+	if (m_pSound != 0)
+	{
+		BroadcastAllNotesOff ();
+		m_pSound->SetTDMShift (m_nTDMShift);
+		m_pSound->HardwareResync ();
+	}
 	CString msg; msg.Format ("DAC SYNC: %u", m_nTDMShift);
 	ShowToast ((const char *) msg, FALSE);
 }
@@ -1755,10 +1951,10 @@ boolean CKernel::SavePrefsToSD (void)
 		return FALSE;
 	}
 
-	u8 buf[23];
+	u8 buf[24];
 	memset (buf, 0, sizeof (buf));
 	memcpy (buf, "ESOSCFG1", 8);
-	buf[8] = 9; // version 9 (adds VelCurveIdx)
+	buf[8] = 10; // version 10 (adds SeqMidiOut)
 	buf[9] = (u8) m_Lang;
 	buf[10] = (u8) m_nScreenSaverMin;
 	buf[11] = (u8) (m_nTDMShift & 7u);
@@ -1773,8 +1969,9 @@ boolean CKernel::SavePrefsToSD (void)
 	buf[20] = (u8) (m_nMicroScale < 12u ? m_nMicroScale : 0u);
 	buf[21] = (u8) (m_nMicroRoot % 12u);
 	buf[22] = (u8) (m_UIState.nVelCurveIdx < 10u ? m_UIState.nVelCurveIdx : 0u);
+	buf[23] = m_bSeqMidiOut ? 1 : 0;
 
-	boolean bOK = (FS.FileWrite (h, buf, 23) == 23);
+	boolean bOK = (FS.FileWrite (h, buf, 24) == 24);
 	FS.FileClose (h);
 	FS.UnMount ();
 	return bOK;
@@ -1869,6 +2066,260 @@ boolean CKernel::SaveVelCurvesToSD (void)
 	FS.FileClose (h);
 	FS.UnMount ();
 	return bOK;
+}
+
+boolean CKernel::LoadMidiLearnFromSD (void)
+{
+	if (!m_pLearnLib) return FALSE;
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0) return FALSE;
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart)) return FALSE;
+	unsigned h = FS.FileOpen ("ESSOSMLN.BIN");
+	if (h == 0) { FS.UnMount (); return FALSE; }
+	u8 hdr[12];
+	if (FS.FileRead (h, hdr, 12) != 12 || memcmp (hdr, "ESOSMLN1", 8) != 0 || hdr[8] != 1u)
+	{
+		FS.FileClose (h); FS.UnMount (); return FALSE;
+	}
+	boolean bOK = (FS.FileRead (h, &m_LearnActive, sizeof (m_LearnActive)) == sizeof (m_LearnActive));
+	if (bOK)
+	{
+		unsigned libBytes = sizeof (TMidiLearnSet) * MIDI_LEARN_LIB_SLOTS;
+		bOK = (FS.FileRead (h, m_pLearnLib, libBytes) == libBytes);
+	}
+	FS.FileClose (h);
+	FS.UnMount ();
+	if (!bOK)
+	{
+		MidiLearnInitLibrary (m_pLearnLib);
+		m_LearnActive = m_pLearnLib[0];
+		m_nLearnActiveSlot = 0;
+		m_UIState.nLearnActiveSlot = 0;
+		return FALSE;
+	}
+	m_nLearnActiveSlot = (unsigned) (hdr[9] & 0x0Fu);
+	m_UIState.nLearnActiveSlot = m_nLearnActiveSlot;
+	for (unsigned i = 0; i < MIDI_LEARN_MAX_ENTRIES; i++)
+	{
+		if (m_LearnActive.Entries[i].ucUsed) MidiLearnClampEntry (m_LearnActive.Entries[i]);
+	}
+	m_LearnActive.szName[sizeof (m_LearnActive.szName) - 1u] = '\0';
+	MidiLearnSetRecount (m_LearnActive);
+	for (unsigned s = 0; s < MIDI_LEARN_LIB_SLOTS; s++)
+	{
+		for (unsigned i = 0; i < MIDI_LEARN_MAX_ENTRIES; i++)
+		{
+			if (m_pLearnLib[s].Entries[i].ucUsed) MidiLearnClampEntry (m_pLearnLib[s].Entries[i]);
+		}
+		m_pLearnLib[s].szName[sizeof (m_pLearnLib[s].szName) - 1u] = '\0';
+		MidiLearnSetRecount (m_pLearnLib[s]);
+	}
+	if (!m_pLearnLib[0].ucUsed)
+	{
+		m_pLearnLib[0].ucUsed = 1;
+		strncpy (m_pLearnLib[0].szName, "DEFAULT", 16);
+		m_pLearnLib[0].szName[16] = '\0';
+	}
+	return TRUE;
+}
+
+boolean CKernel::SaveMidiLearnToSD (void)
+{
+	if (!m_pLearnLib) return FALSE;
+	CDevice *pPart = m_DeviceNameService.GetDevice ("emmc1-1", TRUE);
+	if (pPart == 0) pPart = m_DeviceNameService.GetDevice ("emmc1", TRUE);
+	if (pPart == 0) return FALSE;
+	CFATFileSystem FS;
+	if (!FS.Mount (pPart)) return FALSE;
+	unsigned h = FS.FileCreate ("ESSOSMLN.BIN");
+	if (h == 0) { FS.UnMount (); return FALSE; }
+	u8 hdr[12];
+	memcpy (hdr, "ESOSMLN1", 8);
+	hdr[8]  = 1u;
+	hdr[9]  = (u8) (m_nLearnActiveSlot & 0x0Fu);
+	hdr[10] = 0u;
+	hdr[11] = 0u;
+	unsigned libBytes = sizeof (TMidiLearnSet) * MIDI_LEARN_LIB_SLOTS;
+	boolean bOK = (FS.FileWrite (h, hdr, 12) == 12)
+		   && (FS.FileWrite (h, &m_LearnActive, sizeof (m_LearnActive)) == sizeof (m_LearnActive))
+		   && (FS.FileWrite (h, m_pLearnLib, libBytes) == libBytes);
+	FS.FileClose (h);
+	FS.UnMount ();
+	return bOK;
+}
+
+void CKernel::ApplyMidiLearnTarget (const TMidiLearnEntry &e, int nMapped)
+{
+	unsigned p = (e.ucPart == 0) ? (m_UIState.nActivePart & 3u) : ((e.ucPart - 1u) & 3u);
+	switch (e.ucTarget)
+	{
+	case MLT_SYNTH_PARAM:
+		{
+			if (nMapped < 0) nMapped = 0;
+			if (nMapped > 127) nMapped = 127;
+			u8 newV = (u8) nMapped;
+			m_PartPatch[p][e.ucParam] = newV;
+			if (p == (m_UIState.nActivePart & 3u))
+			{
+				m_UIState.Patch[e.ucParam] = newV;
+				m_ShadowPatch[e.ucParam] = newV;
+				if (e.ucParam == 97u)
+					m_UIState.nUnisonMode = (newV == 0) ? 0u : (newV == 1 ? 1u : 2u);
+			}
+			m_Workers.PushEvent (p, PartEvtParam, e.ucParam, newV, 0);
+			if (m_UIState.cLiveCut[p] != 0 || m_UIState.cLiveDecay != 0)
+			{
+				if (e.ucParam == 40 || e.ucParam == 41 || e.ucParam == 51 || e.ucParam == 55 ||
+				    e.ucParam == 58 || e.ucParam == 60 || e.ucParam == 63 || e.ucParam == 160)
+				{
+					ApplyLivePartOffsets (p);
+				}
+			}
+		}
+		break;
+	case MLT_PART_VOL:
+		if (nMapped < 0) nMapped = 0;
+		if (nMapped > 127) nMapped = 127;
+		m_UIState.Parts[p].ucVol = (u8) nMapped;
+		m_Workers.m_ucPartVol[p] = (u8) nMapped;
+		break;
+	case MLT_PART_PAN:
+		if (nMapped < 0) nMapped = 0;
+		if (nMapped > 127) nMapped = 127;
+		m_UIState.Parts[p].ucPan = (u8) nMapped;
+		m_Workers.m_ucPartPan[p] = (u8) nMapped;
+		break;
+	case MLT_PART_MUTE:
+		{
+			boolean bEn = (nMapped == 0);
+			boolean bWas = m_Workers.m_bPartEnabled[p];
+			m_Workers.m_bPartEnabled[p] = bEn;
+			m_UIState.Parts[p].bEnabled = bEn;
+			if (bWas && !bEn) m_Workers.PushEvent (p, PartEvtAllNotesOff, 0, 0, 0);
+		}
+		break;
+	case MLT_PART_SOLO:
+		{
+			boolean bS = (nMapped != 0);
+			m_Workers.m_bPartSolo[p] = bS;
+			m_UIState.Parts[p].bSolo = bS;
+		}
+		break;
+	case MLT_LIVE_CUT:
+		if (nMapped < -64) nMapped = -64;
+		if (nMapped > 63) nMapped = 63;
+		m_UIState.cLiveCut[p] = (s8) nMapped;
+		ApplyLivePartOffsets (p);
+		break;
+	case MLT_LIVE_DJFLT:
+		if (nMapped < -64) nMapped = -64;
+		if (nMapped > 63) nMapped = 63;
+		m_UIState.cLiveDJFilter = (s8) nMapped;
+		if (m_pSound) m_pSound->SetLiveFX (m_UIState.cLiveDJFilter, m_UIState.ucLiveSpace, FALSE);
+		break;
+	case MLT_LIVE_SPACE:
+		if (nMapped < 0) nMapped = 0;
+		if (nMapped > 100) nMapped = 100;
+		m_UIState.ucLiveSpace = (u8) nMapped;
+		if (m_pSound) m_pSound->SetLiveFX (m_UIState.cLiveDJFilter, m_UIState.ucLiveSpace, FALSE);
+		break;
+	case MLT_LIVE_DECAY:
+		if (nMapped < -64) nMapped = -64;
+		if (nMapped > 63) nMapped = 63;
+		m_UIState.cLiveDecay = (s8) nMapped;
+		m_Drums.SetLiveDecay (nMapped);
+		for (unsigned k = 0; k < PERF_PARTS; k++) ApplyLivePartOffsets (k);
+		break;
+	case MLT_LIVE_BPM:
+		if (nMapped < 40) nMapped = 40;
+		if (nMapped > 240) nMapped = 240;
+		m_UIState.nBPM = (unsigned) nMapped;
+		for (unsigned k = 0; k < PERF_PARTS; k++) m_Seq[k].SetBPM (m_UIState.nBPM);
+		m_Drums.SetBPM (m_UIState.nBPM);
+		if (m_pSound) m_pSound->SetLiveBPM (m_UIState.nBPM);
+		break;
+	case MLT_LIVE_MUTE:
+		{
+			unsigned bit = e.ucParam % 6u;
+			unsigned mask = m_Song.GetLiveMuteMask ();
+			if (nMapped != 0) mask |= (1u << bit);
+			else              mask &= ~(1u << bit);
+			m_Song.SetLiveMuteMask (mask);
+		}
+		break;
+	case MLT_LIVE_ROLL:
+		m_Song.SetRoll (nMapped != 0);
+		break;
+	case MLT_LIVE_FILL:
+		m_Song.SetFill (nMapped != 0);
+		break;
+	case MLT_LIVE_RST_FX:
+		{
+			boolean bHi = (nMapped != 0);
+			if (bHi && !m_bLearnRstFxPrev)
+			{
+				if (m_Song.IsRollQuantized () && m_Song.IsPlaying ())
+					m_Song.ArmResetFX (!m_Song.IsResetFXWaiting ());
+				else
+					ExecuteLiveResetFX ();
+			}
+			m_bLearnRstFxPrev = bHi;
+		}
+		break;
+	case MLT_OUT_GAIN:
+		if (nMapped < 0) nMapped = 0;
+		if (nMapped > 100) nMapped = 100;
+		m_nOutGainPct = (unsigned) nMapped;
+		m_UIState.nOutGainPct = m_nOutGainPct;
+		if (m_pSound) m_pSound->SetOutGainPct (m_nOutGainPct);
+		break;
+	default:
+		break;
+	}
+}
+
+int CKernel::GetMidiLearnCurrentValue (const TMidiLearnEntry &e) const
+{
+	unsigned p = (e.ucPart == 0) ? (m_UIState.nActivePart & 3u) : ((unsigned) (e.ucPart - 1u) & 3u);
+	switch (e.ucTarget)
+	{
+	case MLT_SYNTH_PARAM: return (int) m_PartPatch[p][e.ucParam];
+	case MLT_PART_VOL:    return (int) m_UIState.Parts[p].ucVol;
+	case MLT_PART_PAN:    return (int) m_UIState.Parts[p].ucPan;
+	case MLT_PART_MUTE:   return m_UIState.Parts[p].bEnabled ? 0 : 1;
+	case MLT_PART_SOLO:   return m_UIState.Parts[p].bSolo ? 1 : 0;
+	case MLT_LIVE_CUT:    return (int) m_UIState.cLiveCut[p];
+	case MLT_LIVE_DJFLT:  return (int) m_UIState.cLiveDJFilter;
+	case MLT_LIVE_SPACE:  return (int) m_UIState.ucLiveSpace;
+	case MLT_LIVE_DECAY:  return (int) m_UIState.cLiveDecay;
+	case MLT_LIVE_BPM:    return (int) m_UIState.nBPM;
+	case MLT_LIVE_MUTE:   return (m_Song.GetLiveMuteMask () & (1u << (e.ucParam % 6u))) ? 1 : 0;
+	case MLT_LIVE_ROLL:   return m_Song.IsRollActive () ? 1 : 0;
+	case MLT_LIVE_FILL:   return m_Song.IsFillActive () ? 1 : 0;
+	case MLT_LIVE_RST_FX: return m_Song.IsResetFXWaiting () ? 1 : 0;
+	case MLT_OUT_GAIN:    return (int) m_nOutGainPct;
+	default:              return (int) e.sSysMin;
+	}
+}
+
+boolean CKernel::ApplyMidiLearnCC (u8 ucCh, u8 ucCC, u8 ucVal)
+{
+	boolean bConsumed = FALSE;
+	for (unsigned i = 0; i < MIDI_LEARN_MAX_ENTRIES; i++)
+	{
+		const TMidiLearnEntry &e = m_LearnActive.Entries[i];
+		if (!e.ucUsed || e.ucDisabled || e.ucCC >= 120u) continue;
+		if (e.ucCC == ucCC && (e.ucMidiCh == 0 || e.ucMidiCh == ucCh))
+		{
+			int nMapped = MidiLearnMapCC (e, ucVal);
+			ApplyMidiLearnTarget (e, nMapped);
+			bConsumed = TRUE;
+		}
+	}
+	if (bConsumed) m_bLearnUIDirty = TRUE;
+	return bConsumed;
 }
 
 static float FastLog2f (float x)
@@ -3782,6 +4233,7 @@ void CKernel::HandleEncoderDelta (int nIndex, int nDelta)
 	}
 
 	// Buf[6]: Big central jog wheel!
+	if (m_UIState.Modal == ModalMidiLearn) return;
 	if (m_UIState.Page == PageHome || m_UIState.Page == PagePerf || m_UIState.Page == PagePatch)
 	{
 		int next = ((int) m_UIState.nPatchIdx + (nDelta > 0 ? 1 : -1)) & 127;
@@ -3900,6 +4352,8 @@ void CKernel::ScanPanelMatrix (void)
 					WakeScreen ();
 					m_UIState.nLastKeyCol = (int) c;
 					m_UIState.nLastKeyRow = (int) r;
+					if (c == 0 && m_UIState.Modal == ModalMidiLearn)
+						m_UIState.Modal = ModalNone;
 					if (c == 0 && r == 0) // PERF <-> MULTI
 					{
 						if (m_UIState.Page == PagePerfMgr)
@@ -3933,7 +4387,7 @@ void CKernel::ScanPanelMatrix (void)
 						m_UIState.nSelectedKnob = 0;
 						m_UIState.nSubCol = 0;
 					}
-					else if (c == 0 && r == 3) // GLOBAL: cycle 4 sub-tabs left-to-right (GLOBAL -> MICRO -> VEL -> MIDI)
+					else if (c == 0 && r == 3) // GLOBAL: cycle 5 sub-tabs left-to-right (GLOBAL -> MICRO -> VEL -> MIDI -> LEARN)
 					{
 						if (m_UIState.Page == PageGlo)
 						{
@@ -3942,6 +4396,7 @@ void CKernel::ScanPanelMatrix (void)
 							case 0:  m_UIState.nGloSub = 1; break;
 							case 1:  m_UIState.nGloSub = 3; break;
 							case 3:  m_UIState.nGloSub = 2; break;
+							case 2:  m_UIState.nGloSub = 4; break;
 							default: m_UIState.nGloSub = 0; break;
 							}
 						}
@@ -4073,6 +4528,13 @@ void CKernel::ScanPanelMatrix (void)
 						m_nNudgeFingerID = -1;
 						m_UIState.nLiveNudgeDir = 0;
 						if (m_pSound) m_pSound->SetLiveFX (m_UIState.cLiveDJFilter, m_UIState.ucLiveSpace, TRUE);
+						FlushPendingDrumNoteOffs ();
+						if (m_bMidiClkOutRunning)
+						{
+							m_bMidiClkOutRunning = FALSE;
+							m_nMidiClkOutAccUs = 0u;
+							SendSeqExtMIDI (0xFCu, 0, 0, TRUE);
+						}
 						m_Song.Stop (m_Seq, m_Drums);
 						m_Drums.SetPlaying (FALSE);
 						m_UIState.bSeqLibPreview = FALSE;
@@ -4112,12 +4574,16 @@ void CKernel::ScanPanelMatrix (void)
 							ExecuteSavePatch (db, ds);
 						}
 					}
-					else if (c == 3 && (r == 0 || r == 1)) // INC (r==0) / DEC (r==1): cycle visible panels
+					else if (c == 3 && (r == 0 || r == 1)) // INC (r==0) / DEC (r==1): cycle panels/sub-tabs, else Parts 1..4
 					{
 						const int nDir = (r == 0) ? 1 : -1;
 						switch (m_UIState.Page)
 						{
+						case PageLive:
 						case PagePerf:
+						case PagePerfMgr:
+						case PageHome:
+						case PagePatch:
 							SelectActivePart ((unsigned) ((int) m_UIState.nActivePart + nDir + 4) & 3u);
 							break;
 						case PageOsc:
@@ -4125,10 +4591,14 @@ void CKernel::ScanPanelMatrix (void)
 								m_UIState.nSelOsc = (m_UIState.nSelOsc + nDir + 3) % 3;
 							else if (m_UIState.nOscSub == 1)
 								m_UIState.nSubCol ^= 1u;
+							else
+								SelectActivePart ((unsigned) ((int) m_UIState.nActivePart + nDir + 4) & 3u);
 							break;
 						case PageFilt:
 							if (m_UIState.nFiltSub == 0)
 								m_UIState.nSelFilt = (m_UIState.nSelFilt + nDir + 2) % 2;
+							else
+								SelectActivePart ((unsigned) ((int) m_UIState.nActivePart + nDir + 4) & 3u);
 							break;
 						case PageEnv:
 							m_UIState.nSelEnv = (m_UIState.nSelEnv + nDir + 2) % 2;
@@ -4157,7 +4627,47 @@ void CKernel::ScanPanelMatrix (void)
 						case PageArp:
 							if (m_UIState.nArpSub == 1 || m_UIState.nArpSub == 2)
 								m_UIState.nSubCol ^= 1u;
+							else
+								SelectActivePart ((unsigned) ((int) m_UIState.nActivePart + nDir + 4) & 3u);
 							break;
+						case PageSeq:
+							{
+								// Cycle all 7 views: SONG(0) <-> SEQ(1) <-> DRUM(2) <-> KIT(3) <-> LIB MEL(4/0) <-> LIB DRM(4/1) <-> LIB SONG(4/2)
+								int pos = (m_UIState.nSeqSub < 4u) ? (int) m_UIState.nSeqSub : (4 + (int) (m_UIState.nSeqLibMode % 3u));
+								pos = (pos + nDir + 7) % 7;
+								if (pos < 4)
+								{
+									m_UIState.nSeqSub = (unsigned) pos;
+									m_UIState.nSeqLibMode = 0u;
+									if (pos == 0 && m_Song.IsPlaying ())
+									{
+										unsigned cr = m_Song.GetCurrentRow ();
+										if (cr < m_UIState.nSongTopRow) m_UIState.nSongTopRow = cr;
+										else if (cr >= m_UIState.nSongTopRow + 5u) m_UIState.nSongTopRow = cr - 4u;
+									}
+								}
+								else
+								{
+									m_UIState.nSeqSub = 4u;
+									m_UIState.nSeqLibMode = (unsigned) (pos - 4);
+									m_UIState.nSeqLibPage = 0u;
+									m_UIState.nSeqLibSel = 0u;
+								}
+							}
+							break;
+						case PageGlo:
+							{
+								// Visual left-to-right order: GLOBAL(0) <-> MICRO(1) <-> VEL(3) <-> MIDI(2) <-> LEARN(4)
+								static const unsigned s_GloOrder[5] = { 0, 1, 3, 2, 4 };
+								int pos = 0;
+								for (int i = 0; i < 5; i++)
+								{
+									if (s_GloOrder[i] == m_UIState.nGloSub) { pos = i; break; }
+								}
+								m_UIState.nGloSub = s_GloOrder[(pos + nDir + 5) % 5];
+							}
+							break;
+						case PageCredits:
 						default:
 							break;
 						}
@@ -4255,6 +4765,83 @@ void CKernel::SendDINMIDINote (boolean bOn, u8 ucNote, u8 ucVelocity)
 	SendDINMIDIMsg (bOn ? 0x90 : 0x80, ucNote, ucVelocity);
 }
 
+void CKernel::SendUSBMIDIMsg (u8 ucStatus, u8 ucD1, u8 ucD2)
+{
+	if (!m_pUSBMIDI || !m_bUSBMIDIOutOK) return;
+	if (ucStatus == 0xFEu) return;
+
+	u8 b0 = 0, b1 = ucStatus, b2 = 0, b3 = 0;
+	if (ucStatus >= 0xF8u)
+	{
+		b0 = 0x0Fu;	// Single Byte (Real-Time)
+	}
+	else if ((ucStatus & 0xF0u) == 0xC0u || (ucStatus & 0xF0u) == 0xD0u)
+	{
+		b0 = (u8) (ucStatus >> 4);
+		b2 = ucD1 & 0x7Fu;
+	}
+	else if (ucStatus >= 0x80u && ucStatus < 0xF0u)
+	{
+		b0 = (u8) (ucStatus >> 4);
+		b2 = ucD1 & 0x7Fu;
+		b3 = ucD2 & 0x7Fu;
+	}
+	else
+	{
+		return;
+	}
+
+	if (!IsReleaseCriticalMIDI (ucStatus, ucD1, ucD2) && m_nUSBMIDITxLen >= (sizeof (m_USBMIDITxBuf) - 64u))
+	{
+		return; // reserve last 64 bytes (16 packets) strictly for NoteOff / Sustain-up / Panic
+	}
+	if (m_nUSBMIDITxLen + 4u > sizeof (m_USBMIDITxBuf))
+	{
+		return;
+	}
+	m_USBMIDITxBuf[m_nUSBMIDITxLen++] = b0;
+	m_USBMIDITxBuf[m_nUSBMIDITxLen++] = b1;
+	m_USBMIDITxBuf[m_nUSBMIDITxLen++] = b2;
+	m_USBMIDITxBuf[m_nUSBMIDITxLen++] = b3;
+}
+
+void CKernel::FlushUSBMIDIOut (void)
+{
+	if (m_nUSBMIDITxLen == 0u) return;
+	unsigned nLen = m_nUSBMIDITxLen;
+	m_nUSBMIDITxLen = 0u;
+	if (!m_pUSBMIDI || !m_bUSBMIDIOutOK) return;
+
+	for (unsigned offset = 0u; offset < nLen; )
+	{
+		unsigned chunk = nLen - offset;
+		if (chunk > 64u) chunk = 64u;
+		unsigned nT0 = m_Timer.GetClockTicks ();
+		boolean bOK = m_pUSBMIDI->SendEventPackets (m_USBMIDITxBuf + offset, chunk);
+		unsigned nElapsedUs = m_Timer.GetClockTicks () - nT0;
+		if (!bOK || nElapsedUs > 5000u)
+		{
+			m_bUSBMIDIOutOK = FALSE;
+			break;
+		}
+		offset += chunk;
+	}
+}
+
+void CKernel::SendSeqExtMIDI (u8 ucStatus, u8 ucD1, u8 ucD2, boolean bLogMon)
+{
+	if (bLogMon)
+	{
+		u8 ucLen = (ucStatus >= 0xF8u) ? 1u : (((ucStatus & 0xF0u) == 0xC0u || (ucStatus & 0xF0u) == 0xD0u) ? 2u : 3u);
+		RecordMidiMonEvent (ucStatus, ucD1, ucD2, ucLen, 2u);
+	}
+	if (m_bSeqMidiOut)
+	{
+		SendDINMIDIMsg (ucStatus, ucD1, ucD2);
+		SendUSBMIDIMsg (ucStatus, ucD1, ucD2);
+	}
+}
+
 static TMidiMonEntry s_MidiMonBuf[MIDI_MON_CAP];
 static char s_MidiLogBuf[MIDI_MON_LOG_MAX];
 
@@ -4274,8 +4861,11 @@ static void MidiNoteToStr (u8 n, char *out)
 static boolean MidiMonPassesFilter (const TUIState &st, const TMidiMonEntry &e)
 {
 	if (!(st.nMidiMonFilterMask & e.ucFilter)) return FALSE;
-	if (st.nMidiMonSrcFilter == 1u && e.ucSource != 0u) return FALSE;
-	if (st.nMidiMonSrcFilter == 2u && e.ucSource != 1u) return FALSE;
+	if (st.nMidiMonSrcFilter == 0u && e.ucSource == 2u) return FALSE; // ALL hides SEQ by default
+	if (st.nMidiMonSrcFilter == 1u && e.ucSource != 0u) return FALSE; // DIN only
+	if (st.nMidiMonSrcFilter == 2u && e.ucSource != 1u) return FALSE; // USB only
+	if (st.nMidiMonSrcFilter == 3u && e.ucSource != 2u) return FALSE; // SEQ only
+	// 4u = ALL+SEQ passes DIN (0), USB (1), and SEQ (2)
 	if (st.nMidiMonChFilter > 0u && e.ucStatus < 0xF0u)
 	{
 		unsigned ch = (unsigned) (e.ucStatus & 0x0Fu) + 1u;
@@ -4455,6 +5045,10 @@ boolean CKernel::SaveMidiLogToUSB (void)
 
 void CKernel::RecordMidiMonEvent (u8 ucStatus, u8 ucData1, u8 ucData2, u8 ucLen, u8 ucSource)
 {
+	// Skip internal SEQ events entirely unless user explicitly selects SEQ (3) or ALL+SEQ (4)
+	if (ucSource == 2u && m_UIState.nMidiMonSrcFilter != 3u && m_UIState.nMidiMonSrcFilter != 4u)
+		return;
+
 	if (m_UIState.pMidiMonBuf == 0) m_UIState.pMidiMonBuf = s_MidiMonBuf;
 
 	unsigned nowUs = CTimer::GetClockTicks ();
@@ -4496,8 +5090,8 @@ void CKernel::RecordMidiMonEvent (u8 ucStatus, u8 ucData1, u8 ucData2, u8 ucLen,
 		m_nMidiClkLastUs = nowUs;
 	}
 
-	// Track active / stuck notes across all 16 MIDI channels
-	if (ucStatus < 0xF0u)
+	// Track active / stuck notes across all 16 MIDI channels (exclude internal SEQ)
+	if (ucSource != 2u && ucStatus < 0xF0u)
 	{
 		unsigned ch = ucStatus & 0x0Fu;
 		if (ucType == 0x90u && ucData2 > 0u)
@@ -4531,6 +5125,8 @@ void CKernel::RecordMidiMonEvent (u8 ucStatus, u8 ucData1, u8 ucData2, u8 ucLen,
 		s_MidiMonBuf[m_UIState.nMidiMonHead] = e;
 		m_UIState.nMidiMonHead = (m_UIState.nMidiMonHead + 1u) % MIDI_MON_CAP;
 		if (m_UIState.nMidiMonCount < MIDI_MON_CAP) m_UIState.nMidiMonCount++;
+		if (m_UIState.Page == PageGlo && m_UIState.nGloSub == 2)
+			m_bMidiMonDirty = TRUE;
 	}
 
 	// Append filtered event to USB RAM log buffer
@@ -4538,7 +5134,7 @@ void CKernel::RecordMidiMonEvent (u8 ucStatus, u8 ucData1, u8 ucData2, u8 ucLen,
 	{
 		char nStr[8];
 		CString line;
-		const char *src = ucSource ? "USB" : "DIN";
+		const char *src = (ucSource == 2u) ? "SEQ" : (ucSource == 1u ? "USB" : "DIN");
 		unsigned ch = (ucStatus < 0xF0u) ? ((unsigned) (ucStatus & 0x0Fu) + 1u) : 0u;
 		if (ucType == 0x90u && ucData2 > 0u)
 		{
@@ -4606,6 +5202,9 @@ void CKernel::HandleMIDIMessage (u8 ucStatus, u8 ucData1, u8 ucData2, const char
 	if (m_bSoftThru)
 	{
 		SendDINMIDIMsg (ucStatus, ucData1, ucData2);
+		// Only forward DIN IN -> USB OUT (never USB IN -> USB OUT to avoid loopback)
+		if (m_bSeqMidiOut && ucSrc == 0u)
+			SendUSBMIDIMsg (ucStatus, ucData1, ucData2);
 	}
 	if ((ucStatus & 0xF0) == 0xC0)
 	{
@@ -4623,10 +5222,65 @@ void CKernel::HandleMIDIMessage (u8 ucStatus, u8 ucData1, u8 ucData2, const char
 		m_nMIDILedTicks = 6;
 		return;
 	}
+	if ((ucStatus & 0xF0u) == 0xB0u && (ucData1 & 0x7Fu) < 120u)
+	{
+		u8 ucCh  = (u8) ((ucStatus & 0x0Fu) + 1u);
+		u8 ucCC  = ucData1 & 0x7Fu;
+		u8 ucVal = ucData2 & 0x7Fu;
+		if (m_UIState.Modal == ModalMidiLearn)
+		{
+			boolean bAccept = FALSE;
+			if (m_UIState.bLearnArmed)
+			{
+				if (m_UIState.LearnEdit.ucMidiCh != 0 && m_UIState.LearnEdit.ucMidiCh != ucCh)
+					m_UIState.LearnEdit.ucMidiCh = ucCh;
+				m_UIState.LearnEdit.ucCC = ucCC;
+				bAccept = TRUE;
+			}
+			else if (ucCC == m_UIState.LearnEdit.ucCC &&
+				 (m_UIState.LearnEdit.ucMidiCh == 0 || m_UIState.LearnEdit.ucMidiCh == ucCh))
+			{
+				bAccept = TRUE;
+			}
+			if (bAccept)
+			{
+				int nMapped = MidiLearnMapCC (m_UIState.LearnEdit, ucVal);
+				m_UIState.nLearnLiveCCVal = (int) ucVal;
+				m_UIState.nLearnLiveMapped = nMapped;
+				if (!m_UIState.LearnEdit.ucDisabled)
+					ApplyMidiLearnTarget (m_UIState.LearnEdit, nMapped);
+				m_bLearnUIDirty = TRUE;
+			}
+			m_UIState.nMIDICount++;
+			m_nMIDILedTicks = 6;
+			return;
+		}
+		else if (ApplyMidiLearnCC (ucCh, ucCC, ucVal))
+		{
+			m_UIState.nMIDICount++;
+			m_nMIDILedTicks = 6;
+			return;
+		}
+	}
 	CArpSequencer &seq = ActiveSeq ();
 	if (seq.IsPlaying () || seq.IsRecording ())
 	{
 		seq.HandleNote (m_Workers.GetSynth (m_UIState.nActivePart & 3u), ucStatus, ucData1, ucData2);
+		u8 ucType0 = ucStatus & 0xF0u;
+		if (ucType0 == 0x80u || (ucType0 == 0x90u && ucData2 == 0u))
+		{
+			u8 rawNote = ucData1 & 0x7Fu;
+			u8 plain = ucData1 & 0x80u;
+			for (unsigned p = 0; p < PERF_PARTS; p++)
+			{
+				u8 held = m_NoteHeld[p][rawNote];
+				if (held != 0xFFu)
+				{
+					m_NoteHeld[p][rawNote] = 0xFFu;
+					m_Workers.PushEvent (p, PartEvtMIDI, (u8) (0x80u | (ucStatus & 0x0Fu)), (u8) (held | plain), 0);
+				}
+			}
+		}
 	}
 	else
 	{
@@ -4798,6 +5452,8 @@ void CKernel::PollUSBMIDI (void)
 			SnapshotActiveNotes (s_LastStuckSnap, sizeof (s_LastStuckSnap), m_nMidiMonNowMs);
 		}
 		m_pUSBMIDI = 0;
+		m_bUSBMIDIOutOK = FALSE;
+		m_nUSBMIDITxLen = 0u;
 		m_UIState.bUSBMIDIOK = FALSE;
 		for (unsigned p = 0; p < PERF_PARTS; p++) m_Seq[p].AllNotesOff (m_Workers.GetSynth (p));
 		BroadcastAllNotesOff ();
@@ -4806,6 +5462,7 @@ void CKernel::PollUSBMIDI (void)
 	else if (pDev != 0 && pDev != m_pUSBMIDI)
 	{
 		m_pUSBMIDI = pDev;
+		m_bUSBMIDIOutOK = TRUE;
 		m_pUSBMIDI->SetAllSoundOffOnUSBError (FALSE);	// transient USB errors must never cut sounding notes
 		m_pUSBMIDI->RegisterPacketHandler (USBMIDIPacketStub);
 		m_UIState.bUSBMIDIOK = TRUE;
@@ -5047,7 +5704,7 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 		// Any touch switches an open modal to manual mode (stays open until closed explicitly)
 		m_nAutoModalUs = 0;
 		// Track long-press on SEQ step grid (short tap toggles on FingerUp, 450 ms opens ModalSeqStep)
-		if (m_UIState.Page == PageSeq && m_UIState.nSeqSub == 1 && m_UIState.Modal == ModalNone)
+		if (m_UIState.Page == PageSeq && m_UIState.nSeqSub == 1 && m_UIState.Modal == ModalNone && !m_UIState.bMidiLearnMode && !m_UIState.bHelpMode)
 		{
 			m_nSeqHoldStep = -1;
 			for (unsigned i = 0; i < 16; i++)
@@ -5064,7 +5721,7 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 			}
 		}
 		// Track long-press on DRUM SEQ step grid (short tap toggles on FingerUp, 450 ms opens ModalDrumStep)
-		if (m_UIState.Page == PageSeq && m_UIState.nSeqSub == 2 && m_UIState.Modal == ModalNone)
+		if (m_UIState.Page == PageSeq && m_UIState.nSeqSub == 2 && m_UIState.Modal == ModalNone && !m_UIState.bMidiLearnMode && !m_UIState.bHelpMode)
 		{
 			if (nPosY >= 116 && nPosY < 116 + DR_NI * 22 && nPosX >= 64)
 			{
@@ -5481,7 +6138,12 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 	{
 		m_nTDMShift = (m_nTDMShift == 2u) ? 6u : 2u;
 		m_UIState.nTDMShift = m_nTDMShift;
-		if (m_pSound) m_pSound->SetTDMShift (m_nTDMShift);
+		if (m_pSound)
+		{
+			BroadcastAllNotesOff ();
+			m_pSound->SetTDMShift (m_nTDMShift);
+			m_pSound->HardwareResync ();
+		}
 		SavePrefsToSD ();
 		CString msg; msg.Format ("DAC SYNC: %u", m_nTDMShift);
 		ShowToast ((const char *) msg, FALSE);
@@ -5585,7 +6247,7 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 	}
 	else if (nRes == UIActMidiMonSrcNext)
 	{
-		m_UIState.nMidiMonSrcFilter = (m_UIState.nMidiMonSrcFilter + 1u) % 3u; // ALL/DIN/USB
+		m_UIState.nMidiMonSrcFilter = (m_UIState.nMidiMonSrcFilter + 1u) % 5u; // ALL/DIN/USB/SEQ/ALL+SEQ
 		m_bUIChanged = TRUE;
 	}
 	else if (nRes == UIActMidiMonPauseToggle)
@@ -6359,6 +7021,25 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 		ShowToast (m_bSoftThru ? "SOFT THRU: ON" : "SOFT THRU: OFF", FALSE);
 		m_bUIChanged = TRUE;
 	}
+	else if (nRes == UIActSeqMidiOutToggle)
+	{
+		m_bSeqMidiOut = !m_bSeqMidiOut;
+		m_UIState.bSeqMidiOut = m_bSeqMidiOut;
+		if (!m_bSeqMidiOut)
+		{
+			FlushPendingDrumNoteOffs ();
+			if (m_bMidiClkOutRunning)
+			{
+				m_bMidiClkOutRunning = FALSE;
+				m_nMidiClkOutAccUs = 0u;
+				SendDINMIDIMsg (0xFCu, 0, 0);
+				SendUSBMIDIMsg (0xFCu, 0, 0);
+			}
+		}
+		SavePrefsToSD ();
+		ShowToast (m_bSeqMidiOut ? "SEQ MIDI OUT: ON" : "SEQ MIDI OUT: OFF", FALSE);
+		m_bUIChanged = TRUE;
+	}
 	else if (nRes == UIActKeyBacklightToggle)
 	{
 		m_nKeyLedLevel = m_nKeyLedLevel ? 0u : 1u;
@@ -6483,6 +7164,26 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 				}
 				ShowToast (I18nT (m_Lang, K_SEQ_LIB_RENAMED), FALSE);
 			}
+		}
+		else if (m_UIState.RenameTarget == RenameLearnSet && m_pLearnLib)
+		{
+			unsigned slot = m_UIState.nLearnLibSlot % MIDI_LEARN_LIB_SLOTS;
+			if (!m_pLearnLib[slot].ucUsed)
+			{
+				m_pLearnLib[slot] = m_LearnActive;
+				m_pLearnLib[slot].ucUsed = 1;
+				m_nLearnActiveSlot = slot;
+				m_UIState.nLearnActiveSlot = slot;
+			}
+			strncpy (m_pLearnLib[slot].szName, m_UIState.RenameBuf, 16);
+			m_pLearnLib[slot].szName[16] = '\0';
+			if (slot == m_nLearnActiveSlot)
+			{
+				strncpy (m_LearnActive.szName, m_UIState.RenameBuf, 16);
+				m_LearnActive.szName[16] = '\0';
+			}
+			SaveMidiLearnToSD ();
+			ShowToast (I18nT (m_Lang, K_ML_SET_SAVED));
 		}
 		else if (m_UIState.RenameTarget == RenamePerf && m_pPerfs)
 		{
@@ -6619,7 +7320,147 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 			ShowToast ("PASTE CANCELLED", FALSE);
 		}
 		m_UIState.Modal = ModalNone;
+		m_UIState.bLearnArmed = FALSE;
 		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiLearnSave)
+	{
+		int idx = MidiLearnUpsert (m_LearnActive, m_UIState.LearnEdit, m_UIState.nLearnEditIdx);
+		if (idx >= 0)
+		{
+			m_UIState.nLearnSel = (unsigned) idx;
+			m_UIState.nLearnTop = ((unsigned) idx / 7u) * 7u;
+			SaveMidiLearnToSD ();
+			m_UIState.Modal = ModalNone;
+			m_UIState.bMidiLearnMode = FALSE;
+			m_UIState.bLearnFlashActive = FALSE;
+			m_UIState.bLearnFlashOn = FALSE;
+			m_UIState.bLearnArmed = FALSE;
+			m_nLearnFlashRemUs = 0u;
+			m_bPrevLearnMode = FALSE;
+			ShowToast (I18nT (m_Lang, K_ML_SAVED));
+		}
+		else
+		{
+			ShowToast ("MIDI LEARN FULL (32/32)", TRUE);
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiLearnUnmap)
+	{
+		if (m_UIState.nLearnEditIdx >= 0)
+		{
+			MidiLearnDelete (m_LearnActive, m_UIState.nLearnEditIdx);
+			if (m_UIState.nLearnSel >= m_LearnActive.ucCount && m_LearnActive.ucCount > 0)
+				m_UIState.nLearnSel = m_LearnActive.ucCount - 1u;
+			else if (m_LearnActive.ucCount == 0)
+				m_UIState.nLearnSel = 0u;
+			m_UIState.nLearnTop = (m_UIState.nLearnSel / 7u) * 7u;
+			SaveMidiLearnToSD ();
+			ShowToast (I18nT (m_Lang, K_ML_DELETED));
+		}
+		m_UIState.Modal = ModalNone;
+		m_UIState.bLearnArmed = FALSE;
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiLearnDeleteRow)
+	{
+		MidiLearnDelete (m_LearnActive, outByte);
+		if (m_UIState.nLearnSel >= m_LearnActive.ucCount && m_LearnActive.ucCount > 0)
+			m_UIState.nLearnSel = m_LearnActive.ucCount - 1u;
+		else if (m_LearnActive.ucCount == 0)
+			m_UIState.nLearnSel = 0u;
+		m_UIState.nLearnTop = (m_UIState.nLearnSel / 7u) * 7u;
+		SaveMidiLearnToSD ();
+		ShowToast (I18nT (m_Lang, K_ML_DELETED));
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiLearnToggleRow)
+	{
+		if (outByte >= 0 && outByte < MIDI_LEARN_MAX_ENTRIES && m_LearnActive.Entries[outByte].ucUsed)
+		{
+			m_LearnActive.Entries[outByte].ucDisabled ^= 1u;
+			SaveMidiLearnToSD ();
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiLearnClearAllAsk)
+	{
+		OpenModal (ModalClearLearnAll, I18nT (m_Lang, K_ML_CLEAR_ALL), "Clear all learned MIDI mappings?");
+	}
+	else if (nRes == UIActMidiLearnSetLoad && m_pLearnLib)
+	{
+		unsigned slot = m_UIState.nLearnLibSlot % MIDI_LEARN_LIB_SLOTS;
+		if (m_pLearnLib[slot].ucUsed)
+		{
+			m_LearnActive = m_pLearnLib[slot];
+			m_nLearnActiveSlot = slot;
+			m_UIState.nLearnActiveSlot = slot;
+			m_UIState.nLearnSel = 0;
+			m_UIState.nLearnTop = 0;
+			SaveMidiLearnToSD ();
+			ShowToast (I18nT (m_Lang, K_ML_SET_LOADED));
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiLearnSetSave && m_pLearnLib)
+	{
+		unsigned slot = m_UIState.nLearnLibSlot % MIDI_LEARN_LIB_SLOTS;
+		char prevName[17];
+		strncpy (prevName, m_pLearnLib[slot].szName, 16);
+		prevName[16] = '\0';
+		m_pLearnLib[slot] = m_LearnActive;
+		m_pLearnLib[slot].ucUsed = 1;
+		if (prevName[0] != '\0')
+		{
+			strncpy (m_pLearnLib[slot].szName, prevName, 16);
+			m_pLearnLib[slot].szName[16] = '\0';
+		}
+		else
+		{
+			CString nm; nm.Format ("SET %02u", slot + 1u);
+			strncpy (m_pLearnLib[slot].szName, (const char *) nm, 16);
+			m_pLearnLib[slot].szName[16] = '\0';
+		}
+		strncpy (m_LearnActive.szName, m_pLearnLib[slot].szName, 16);
+		m_LearnActive.szName[16] = '\0';
+		m_nLearnActiveSlot = slot;
+		m_UIState.nLearnActiveSlot = slot;
+		SaveMidiLearnToSD ();
+		ShowToast (I18nT (m_Lang, K_ML_SET_SAVED));
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiLearnSetCopy && m_pLearnLib)
+	{
+		unsigned slot = m_UIState.nLearnLibSlot % MIDI_LEARN_LIB_SLOTS;
+		if (m_pLearnLib[slot].ucUsed)
+		{
+			m_LearnClipboard = m_pLearnLib[slot];
+			m_bLearnHasClip = TRUE;
+			m_UIState.bLearnHasClip = TRUE;
+			ShowToast (I18nT (m_Lang, K_ML_SET_COPIED));
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiLearnSetPaste && m_pLearnLib)
+	{
+		unsigned slot = m_UIState.nLearnLibSlot % MIDI_LEARN_LIB_SLOTS;
+		if (m_bLearnHasClip)
+		{
+			m_pLearnLib[slot] = m_LearnClipboard;
+			m_pLearnLib[slot].ucUsed = 1;
+			SaveMidiLearnToSD ();
+			ShowToast (I18nT (m_Lang, K_ML_SET_PASTED));
+		}
+		m_bUIChanged = TRUE;
+	}
+	else if (nRes == UIActMidiLearnSetDeleteAsk)
+	{
+		OpenModal (ModalDeleteLearnSet, "DELETE LEARN SET", "Delete selected MIDI Learn set?");
+	}
+	else if (nRes == UIActMidiLearnHint)
+	{
+		ShowToast ("TAP A KNOB, SLIDER OR STRIP", TRUE);
 	}
 	else if (nRes == UIActModalConfirm)
 	{
@@ -6637,13 +7478,51 @@ void CKernel::OnTouchEvent (TTouchScreenEvent Event, unsigned nID, unsigned nPos
 		else if (m == ModalPasteConfirm)   ExecutePaste ();
 		else if (m == ModalRecallConfirm)  ExecuteRecallPatch ();
 		else if (m == ModalInstallSD)      InstallEssenceImageToSD ();
+		else if (m == ModalClearLearnAll)
+		{
+			MidiLearnSetClear (m_LearnActive);
+			m_UIState.nLearnSel = 0;
+			m_UIState.nLearnTop = 0;
+			SaveMidiLearnToSD ();
+			ShowToast (I18nT (m_Lang, K_ML_CLEARED));
+		}
+		else if (m == ModalDeleteLearnSet && m_pLearnLib)
+		{
+			unsigned slot = m_UIState.nLearnLibSlot % MIDI_LEARN_LIB_SLOTS;
+			MidiLearnSetClear (m_pLearnLib[slot]);
+			if (slot == 0)
+			{
+				m_pLearnLib[0].ucUsed = 1;
+				strncpy (m_pLearnLib[0].szName, "DEFAULT", 16);
+				m_pLearnLib[0].szName[16] = '\0';
+			}
+			else
+			{
+				m_pLearnLib[slot].ucUsed = 0;
+				m_pLearnLib[slot].szName[0] = '\0';
+				if (slot == m_nLearnActiveSlot)
+				{
+					m_nLearnActiveSlot = 0;
+					m_UIState.nLearnActiveSlot = 0;
+				}
+			}
+			SaveMidiLearnToSD ();
+			ShowToast (I18nT (m_Lang, K_ML_SET_DELETED));
+		}
 		m_bUIChanged = TRUE;
 	}
 }
 
 void CKernel::UITickStub (void *pArg)
 {
-	if (pArg != 0) ((CKernel *) pArg)->PumpTransportClock ();
+	if (pArg == 0) return;
+	CKernel *pK = (CKernel *) pArg;
+	if (pK->m_bInUITick) return;
+	pK->m_bInUITick = TRUE;
+	pK->PollDINMIDI ();
+	pK->DrainUSBMIDI ();
+	pK->PumpTransportClock ();
+	pK->m_bInUITick = FALSE;
 }
 
 void CKernel::PumpTransportClock (void)
@@ -6679,6 +7558,53 @@ void CKernel::PumpTransportClock (void)
 		}
 		boolean bAnyPlay = m_Song.IsPlaying () || m_Drums.IsPlaying ();
 		for (unsigned p = 0; p < PERF_PARTS; p++) if (m_Seq[p].IsPlaying ()) bAnyPlay = TRUE;
+
+		// Tick pending GM Ch 10 drum NoteOffs (35 ms gate)
+		for (unsigned i = 0; i < DR_NI; i++)
+		{
+			if (m_nDrumNoteOffUs[i] > 0u)
+			{
+				if (nDeltaUs >= m_nDrumNoteOffUs[i])
+				{
+					m_nDrumNoteOffUs[i] = 0u;
+					SendSeqExtMIDI (0x89u, s_GMDrumNotes[i], 0u, TRUE);
+				}
+				else
+				{
+					m_nDrumNoteOffUs[i] -= nDeltaUs;
+				}
+			}
+		}
+
+		// External 24 PPQN MIDI Clock OUT (0xFA / 0xF8 / 0xFC) when SEQ MIDI OUT is ON
+		if (m_bSeqMidiOut && bAnyPlay)
+		{
+			unsigned clkBPM = m_UIState.nBPM ? m_UIState.nBPM : 120u;
+			unsigned nClkUs = 2500000u / clkBPM;
+			if (!m_bMidiClkOutRunning)
+			{
+				m_bMidiClkOutRunning = TRUE;
+				m_nMidiClkOutAccUs = 0u;
+				SendSeqExtMIDI (0xFAu, 0, 0, TRUE);
+				SendSeqExtMIDI (0xF8u, 0, 0, TRUE);
+			}
+			else
+			{
+				m_nMidiClkOutAccUs += nEffUs;
+				while (m_nMidiClkOutAccUs >= nClkUs)
+				{
+					m_nMidiClkOutAccUs -= nClkUs;
+					SendSeqExtMIDI (0xF8u, 0, 0, TRUE);
+				}
+			}
+		}
+		else if (m_bMidiClkOutRunning)
+		{
+			m_bMidiClkOutRunning = FALSE;
+			m_nMidiClkOutAccUs = 0u;
+			SendSeqExtMIDI (0xFCu, 0, 0, TRUE);
+		}
+
 		unsigned curBeat = m_Song.GetCurrentBeat (m_UIState.nBPM, m_Seq, m_Drums);
 		if (bAnyPlay != m_UIState.bLiveTransportPlaying || curBeat != m_UIState.nLiveBeat)
 		{
@@ -6808,6 +7734,7 @@ TShutdownMode CKernel::Run (void)
 		}
 
 		PumpTransportClock ();
+		FlushUSBMIDIOut ();
 
 		boolean bAnySeqPlaying = m_Song.IsPlaying () || m_Drums.IsPlaying ();
 		for (unsigned p = 0; p < PERF_PARTS; p++)
@@ -6858,12 +7785,77 @@ TShutdownMode CKernel::Run (void)
 			}
 		}
 
+		if (m_bMidiMonDirty && !m_bUIChanged && (nNowUs - m_nLastMidiMonDrawUs) >= 80000u)
+		{
+			m_bUIChanged = TRUE;
+		}
+		if (m_bLearnUIDirty && !m_bUIChanged && (nNowUs - m_nLastLearnDrawUs) >= 45000u)
+		{
+			m_bUIChanged = TRUE;
+		}
+
+		if (m_UIState.bMidiLearnMode && !m_bPrevLearnMode)
+		{
+			m_nLearnFlashRemUs = 880000u;
+			m_UIState.bLearnFlashActive = TRUE;
+			m_UIState.bLearnFlashOn = TRUE;
+			m_bUIChanged = TRUE;
+		}
+		else if (!m_UIState.bMidiLearnMode)
+		{
+			if (m_nLearnFlashRemUs > 0u || m_UIState.bLearnFlashActive || m_UIState.bLearnFlashOn)
+				m_bUIChanged = TRUE;
+			m_nLearnFlashRemUs = 0u;
+			m_UIState.bLearnFlashActive = FALSE;
+			m_UIState.bLearnFlashOn = FALSE;
+		}
+		m_bPrevLearnMode = m_UIState.bMidiLearnMode;
+		if (m_nLearnFlashRemUs > 0u)
+		{
+			if (nDeltaUs >= m_nLearnFlashRemUs) m_nLearnFlashRemUs = 0u;
+			else m_nLearnFlashRemUs -= nDeltaUs;
+			boolean bFlashActive = (m_nLearnFlashRemUs > 0u);
+			boolean bFlashOn = bFlashActive ? (((m_nLearnFlashRemUs / 110000u) & 1u) != 0u) : FALSE;
+			if (bFlashActive != m_UIState.bLearnFlashActive || bFlashOn != m_UIState.bLearnFlashOn)
+			{
+				m_UIState.bLearnFlashActive = bFlashActive;
+				m_UIState.bLearnFlashOn = bFlashOn;
+				m_bUIChanged = TRUE;
+			}
+		}
+
+		boolean bAnyPolyLim = FALSE;
+		boolean bPolyChanged = FALSE;
+		for (unsigned p = 0; p < PERF_PARTS; p++)
+		{
+			boolean bLim = (m_Workers.m_bPartEnabled[p] && m_Workers.m_nCorePolyLimitHold[p] > 0u);
+			if (bLim != m_UIState.bPartPolyLimit[p])
+			{
+				m_UIState.bPartPolyLimit[p] = bLim;
+				bPolyChanged = TRUE;
+			}
+			if (bLim) bAnyPolyLim = TRUE;
+		}
+		boolean bBlink = bAnyPolyLim ? (((nNowUs / 65000u) & 1u) != 0u) : FALSE;
+		if (m_UIState.Page == PagePerf && (bPolyChanged || (bAnyPolyLim && bBlink != m_UIState.bPolyBlinkOn)))
+		{
+			m_UIState.bPolyBlinkOn = bBlink;
+			m_bUIChanged = TRUE;
+		}
+		else
+		{
+			m_UIState.bPolyBlinkOn = bBlink;
+		}
+
 		if (!m_bScreenBlanked && (m_bUIChanged || (nTicks % 12 == 0)))
 		{
-			m_UIState.bUSBDriveOK = (m_DeviceNameService.GetDevice ("umsd1-1", TRUE) != 0 ||
-						 m_DeviceNameService.GetDevice ("umsd1", TRUE) != 0);
-			m_UIState.DeviceList[0] = '\0';
-			m_DeviceNameService.EnumerateDevices (EnumDevCallback, m_UIState.DeviceList);
+			if ((nTicks % 30) == 0 || m_UIState.Page == PageGlo || m_UIState.Page == PagePatch)
+			{
+				m_UIState.bUSBDriveOK = (m_DeviceNameService.GetDevice ("umsd1-1", TRUE) != 0 ||
+							 m_DeviceNameService.GetDevice ("umsd1", TRUE) != 0);
+				m_UIState.DeviceList[0] = '\0';
+				m_DeviceNameService.EnumerateDevices (EnumDevCallback, m_UIState.DeviceList);
+			}
 
 			int totalV = 0;
 			unsigned maxCPU = 0;
@@ -6884,6 +7876,23 @@ TShutdownMode CKernel::Run (void)
 			m_UIState.nPeakL = m_pSound->GetAndResetPeakL ();
 			m_UIState.nPeakR = m_pSound->GetAndResetPeakR ();
 			m_bUIChanged = FALSE;
+			m_bMidiMonDirty = FALSE;
+			m_nLastMidiMonDrawUs = nNowUs;
+			if (m_bLearnUIDirty)
+			{
+				m_bLearnUIDirty = FALSE;
+				m_nLastLearnDrawUs = nNowUs;
+			}
+			if (m_UIState.Page == PageGlo && m_UIState.nGloSub == 4u && m_UIState.nLearnSub == 0u)
+			{
+				for (unsigned i = 0; i < MIDI_LEARN_MAX_ENTRIES; i++)
+				{
+					if (m_LearnActive.Entries[i].ucUsed)
+						m_UIState.nLearnRowVal[i] = (s16) GetMidiLearnCurrentValue (m_LearnActive.Entries[i]);
+					else
+						m_UIState.nLearnRowVal[i] = 0;
+				}
+			}
 			m_UI.Draw (m_UIState);
 			PollDINMIDI ();
 			DrainUSBMIDI ();
